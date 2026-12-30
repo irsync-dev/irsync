@@ -4,6 +4,8 @@ Every release of irsync comes as a container image too, for Docker,
 Podman and the NAS systems that install apps as containers, such as
 TrueNAS SCALE and Synology's Container Manager. The image runs the irsync
 daemon and its web admin panel, so a server needs nothing else installed.
+On TrueNAS, follow [Run the daemon on TrueNAS](run-on-truenas.md) instead: it
+takes you through the TrueNAS web interface.
 
 The image is `ghcr.io/irsync-dev/irsync`, on the GitHub Container
 Registry. It runs on 64-bit Intel and AMD (`linux/amd64`) and 64-bit ARM
