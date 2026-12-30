@@ -183,27 +183,104 @@ const LISTING_CONSEQUENCES: [&str; 4] = [
     "receiver: the sender's listing is incomplete",
 ];
 
-/// The `gave_up` paths of `lines`, and those of them not in `touched`. The
-/// root path `""` is never touched, with one exception: an incomplete
-/// listing, or the deletions skipped because of one, is a consequence of
-/// another path's failure, so it passes when some other path was given up
-/// on too (that path must then be touched itself).
+/// What irsync's walk says, on the root path, of a name it listed and then
+/// could not read (`scan.rs`): a name gone from its directory, or names
+/// below a directory that is gone or is a link now. It leaves the name out
+/// on purpose (#1240) and names only the directory, escaped, in front:
+/// `DIR: an entry was gone before it could be read`. A directory at the
+/// root has no `DIR: `.
+const ENTRY_GONE: &str = "an entry was gone before it could be read";
+const ENTRIES_UNREAD: &str = "entries could not be read: ";
+
+/// The directory, as irsync escapes it (`""` for the root), that a walk
+/// gap on the root path names; `None` for any other reason. The client
+/// reports its own walk's gaps with "walk: " in front and the daemon's
+/// with "sender: walk: ".
+fn walk_gap_dir(reason: &str) -> Option<&str> {
+    let r = reason.strip_prefix("sender: ").unwrap_or(reason);
+    let r = r.strip_prefix("walk: ")?;
+    if r == ENTRY_GONE || r.starts_with(ENTRIES_UNREAD) {
+        return Some("");
+    }
+    if let Some(dir) = r
+        .strip_suffix(ENTRY_GONE)
+        .and_then(|d| d.strip_suffix(": "))
+    {
+        return Some(dir);
+    }
+    r.find(ENTRIES_UNREAD)
+        .and_then(|i| r[..i].strip_suffix(": "))
+}
+
+/// `p` as irsync writes a path in a message (`escape_path` in
+/// irsync-platform): a backslash, a control or text-direction character
+/// and a byte that is not UTF-8 become `\ooo`, byte by byte.
+fn irsync_escaped(p: &[u8]) -> String {
+    let octal = |out: &mut String, bytes: &[u8]| {
+        for b in bytes {
+            out.push_str(&format!("\\{b:03o}"));
+        }
+    };
+    let mut out = String::new();
+    for chunk in p.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            let hidden = c.is_control()
+                || matches!(
+                    c as u32,
+                    0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+                );
+            if hidden || c == '\\' {
+                octal(&mut out, c.encode_utf8(&mut [0; 4]).as_bytes());
+            } else {
+                out.push(c);
+            }
+        }
+        octal(&mut out, chunk.invalid());
+    }
+    out
+}
+
+/// Whether filegen touched a path below the directory a walk gap names.
+fn touched_below(dir: &str, touched: &BTreeSet<Vec<u8>>) -> bool {
+    touched.iter().any(|t| {
+        dir.is_empty()
+            || t.iter()
+                .enumerate()
+                .filter(|(_, &b)| b == b'/')
+                .any(|(i, _)| irsync_escaped(&t[..i]) == dir)
+    })
+}
+
+/// A path irsync gave up on, and its reason.
+pub type GaveUp = (Vec<u8>, String);
+
+/// The `gave_up` paths of `lines`, and those of them not in `touched`,
+/// each with irsync's reason. The root path `""` is never touched, with
+/// two exceptions. A walk gap that names only a directory
+/// ([`walk_gap_dir`]) passes when filegen touched a path below that
+/// directory. An incomplete listing, or the deletions skipped because of
+/// one, is a consequence of another failure, so it passes beside such a
+/// gap, or when some other path was given up on too (that path must then
+/// be touched itself).
 pub fn gave_up_split(
     lines: &[ReportLine],
     touched: &BTreeSet<Vec<u8>>,
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+) -> (Vec<Vec<u8>>, Vec<GaveUp>) {
     let given_up: Vec<&ReportLine> = lines.iter().filter(|l| l.event == "gave_up").collect();
-    let another_path = given_up.iter().any(|l| !l.path.is_empty());
+    let walk_gap = |l: &ReportLine| {
+        l.path.is_empty() && walk_gap_dir(&l.reason).is_some_and(|d| touched_below(d, touched))
+    };
+    let cause = given_up.iter().any(|l| !l.path.is_empty() || walk_gap(l));
     let untouched = given_up
         .iter()
         .filter(|l| {
             if l.path.is_empty() {
-                !(another_path && LISTING_CONSEQUENCES.contains(&l.reason.as_str()))
+                !(walk_gap(l) || cause && LISTING_CONSEQUENCES.contains(&l.reason.as_str()))
             } else {
                 !touched.contains(&l.path)
             }
         })
-        .map(|l| l.path.clone())
+        .map(|l| (l.path.clone(), l.reason.clone()))
         .collect();
     (given_up.iter().map(|l| l.path.clone()).collect(), untouched)
 }
@@ -798,20 +875,26 @@ pub fn print_failure(r: &ConcurrentRound, layout: &Layout, rerun: &str, kept: &P
             layout.client_log(i).display()
         );
     }
-    let mut failing: Vec<(&[u8], &str)> = r
+    let mut failing: Vec<(&[u8], String)> = r
         .judgement
         .failures
         .iter()
-        .map(|(p, rule)| (p.as_slice(), rule.as_str()))
+        .map(|(p, rule)| (p.as_slice(), rule.clone()))
         .collect();
-    failing.extend(r.gave_up_untouched.iter().map(|p| {
+    // The reason too: a CI run's logs are gone with its runner.
+    failing.extend(r.gave_up_untouched.iter().map(|(p, reason)| {
         (
             p.as_slice(),
-            "irsync gave up on a path filegen did not touch",
+            format!("irsync gave up on a path filegen did not touch ({reason})"),
         )
     }));
     for (p, rule) in failing.iter().take(SHOWN_FAILURES) {
-        println!("  {}: {rule}", log_escape(p));
+        let p = if p.is_empty() {
+            "(the transfer root)".to_string()
+        } else {
+            log_escape(p)
+        };
+        println!("  {p}: {rule}");
     }
     if failing.len() > SHOWN_FAILURES {
         println!("  ... {} failing paths in all", failing.len());
@@ -1095,9 +1178,9 @@ mod tests {
         let (all, untouched) = gave_up_split(&lines, &touched);
         assert_eq!(all, [b"d/f".to_vec(), vec![]]);
         assert!(untouched.is_empty());
-        // Alone it is a failed session.
+        // Alone it is a failed session, and its reason is kept.
         let (_, untouched) = gave_up_split(&lines[1..], &touched);
-        assert_eq!(untouched, [Vec::<u8>::new()]);
+        assert_eq!(untouched, [(Vec::<u8>::new(), skipped.to_string())]);
         let lines = [
             gave_up(b"d/f", "walk: gone"),
             gave_up(b"", "the sender's listing is incomplete"),
@@ -1108,11 +1191,58 @@ mod tests {
             gave_up(b"d/f", "walk: gone"),
             gave_up(b"", "deletions skipped: a file listing was incomplete"),
         ];
-        assert_eq!(gave_up_split(&lines, &touched).1, [Vec::<u8>::new()]);
+        assert_eq!(gave_up_split(&lines, &touched).1.len(), 1);
         // Any other root error fails.
         let lines = [gave_up(b"d/f", "walk: gone"), gave_up(b"", "session lost")];
         let (_, untouched) = gave_up_split(&lines, &touched);
-        assert_eq!(untouched, [Vec::<u8>::new()]);
+        assert_eq!(untouched, [(Vec::<u8>::new(), "session lost".to_string())]);
+    }
+
+    /// #1358: a file filegen deleted between the walk's listing and its
+    /// stat has a gap on the root that names only its directory.
+    #[test]
+    fn a_walk_gap_on_the_root_passes_when_its_directory_was_touched() {
+        let touched: BTreeSet<Vec<u8>> = [b"d/e/f".to_vec(), b"top".to_vec()].into();
+        let skipped = "receiver: deletions skipped: a file listing was incomplete \
+                       (--ignore-errors deletes anyway)";
+        let gone = |dir: &str| format!("{dir}an entry was gone before it could be read");
+        for reason in [
+            format!("walk: {}", gone("d/e: ")),
+            format!("walk: {}", gone("d: ")),
+            format!("walk: {}", gone("")),
+            format!("sender: walk: {}", gone("d/e: ")),
+            "walk: d: entries could not be read: not found".to_string(),
+            "walk: entries could not be read: not found".to_string(),
+        ] {
+            let lines = [gave_up(b"", &reason), gave_up(b"", skipped)];
+            let (all, untouched) = gave_up_split(&lines, &touched);
+            assert_eq!(all.len(), 2, "{reason}");
+            assert!(untouched.is_empty(), "{reason}: {untouched:?}");
+        }
+        // Nothing below the directory was touched: both lines fail.
+        for reason in [
+            format!("walk: {}", gone("other: ")),
+            format!("walk: {}", gone("d/e/f: ")),
+            format!("walk: {}", gone("top: ")),
+            format!("receiver: walk: {}", gone("d: ")),
+            "walk: d: permission denied".to_string(),
+        ] {
+            let lines = [gave_up(b"", &reason), gave_up(b"", skipped)];
+            assert_eq!(gave_up_split(&lines, &touched).1.len(), 2, "{reason}");
+        }
+        // Nothing was touched at all.
+        let lines = [gave_up(b"", &format!("walk: {}", gone("")))];
+        assert_eq!(gave_up_split(&lines, &BTreeSet::new()).1.len(), 1);
+    }
+
+    #[test]
+    fn a_walk_gaps_directory_is_compared_as_irsync_escapes_it() {
+        assert_eq!(irsync_escaped(b"a b/\xc3\xb1\xf0\x9f\x98\x80"), "a b/ñ😀");
+        assert_eq!(irsync_escaped(b"a\\b\n\xff"), "a\\134b\\012\\377");
+        assert_eq!(irsync_escaped("x\u{202e}".as_bytes()), "x\\342\\200\\256");
+        let touched: BTreeSet<Vec<u8>> = [b"a\nb/f".to_vec()].into();
+        assert!(touched_below("a\\012b", &touched));
+        assert!(!touched_below("a\nb", &touched));
     }
 
     #[test]
@@ -1225,7 +1355,10 @@ mod tests {
         });
         let (gave_up, untouched) = gave_up_split(&lines, &touched);
         assert_eq!(gave_up, [b"a".to_vec(), b"y".to_vec(), vec![]]);
-        assert_eq!(untouched, [b"y".to_vec(), vec![]]);
+        assert_eq!(
+            untouched,
+            [(b"y".to_vec(), String::new()), (vec![], String::new())]
+        );
     }
 
     #[test]

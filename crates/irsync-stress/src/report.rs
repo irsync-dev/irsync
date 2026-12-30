@@ -105,8 +105,8 @@ pub struct ConcurrentRound {
     /// Every path the client gave up on, in report order.
     pub gave_up: Vec<Vec<u8>>,
     /// Those of `gave_up` filegen did not touch during the round (the
-    /// root path `""` never counts as touched).
-    pub gave_up_untouched: Vec<Vec<u8>>,
+    /// root path `""` never counts as touched), each with irsync's reason.
+    pub gave_up_untouched: Vec<(Vec<u8>, String)>,
     pub judgement: RoundJudgement,
     /// The quiet sync after the round, with today's exact-match checks.
     pub quiet: Iteration,
@@ -364,7 +364,10 @@ mod tests {
             sync: sync(exit, 2_500),
             retried: 2,
             gave_up: gave_up.iter().map(|p| p.to_vec()).collect(),
-            gave_up_untouched: untouched.iter().map(|p| p.to_vec()).collect(),
+            gave_up_untouched: untouched
+                .iter()
+                .map(|p| (p.to_vec(), String::new()))
+                .collect(),
             judgement: RoundJudgement {
                 judged: 40,
                 changed_and_held: 3,
