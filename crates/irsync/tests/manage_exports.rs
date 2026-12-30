@@ -328,6 +328,30 @@ fn a_drive_path_is_a_bare_path_on_windows_only() {
     );
 }
 
+/// On Windows `k:\` starts a path on drive K, also before a `\\?\C:\` path.
+/// The `C:` is then a name inside that path, which no folder can have: the
+/// target is refused as it was typed, never read as a path on drive C
+/// (#1238). A longer name takes such a path.
+#[cfg(windows)]
+#[test]
+fn a_drive_inside_a_path_does_not_replace_what_is_before_it() {
+    let d = tempfile::tempdir().unwrap();
+    let photos = d.path().join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    let abs = photos.to_str().unwrap();
+    let verbatim = format!(r"\\?\{abs}");
+    for typed in [format!("k:{verbatim}"), format!(r"{abs}\{abs}")] {
+        match parse_add_target(&typed, Path::new("/elsewhere")) {
+            Err(ManageError::NotADirectory(p)) => assert_eq!(p, Path::new(&typed)),
+            other => panic!("{typed}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        parse_add_target(&format!("pics:{verbatim}"), Path::new("/elsewhere")).unwrap(),
+        ("pics".into(), Path::new(&verbatim).to_path_buf())
+    );
+}
+
 #[test]
 fn add_target_edge_cases() {
     let d = tempfile::tempdir().unwrap();

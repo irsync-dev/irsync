@@ -16,6 +16,9 @@ the next release is prepared: then rename it to that version, such as
 - In the container image, a daemon run as another user (`--user`, or
   `user:` in Compose) can now export folders mounted under `/data`.
   Before, `irsync export add` said "not a directory". [#1322]
+- On Windows, `irsync export add` refuses a path with a drive in the middle,
+  such as `k:\\?\C:\Photos`, where `k:` is read as drive K. Before, it could
+  export another folder than the one you typed. [#1238]
 
 ### Behind the scenes
 
