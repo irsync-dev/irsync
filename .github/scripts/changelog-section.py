@@ -5,22 +5,16 @@
 # ///
 """Prints the release notes of VERSION (written without the "v": 1.3.0,
 1.3.0-beta.1) from CHANGELOG.md in the current directory: the text under the
-heading "## vVERSION", up to the next "## " heading. With --current the
-version is the one in Cargo.toml ([workspace.package]), also read from the
-current directory.
+heading "## vVERSION", up to the next "## " heading.
 
 Fails when the file or the heading is missing, when the heading is there
 twice, or when nothing is written under it. dist puts this section at the top
 of the GitHub Release (it reads CHANGELOG.md at the root of the repo), so a
-release must not be cut without it. The release gate runs this check
-(release-start-check.sh), and a test does for the workspace's version
-(crates/irsync/tests/release_version.rs). A pull request that only touches
-Markdown skips that test, so ci.yml runs this program with --current on every
-pull request. --current passes, printing nothing, while Cargo.toml holds the
-dev version main has between releases (ADR-0047).
+release must not be cut without it. Only the release gate checks that, on
+main's CHANGELOG.md: the notes are no part of the build, and can be written
+after it (ADR-0075).
 """
 import os
-import sys
 
 import releaselib as rl
 
@@ -31,15 +25,6 @@ def run(argv):
     if len(argv) != 1:
         raise rl.Usage
     version = argv[0]
-    if version == "--current":
-        version = rl.read_toml("Cargo.toml", "workspace", "package", "version")
-        # Between releases main holds a dev version (ADR-0047), which is
-        # never released and has no notes. A version named on the command
-        # line, as the release gate does, always needs them.
-        if rl.DEV_RE.fullmatch(version):
-            print(f"{version} is a dev version, not a release: it needs no release notes.",
-                  file=sys.stderr)
-            return 0
     heading = f"## v{version}"
     if not os.path.isfile(FILE):
         rl.fail(f"There is no {FILE}. The release notes of {version} go there, "
@@ -65,4 +50,4 @@ def run(argv):
 
 
 if __name__ == "__main__":
-    rl.main(run, "changelog-section.sh VERSION | --current", __doc__)
+    rl.main(run, "changelog-section.sh VERSION", __doc__)

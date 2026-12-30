@@ -92,13 +92,11 @@ There are three cases. They differ only in where the version bump goes:
    It commits these files as `Release v1.2.3` on a new branch,
    `bump-v1.2.3`. It doesn't push or tag. It prints the commands for the
    next steps, and any line of the documentation you have to rewrite first.
-2. Write the release notes: a section `## v1.2.3` in [`CHANGELOG.md`](../../../CHANGELOG.md), above
-   the older ones, and commit it on the bump branch. See
+2. Write the release notes: a section `## v1.2.3` in [`CHANGELOG.md`](../../../CHANGELOG.md) on
+   `main`, above the older ones. They are no part of the build, so there is
+   time until step 7: use a pull request of their own, or the one with the
+   bump when that goes to `main`. See
    [The release notes](#the-release-notes) for what goes in it.
-
-   ```sh
-   git commit -m 'Release notes for v1.2.3' -- CHANGELOG.md
-   ```
 
 3. Open a pull request against the branch the bump goes to. Use `--base`:
 
@@ -274,18 +272,24 @@ it, since most people go from one stable release to the next.
 
 dist reads the section and puts it at the top of the GitHub Release, under
 `Release Notes`, so it is in the draft you look at and sign. The full list
-of changes still follows it (see below). These checks keep a release from
-going out without its notes:
+of changes still follows it (see below).
 
-- A test ([`release_version.rs`](../../../crates/irsync/tests/release_version.rs)) fails when
-  [`CHANGELOG.md`](../../../CHANGELOG.md) has no section for the version in [`Cargo.toml`](../../../Cargo.toml), so the
-  pull request with the bump cannot pass `CI result` without one.
-- The release gate stops within seconds when the section is missing or
-  empty ([`changelog-section.sh`](../../../.github/scripts/changelog-section.sh)).
+The notes are no part of the build
+([ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md)):
 
-A pull request that only touches Markdown skips the tests. So CI also runs
-that script on every pull request, and an edit to [`CHANGELOG.md`](../../../CHANGELOG.md) that
-breaks the section of the current version fails `CI result` too.
+- The release gate takes [`CHANGELOG.md`](../../../CHANGELOG.md) from `main`, not from the
+  commit it releases. So you can write and change the notes after the
+  prerelease run, without building anything again. The notes of a patch go to
+  `main` too, even when its bump goes to `release-X.Y`.
+- The archives don't hold [`CHANGELOG.md`](../../../CHANGELOG.md). The source code at the
+  release's tag may lack the notes of that release.
+- Only the gate checks them. It stops within seconds when the section is
+  missing or empty ([`changelog-section.sh`](../../../.github/scripts/changelog-section.sh)).
+  CI doesn't ask for them.
+
+To change the notes once the gate has made the draft, change them on `main`
+and start the gate again, before you sign: it makes a new draft from the same
+files.
 
 A change merged after the notes were written and before the gate starts is
 in the release and not in the section. The full list below it has it.
@@ -362,7 +366,7 @@ release starts. It does this, in order:
 1. **Check.** It checks the version, that it runs on the right branch, and
    that the version in [`Cargo.toml`](../../../Cargo.toml) and [`dist.toml`](../../../packaging/dist/dist.toml) is the
    one you gave. It checks that [`CHANGELOG.md`](../../../CHANGELOG.md) has the release notes of
-   that version (see [The release notes](#the-release-notes)). It checks that the tag doesn't exist yet and that there are
+   that version on `main` (see [The release notes](#the-release-notes)). It checks that the tag doesn't exist yet and that there are
    no stray release tags (see
    [Protecting the release tags](#protecting-the-release-tags)). It checks
    that `release-X.Y` exists and that the version follows the line's
@@ -389,7 +393,7 @@ release starts. It does this, in order:
    file still there (GitHub keeps them 90 days). It also deletes a draft
    release left over for the tag.
 3. **Draft.** It downloads the run's files, has dist write the release
-   notes and title from them and [`CHANGELOG.md`](../../../CHANGELOG.md), attests every file, and
+   notes and title from them and `main`'s [`CHANGELOG.md`](../../../CHANGELOG.md), attests every file, and
    creates a **draft** GitHub Release at that commit with the tarballs and
    zips, checksums, our installers and the Homebrew formula. (The
    signatures added later have no attestation.) A draft is not public and
@@ -590,7 +594,7 @@ abandoned, land the next bump or promote with `allow-unpublished` (see
 [Promoting to irsync.org](website.md#promoting-to-irsyncorg)).
 
 **The check failed.** Nothing ran. Read the error. Usually the version in
-the two files does not match, [`CHANGELOG.md`](../../../CHANGELOG.md) has no notes for the version,
+the two files does not match, [`CHANGELOG.md`](../../../CHANGELOG.md) on `main` has no notes for the version,
 or you are on the wrong branch, or the branch `release-X.Y` is missing
 (run [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) first), or the version is out of the line's
 order. Fix it and start the gate again.
