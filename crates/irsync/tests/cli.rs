@@ -1974,7 +1974,52 @@ fn verify_signature_help_mentions_minisign() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("minisign"));
+    let help = String::from_utf8_lossy(&o.stdout);
+    assert!(help.contains("minisign"), "{help}");
+    // install.sh and install.ps1 look for this to tell that this irsync
+    // checks the post-quantum signatures (ADR-0076-minisign2-signatures).
+    assert!(help.contains(".minisig2"), "{help}");
+}
+
+#[test]
+fn verify_signature_post_quantum_with_both_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data.txt");
+    std::fs::write(&data, "irsync signature test data\n").unwrap();
+    let sig = dir.path().join("data.txt.minisig2");
+    signing::sign(&data, &sig, "p", "irsync v1.2.3");
+    let (a, p) = (signing::public_key("a"), signing::public_key("p"));
+    // The Ed25519 key first, as in release-keys.pub: it is passed over.
+    let o = verify_signature(&[
+        "--signature",
+        sig.to_str().unwrap(),
+        "--public-key",
+        &a,
+        "--public-key",
+        &p,
+        "--trusted-comment",
+        "irsync v1.2.3",
+        data.to_str().unwrap(),
+    ]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{out} {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out.starts_with("good signature: "), "{out}");
+    // Without the post-quantum key it is untrusted.
+    let o = verify_signature(&[
+        "--signature",
+        sig.to_str().unwrap(),
+        "--public-key",
+        &a,
+        data.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("not one of the trusted keys"), "{err}");
 }
 
 #[test]

@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 
 use irsync_engine::build_info::BuildInfo;
 use irsync_engine::platform::Platform;
-use irsync_engine::signature::{release_keys, verify_file};
+use irsync_engine::signature::{release_keys, verify_file_of_kind, Kind};
+
+use crate::update::Version;
 
 /// Where GitHub serves a release's files, without the tag.
 const RELEASES: &str = "https://github.com/irsync-dev/irsync/releases/download";
@@ -23,8 +25,21 @@ const RELEASE_LIST: &str = "https://api.github.com/repos/irsync-dev/irsync/relea
 /// The checksum list every release carries.
 const SUMS: &str = "sha256.sum";
 
-/// The signature of [`SUMS`].
-const SUMS_SIG: &str = "sha256.sum.minisig";
+/// The first release signed with the post-quantum key too
+/// (ADR-0076-minisign2-signatures, decision 6).
+const FIRST_POST_QUANTUM: &str = "0.1.0-beta.13";
+
+/// The one signature a release's files must have to be trusted: the
+/// post-quantum `.minisig2` from [`FIRST_POST_QUANTUM`] on, without falling
+/// back to `.minisig`, and `.minisig` before it. A tag that is no version
+/// gets the stricter rule.
+fn required_kind(tag: &str) -> Kind {
+    let first = Version::parse(FIRST_POST_QUANTUM).expect("FIRST_POST_QUANTUM is a version");
+    match tag.strip_prefix('v').and_then(Version::parse) {
+        Some(v) if v < first => Kind::Ed25519,
+        _ => Kind::PostQuantum,
+    }
+}
 
 /// The shell installer every release carries, with its checksums filled in.
 const INSTALLER: &str = "irsync-installer.sh";
@@ -159,8 +174,8 @@ impl Fetched {
     }
 }
 
-/// Download `irsync-<target>.tar.xz`, `sha256.sum` and its signature for
-/// `tag` with the system's `curl` or `wget`. The signature (made for
+/// Download `irsync-<target>.tar.xz`, `sha256.sum` and its signature (the
+/// one [`required_kind`] names) for `tag` with the system's `curl` or `wget`. The signature (made for
 /// exactly `tag`) is checked before the tarball is downloaded; then the
 /// tarball's hash is checked and the tarball is unpacked with `tar`. Fails
 /// unless the unpacked directory holds `irsync` as a regular file.
@@ -174,22 +189,25 @@ pub fn fetch(tag: &str, target: &str) -> Result<Fetched> {
     let tarball = dir.path().join(&file);
     let sums = dir.path().join(SUMS);
     download(&format!("{base}/{SUMS}"), &sums, tag, allow_file)?;
-    let sums_sig = dir.path().join(SUMS_SIG);
-    let url = format!("{base}/{SUMS_SIG}");
+    let kind = required_kind(tag);
+    let sig_name = format!("{SUMS}{}", kind.suffix());
+    let sums_sig = dir.path().join(&sig_name);
+    let url = format!("{base}/{sig_name}");
     if let Some((tool, code)) = try_download(&url, &sums_sig, allow_file)? {
         // The server answered with an error. sha256.sum just downloaded,
         // so a 404 (no signature) is the likely cause, but an outage or a
         // rate limit answers the same way.
         if is_missing(tool, code) {
             bail!(
-                "the release {tag} has no signature for {SUMS}, or GitHub answered with an error; \
+                "the release {tag} has no {sig_name}, or GitHub answered with an error; \
                  refusing to use the download"
             );
         }
         bail!("{}", download_failure(tool, code, tag, &url));
     }
     let keys = keys()?;
-    if let Err(e) = verify_file(&sums, &sums_sig, &keys, Some(&format!("irsync {tag}"))) {
+    let comment = format!("irsync {tag}");
+    if let Err(e) = verify_file_of_kind(&sums, &sums_sig, &keys, Some(&comment), kind) {
         bail!("the release {tag} failed the signature check: {e}");
     }
 
@@ -246,8 +264,9 @@ impl Installer {
 }
 
 /// The shell installer the release `tag` publishes, `irsync-installer.sh`,
-/// with the checksums of that release's tarballs inside, and its signature,
-/// made for exactly `tag` and checked here before the script is used.
+/// with the checksums of that release's tarballs inside, and its signature
+/// (the one [`required_kind`] names), made for exactly `tag` and checked
+/// here before the script is used.
 pub fn fetch_installer(tag: &str) -> Result<Installer> {
     fetch_script(tag, INSTALLER)
 }
@@ -269,12 +288,19 @@ fn fetch_script(tag: &str, name: &str) -> Result<Installer> {
         .prefix("irsync-installer.")
         .tempdir()
         .context("cannot make a temporary directory for the download")?;
+    let kind = required_kind(tag);
     let script = dir.path().join(name);
-    let sig = dir.path().join(format!("{name}.minisig"));
+    let sig = dir.path().join(format!("{name}{}", kind.suffix()));
     download(&format!("{base}/{name}"), &script, tag, allow_file)?;
-    download(&format!("{base}/{name}.minisig"), &sig, tag, allow_file)?;
+    download(
+        &format!("{base}/{name}{}", kind.suffix()),
+        &sig,
+        tag,
+        allow_file,
+    )?;
     let keys = keys()?;
-    if let Err(e) = verify_file(&script, &sig, &keys, Some(&format!("irsync {tag}"))) {
+    let comment = format!("irsync {tag}");
+    if let Err(e) = verify_file_of_kind(&script, &sig, &keys, Some(&comment), kind) {
         bail!("the installer of release {tag} failed the signature check: {e}");
     }
     Ok(Installer {
@@ -431,6 +457,31 @@ mod tests {
         assert_eq!(expected_sha256(s, "irsync-c.tar.xz"), None);
         // A name that is only the tail of another does not match.
         assert_eq!(expected_sha256(s, "a.tar.xz"), None);
+    }
+
+    #[test]
+    fn the_post_quantum_signature_is_required_from_beta_13_on() {
+        for tag in [
+            "v0.1.0-alpha.4",
+            "v0.1.0-beta.1",
+            "v0.1.0-beta.12",
+            "v0.1.0-beta.12.dev",
+        ] {
+            assert_eq!(required_kind(tag), Kind::Ed25519, "{tag}");
+        }
+        for tag in [
+            "v0.1.0-beta.13",
+            "v0.1.0-beta.13.dev",
+            "v0.1.0-beta.14",
+            "v0.1.0",
+            "v0.1.1",
+            "v1.0.0",
+            // Not a version: the stricter rule.
+            "nightly",
+            "0.1.0-beta.12",
+        ] {
+            assert_eq!(required_kind(tag), Kind::PostQuantum, "{tag}");
+        }
     }
 
     #[test]

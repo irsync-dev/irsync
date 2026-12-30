@@ -995,7 +995,9 @@ pub enum Command {
     /// 1 a bad, missing or untrusted one, 2 a usage error.
     #[command(hide = true)]
     VerifySignature {
-        /// The signature file. Default: FILE.minisig.
+        /// The signature file, FILE.minisig (Ed25519, the default) or
+        /// FILE.minisig2 (post-quantum, minisign 2). Each is checked
+        /// against the keys of its own kind.
         #[arg(long)]
         signature: Option<PathBuf>,
         /// A public key (the base64 line of a minisign .pub file). Can be

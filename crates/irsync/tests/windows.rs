@@ -1237,9 +1237,8 @@ fn update_runs_the_signed_powershell_installer() {
     let url = |p: &Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
     let list = rel.join("releases.json");
     fs::write(&list, r#"[{"tag_name": "v99.0.0"}]"#).unwrap();
-    let sig = rel.join("irsync-installer.ps1.minisig");
     let update = |key: &str, fails: bool| {
-        signing::sign(&script, &sig, key, "irsync v99.0.0");
+        signing::sign_both(&script, key, "irsync v99.0.0");
         let _ = fs::remove_file(&marker);
         let mut cmd = common::irsync_command(&home);
         // This irsync is not where the installer puts one, hence --force.
