@@ -115,11 +115,67 @@ The panel cannot make a new folder yet
 ([#1354](https://github.com/irsync-dev/irsync/issues/1354)). To share another
 one:
 
-1. Add a dataset inside `irsync`, such as `music`, and give it to `apps` as in
-   step 1.
+1. Add a dataset inside `irsync`, such as `music`. Select `music` itself, choose
+   **Edit** on its **Permissions** card, set **User** and **Group** to `apps`,
+   tick **Apply User** and **Apply Group**, and save.
 2. Edit the app and add a line under `volumes`:
    `- /mnt/POOL/irsync/music:/data/music`.
 3. Share `/data/music` in the panel.
+
+Do not repeat step 1 on `irsync` once the app has run. Saving permissions
+recursively also opens irsync's keys to other users, and irsync then refuses to
+start.
+
+## Share a folder you already have
+
+Say your photos are in `/mnt/POOL/home/anna/MyPhotos` and belong to the TrueNAS
+user `anna`. irsync can sync them where they are. The app then has to run as
+`anna`, so that it may read and write there and new files belong to `anna` too.
+The app runs as one user, so this works for all folders of one user.
+
+You change the permissions of irsync's own datasets only, never those of your
+folder. Take a snapshot of the dataset your folder is in first: a sync can
+overwrite files.
+
+1. Look up two numbers: the **UID** of `anna` under **Credentials → Users**, and
+   the **GID** of `anna`'s primary group under **Credentials → Groups**. Here
+   both are `3000`.
+2. On **Apps**, stop `irsync`.
+3. On **Datasets**, select `config` inside `irsync` and choose **Edit** on the
+   **Permissions** card:
+   - Set **User** and **Group** to `anna` and `anna`'s group, and tick **Apply
+     User** and **Apply Group**.
+   - Under **Access Mode**, untick everything for **Group** and **Other**. Leave
+     all three ticked for **User**.
+   - Tick **Apply Permissions Recursively**, confirm, and save.
+4. Do the same for `state`. If you still use `photos`, do it there too.
+5. Edit the app. Change the `user` line and add your folder under `volumes`:
+
+   ```yaml
+       user: "3000:3000"   # UID:GID of anna
+       volumes:
+         - /mnt/POOL/irsync/config:/config
+         - /mnt/POOL/irsync/state:/state
+         - /mnt/POOL/irsync/photos:/data/photos
+         - /mnt/POOL/home/anna/MyPhotos:/data/MyPhotos
+   ```
+
+   Save, and start the app if it does not start by itself.
+6. In the panel, share `/data/MyPhotos`, and give your computer access to it.
+   Your devices stay paired.
+7. Try it with one small file:
+
+   ```sh
+   irsync -rltv test.txt myserver:MyPhotos/
+   irsync myserver:MyPhotos/
+   ```
+
+**If the folder has an access list** (its **Permissions** card shows a list of
+entries), `anna` needs to be the owner or have an entry of their own that allows
+changes. An entry for a group counts only if it is the group in the `user` line:
+the app does not get `anna`'s other groups. Sync with `-rltv` as above, not
+`-av`: `-a` also copies the permissions of each file, which can clash with the
+list. irsync does not copy access lists.
 
 ## Update
 
@@ -144,7 +200,12 @@ files you synced to `photos`.**
   another app may use it.
 - **The log says that a folder is not mounted, or permission is denied.** Compare
   the paths under `volumes` with your datasets, and check that the
-  **Permissions** card of each shows `apps` as user and group.
+  **Permissions** card of each shows the user and group from the `user` line,
+  `apps` unless you changed it.
+- **The log says that a file "is open to other users".** Permissions were saved
+  recursively on irsync's datasets. Stop the app, then do step 3 of
+  [Share a folder you already have](#share-a-folder-you-already-have) for
+  `config` and `state`, with the user the app runs as.
 
 ## See also
 
