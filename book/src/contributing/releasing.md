@@ -152,11 +152,12 @@ There are three cases. They differ only in where the version bump goes:
    with the version:
 
    ```sh
-   .github/scripts/sign-release.sh --key /media/$USER/irsync-key/irsync-release.key 1.2.3
+   K=/media/$USER/irsync-key
+   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key 1.2.3
    ```
 
-   It checks the draft, asks you to confirm, asks for the key's password
-   once, signs every file and uploads the signatures. The release stays a
+   It checks the draft, asks you to confirm, asks for each key's password
+   once, signs every file with both keys and uploads the signatures. The release stays a
    draft. Look at it on GitHub. To add the Intel Mac and FreeBSD tarballs
    to this release, do that before you sign: see
    [Tier 3 files on a release](#tier-3-files-on-a-release). To install the
@@ -167,7 +168,7 @@ There are three cases. They differ only in where the version bump goes:
 9. Publish it by running the same command with `--publish`:
 
    ```sh
-   .github/scripts/sign-release.sh --key /media/$USER/irsync-key/irsync-release.key --publish 1.2.3
+   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key --publish 1.2.3
    ```
 
    It signs again, publishes the release and starts the distribute run. It
@@ -728,11 +729,15 @@ in. It stops at the first check that fails:
    [`release-gate.yml`](../../../.github/workflows/release-gate.yml), made
    on `release-X.Y` from the draft's commit.
 3. You confirm the list of files.
-4. minisign signs all files in one go and asks for the password once. The
+4. minisign signs all files twice, and asks for each key's password once:
+   with the post-quantum key into `FILE.minisig2`, then with the Ed25519
+   key into `FILE.minisig`
+   ([ADR-0076](https://github.com/irsync-dev/irsync/blob/main/docs/adr/ADR-0076-minisign2-signatures.md)). The
    trusted comment of every signature is `irsync vX.Y.Z`.
-5. Every signature checks out against
+5. Every signature checks out against a key of its kind in
    [`release-keys.pub`](../../../packaging/signing/release-keys.pub). A wrong key is caught here.
-6. It uploads the `.minisig` files and checks that every file has one.
+6. It uploads the `.minisig` and `.minisig2` files and checks that every
+   file has both.
 7. It checks that the tag still does not exist. Then it publishes the
    draft, which creates the tag, checks that the release is immutable and
    starts [`release-distribute.yml`](../../../.github/workflows/release-distribute.yml) on the tag. Then it re-runs the newest
@@ -748,8 +753,10 @@ step 6 and the release stays a signed draft: look at it, then run the
 script again with `--publish`. Publishing can't be undone, so it never
 happens by accident.
 
-`--key PATH` names the secret key file. Without it, minisign uses
-`~/.minisign/minisign.key`.
+`--key PATH` names the Ed25519 secret key file. Without it, minisign uses
+`~/.minisign/minisign.key`. `--pq-key PATH` names the post-quantum one;
+without it, the script uses `~/.minisign/minisign2.key`. Signing needs
+minisign 2.
 
 **Where the key lives.** The secret key is a password-protected file on a
 USB stick, and a copy is on a second stick kept somewhere else. The password

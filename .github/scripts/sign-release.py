@@ -10,8 +10,9 @@ ends at the draft and says when to run sign-release.sh. Run it on your own
 computer: the signing key never goes to GitHub.
 
 It stops at the first failed check:
- 1. gh and minisign are there, minisign is 0.10 or newer; the version is
-    valid.
+ 1. gh and minisign are there, minisign is 2 or newer (it makes the
+    post-quantum signatures), and the post-quantum secret key file is
+    there; the version is valid.
  2. The release vVERSION exists and is a draft. Its commit is on the
     branch the release is cut from (release-branch.sh), and the keys file
     here is the same as in that commit, which irsync is built from.
@@ -23,18 +24,19 @@ It stops at the first failed check:
     prerelease run's files, ADR-0045), on a GitHub-hosted runner; a Tier 3
     tarball and its .sha256 one from release-extra.yml, made the same way.
  6. You say yes to the list of files.
- 7. minisign signs them all in one go, with the trusted comment
-    "irsync vVERSION". --key picks the secret key; minisign's default is
-    ~/.minisign/minisign.key. The signatures are always the classic
-    Ed25519 kind that irsync, install.sh and minisign 0.x check: minisign
-    2 makes post-quantum (SLH-DSA) ones by default, so without --key it is
-    told -E (use the Ed25519 key), and step 8 refuses anything else
-    (#767).
+ 7. minisign signs them all twice, each time in one go (one password
+    each), with the trusted comment "irsync vVERSION"
+    (ADR-0076-minisign2-signatures): first with the post-quantum (SLH-DSA)
+    key into FILE.minisig2, then with the Ed25519 key into FILE.minisig.
+    --pq-key picks the post-quantum secret key, by default
+    ~/.minisign/minisign2.key. --key picks the Ed25519 one; without it
+    minisign is told -E, which uses ~/.minisign/minisign.key.
  8. Every new signature verifies with a key in
-    packaging/signing/release-keys.pub, so a wrong key is caught here.
+    packaging/signing/release-keys.pub, each kind with a key of its kind,
+    so a wrong key is caught here.
  9. The signatures are uploaded (replacing old ones). The release is still
-    the same one, and GitHub's sha256 of every file and signature on it is
-    that of the file that was signed.
+    the same one, and GitHub's sha256 of every file and both its
+    signatures on it is that of the file that was signed.
 10. Only with --publish: the tag must still not exist (a tag pushed by hand
     while the draft waited would take over the release). The release is
     published, must then be immutable with the same files (checked as in
@@ -125,6 +127,7 @@ def read_answer():
 def run(argv):
     sys.stdout.reconfigure(line_buffering=True)
     key = ""
+    pq_key = ""
     publish = False
     version = ""
     i = 0
@@ -134,6 +137,11 @@ def run(argv):
             if i + 1 >= len(argv):
                 raise rl.Usage
             key = argv[i + 1]
+            i += 2
+        elif a == "--pq-key":
+            if i + 1 >= len(argv):
+                raise rl.Usage
+            pq_key = argv[i + 1]
             i += 2
         elif a == "--publish":
             publish = True
@@ -163,11 +171,16 @@ def run(argv):
     r = subprocess.run(rl.program("minisign", "-v"), stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, text=True)
     m = re.search(r"minisign (\d+)\.(\d+)", r.stdout)
-    if m is None or (int(m[1]), int(m[2])) < (0, 10):
-        die(f"needs minisign 0.10 or newer; 'minisign -v' says: {r.stdout.strip()!r}")
-    # minisign 2 signs with its post-quantum key unless told -E; with -s the
-    # key file decides, and step 8 catches a post-quantum one.
-    classic = ["-E"] if int(m[1]) >= 2 and not key else []
+    if m is None or int(m[1]) < 2:
+        die(f"needs minisign 2 or newer, for the post-quantum signatures; 'minisign -v' says: "
+            f"{r.stdout.strip()!r}")
+    # minisign 2 picks the key by -s; without it, -E means the Ed25519 key.
+    # The post-quantum key is always named, so that a missing one can't
+    # quietly become the Ed25519 key.
+    pq_key = pq_key or os.path.join(os.path.expanduser("~"), ".minisign", "minisign2.key")
+    if not os.path.isfile(pq_key):
+        die(f"The post-quantum secret key {pq_key} does not exist. Name it with --pq-key "
+            "(book/src/contributing/release-signing-key.md).")
     if not os.path.isfile(keys_file):
         die(f"{keys_file} does not exist.")
 
@@ -239,13 +252,14 @@ def run(argv):
 
     want = sorted(files)
     want_set = set(want)
-    have = sorted(a for a in names if not a.endswith(".minisig"))
+    have = sorted(a for a in names if not a.endswith((".minisig", ".minisig2")))
     missing = sorted((Counter(want) - Counter(have)).elements())
     extra = sorted((Counter(have) - Counter(want)).elements())
     # An old signature is fine (it is replaced), but only for a release file.
     for name in names:
-        if name.endswith(".minisig") and name.removesuffix(".minisig") not in want_set:
-            extra.append(name)
+        for suffix in (".minisig", ".minisig2"):
+            if name.endswith(suffix) and name.removesuffix(suffix) not in want_set:
+                extra.append(name)
     if missing or extra:
         if missing:
             print(f"{tag} is missing these files:\n" + "\n".join(missing), file=sys.stderr)
@@ -255,7 +269,7 @@ def run(argv):
         die(f"Not signing: the files on {tag} are not what release.yml makes.")
 
     with tempfile.TemporaryDirectory() as tmp:
-        return sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files,
+        return sign(tmp, tag, version, commit, rid, key, pq_key, publish, keys_file, files,
                     want_set)
 
 
@@ -266,13 +280,13 @@ def signer(name):
     return "release-extra.yml" if name in extra else "release-gate.yml"
 
 
-def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files, want_set):
+def sign(tmp, tag, version, commit, rid, key, pq_key, publish, keys_file, files, want_set):
     d = os.path.join(tmp, "files")
     os.mkdir(d)
     print(f"Downloading the files of {tag}...")
     if subprocess.run(rl.program("gh", "release", "download", tag, "--dir", d)).returncode:
         die(f"Could not download the files of {tag}.")
-    for old in glob.glob(os.path.join(glob.escape(d), "*.minisig")):
+    for old in glob.glob(os.path.join(glob.escape(d), "*.minisig*")):
         os.remove(old)
     paths = []
     for f in files:
@@ -334,11 +348,19 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
     if read_answer() not in ("y", "Y", "yes", "Yes", "YES"):
         die("Nothing signed.")
 
-    # 7. Sign, all files in one go (one password prompt).
-    sign_key = ["-s", key] if key else classic
+    # 7. Sign, all files in one go per key (one password prompt each). The
+    # key file decides what minisign writes: FILE.minisig2 for a
+    # post-quantum key, FILE.minisig for an Ed25519 one. Step 8 finds a key
+    # given in the wrong place, as the file it should have made is missing.
+    print("Signing with the post-quantum key...")
+    if subprocess.run(rl.program("minisign", "-S", "-s", pq_key, "-t", f"irsync {tag}", "-m",
+                       *paths)).returncode:
+        die("minisign failed with the post-quantum key; nothing was uploaded.")
+    print("Signing with the Ed25519 key...")
+    sign_key = ["-s", key] if key else ["-E"]
     if subprocess.run(rl.program("minisign", "-S", *sign_key, "-t", f"irsync {tag}", "-m",
                        *paths)).returncode:
-        die("minisign failed; nothing was uploaded.")
+        die("minisign failed with the Ed25519 key; nothing was uploaded.")
 
     # 8. Check every signature against the public keys, one key at a time.
     keys_dir = os.path.join(tmp, "keys")
@@ -354,31 +376,36 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
     keys = sorted(glob.glob(os.path.join(glob.escape(keys_dir), "*.pub")))
     if not keys:
         die(f"{keys_file} holds no key.")
+    # Line 2 of a signature file starts with the kind, in base64: "RU" is
+    # "ED", a prehashed Ed25519 signature (the legacy kind, "Ed", is refused
+    # by irsync); "U0" is "SL", a post-quantum one. -H checks the first too;
+    # this second look does not rely on minisign.
+    kinds = [(".minisig2", "U0", "post-quantum", "--pq-key"), (".minisig", "RU", "Ed25519", "--key")]
     for f in files:
-        comment = None
-        for k in keys:
-            # -H: accept only a prehashed signature.
-            r = subprocess.run(rl.program("minisign", "-V", "-H", "-Q", "-p", k, "-m", os.path.join(d, f)),
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-            if r.returncode == 0:
-                comment = r.stdout.rstrip("\n")
-                break
-        if comment is None:
-            hint = (" minisign 2 wrote a post-quantum signature (.minisig2): give --key the "
-                    "Ed25519 secret key." if os.path.exists(os.path.join(d, f + ".minisig2"))
-                    else "")
-            die(f"The signature of {f} does not verify with any key in {keys_file}. Did you sign "
-                f"with the right key?{hint} Nothing was uploaded.")
-        if comment != f"irsync {tag}":
-            die(f"The signature of {f} has the trusted comment '{comment}', not 'irsync {tag}'. "
-                "Nothing was uploaded.")
-        # Line 2 is the signature. "RU" is base64 for "ED", a prehashed
-        # signature; the legacy kind ("Ed") is refused by irsync. -H above
-        # checks this too; this second look does not rely on minisign.
-        sig_lines = read_text(os.path.join(d, f + ".minisig")).split("\n")
-        if len(sig_lines) < 2 or sig_lines[1][:2] != "RU":
-            die(f"The signature of {f} is in minisign's legacy format. Use minisign 0.10 or "
-                "newer, without -l.")
+        for suffix, prefix, kind, flag in kinds:
+            sig = os.path.join(d, f + suffix)
+            if not os.path.isfile(sig):
+                die(f"minisign wrote no {f}{suffix}. Does {flag} name the {kind} secret key? "
+                    "Nothing was uploaded.")
+            comment = None
+            for k in keys:
+                # -H: accept only a prehashed signature (post-quantum ones are).
+                r = subprocess.run(rl.program("minisign", "-V", "-H", "-Q", "-p", k, "-x", sig,
+                                              "-m", os.path.join(d, f)),
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                if r.returncode == 0:
+                    comment = r.stdout.rstrip("\n")
+                    break
+            if comment is None:
+                die(f"The signature {f}{suffix} does not verify with any key in {keys_file}. Does "
+                    f"{flag} name the {kind} secret key? Nothing was uploaded.")
+            if comment != f"irsync {tag}":
+                die(f"The signature {f}{suffix} has the trusted comment '{comment}', not "
+                    f"'irsync {tag}'. Nothing was uploaded.")
+            sig_lines = read_text(sig).split("\n")
+            if len(sig_lines) < 2 or sig_lines[1][:2] != prefix:
+                die(f"The signature {f}{suffix} is not a prehashed {kind} signature. Use "
+                    "minisign 2, without -l. Nothing was uploaded.")
 
     # 9. Upload, then check what is on the release.
 
@@ -404,7 +431,8 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
         expect = []
         for f in files:
             p = os.path.join(d, f)
-            expect += [f"sha256:{sha256_of(p)} {f}", f"sha256:{sha256_of(p + '.minisig')} {f}.minisig"]
+            expect += [f"sha256:{sha256_of(p)} {f}", f"sha256:{sha256_of(p + '.minisig')} {f}.minisig",
+                       f"sha256:{sha256_of(p + '.minisig2')} {f}.minisig2"]
         bad = [line.split(" ", 1)[1] for line in expect if line not in digests]
         count = sum(1 for line in digests if line)
         if count != len(expect):
@@ -413,7 +441,7 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
             print("".join(f"  {b}\n" for b in bad), end="", file=sys.stderr)
             die(f"These files on {tag} are missing or are not the ones that were signed. {note}")
 
-    sigs = [os.path.join(d, f + ".minisig") for f in files]
+    sigs = [os.path.join(d, f + s) for f in files for s in (".minisig", ".minisig2")]
     if subprocess.run(rl.program("gh", "release", "upload", tag, "--clobber", *sigs)).returncode:
         die("The upload failed. The release is still a draft; run this script again.")
     check_release("true", "Not publishing; the release is still a draft. Check it, then run this "
@@ -428,6 +456,7 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
         cmd = [os.path.join(os.path.dirname(sys.argv[0]), "sign-release.sh")]
         if key:
             cmd += ["--key", key]
+        cmd += ["--pq-key", pq_key]
         print("".join(f" {bash_quote(a)}" for a in [*cmd, "--publish", version]))
         return 0
 
@@ -485,4 +514,4 @@ def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files
 
 
 if __name__ == "__main__":
-    rl.main(run, "sign-release.sh [--key PATH] [--publish] VERSION", __doc__)
+    rl.main(run, "sign-release.sh [--key PATH] [--pq-key PATH] [--publish] VERSION", __doc__)

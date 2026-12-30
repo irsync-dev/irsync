@@ -100,29 +100,13 @@ checks other things; see [Windows](#windows).
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.
-- **minisign 0.10 or a newer 0.x**, optional. Maintainers sign releases with it
+- **minisign 2 or newer**, optional. Maintainers sign releases with it
   ([The release signing key](release-signing-key.md)), and it makes the
-  signature test files. Older versions write a signature format that irsync
-  refuses, and minisign 2 signs a new format unless told otherwise. The [`sign-release.sh`](../../../.github/scripts/sign-release.sh) tests also run with the real minisign
+  signature test files. Releases get two signatures, an Ed25519 one and a
+  post-quantum one, and only minisign 2 makes the second kind. The [`sign-release.sh`](../../../.github/scripts/sign-release.sh) tests also run with the real minisign
   when it is there; with the `CI` environment variable set, they fail
-  instead of skipping without it. CI installs minisign 0.12 with
-  [`install-minisign.sh`](../../../.github/scripts/install-minisign.sh), on Linux, on the arm64 Mac and on Windows.
-
-## Windows
-
-The workspace builds and tests on Windows, on x86_64 and ARM64. The stress
-harnesses, `irsync-stress` and `irsync-netstress`, run there too, with
-their end-to-end tests; their campaign scripts have `.cmd` stand-ins, such
-as `crates\irsync-stress\tools\breadth.cmd`. The Unix-only tests are
-behind `#[cfg(unix)]`. The test run is the same
-as elsewhere:
-
-```sh
-cargo test -q --workspace --all-features --no-fail-fast
-```
-
-What you need:
-
+  instead of skipping without it. CI installs minisign 2.0.1 with
+  [`install-minisign.sh`](../../../.github/scripts/install-minisign.sh), on Linux, on the Macs and on Windows.
 - **Git Bash,** which comes with Git for Windows, to run
   [`dev-setup.sh`](../../../tools/dev-setup.sh) and [`ci.sh`](../../../tools/ci.sh). The
   repository's [`.gitattributes`](../../../.gitattributes) keeps the shell scripts with LF line
