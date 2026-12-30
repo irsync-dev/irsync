@@ -28,7 +28,7 @@ pub async fn index() -> Response {
         Some(b) => ([(header::CONTENT_TYPE, content_type("/index.html"))], b).into_response(),
         None => (
             StatusCode::NOT_FOUND,
-            "this irsync was built without its web admin page",
+            "this irsync was built without its web admin panel",
         )
             .into_response(),
     }

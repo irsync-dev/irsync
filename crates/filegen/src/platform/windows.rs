@@ -17,14 +17,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_PRIVILEGE_NOT_HELD, HANDLE,
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_PRIVILEGE_NOT_HELD,
+    HANDLE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileAttributeTagInfo, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandleEx,
-    GetVolumeInformationByHandleW, GetVolumePathNameW, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS,
-    FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
+    FileAttributeTagInfo, FileIdInfo, GetDiskFreeSpaceExW, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetVolumeInformationByHandleW, GetVolumePathNameW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
 };
 use windows_sys::Win32::System::Console::{
     SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT,
@@ -92,13 +93,17 @@ pub const EDGE_NAMES: bool = true;
 
 /// A fixed-size information class and the struct `GetFileInformationByHandleEx`
 /// fills for it. Private to this file, so sealed: implemented only below, for
-/// a struct of integer fields.
+/// structs of integer fields and byte arrays.
 trait InfoClass: Copy + Default {
     const CLASS: FILE_INFO_BY_HANDLE_CLASS;
 }
 
 impl InfoClass for FILE_ATTRIBUTE_TAG_INFO {
     const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileAttributeTagInfo;
+}
+
+impl InfoClass for FILE_ID_INFO {
+    const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileIdInfo;
 }
 
 /// Reads one fixed-size information class of an open file.
@@ -108,10 +113,11 @@ fn file_info<T: InfoClass>(file: &File) -> io::Result<T> {
     // SAFETY: the handle is that of `file`, which stays open for the borrow,
     // so it is valid for the whole call. The buffer is `buf`, a `T` built by
     // `Default`, and the size the call is given is `size_of::<T>()`, so it
-    // writes at most that many bytes, all inside `buf`. `T` is the one type
+    // writes at most that many bytes, all inside `buf`. `T` is one of the two types
     // `InfoClass` is implemented for (it is sealed): FILE_ATTRIBUTE_TAG_INFO
-    // with FileAttributeTagInfo, the struct that class fills. It is a
-    // `#[repr(C)]` struct of two `u32` fields, valid for any bit pattern, so
+    // with FileAttributeTagInfo, FILE_ID_INFO with FileIdInfo, each the
+    // struct its class fills. Both are `#[repr(C)]` structs of integer
+    // fields and byte arrays, valid for any bit pattern, so
     // whatever the call writes leaves `buf` a valid `T`.
     let ok = unsafe {
         GetFileInformationByHandleEx(
@@ -216,6 +222,36 @@ fn kind_of(attributes: u32, reparse_tag: Option<u32>) -> FileKind {
     }
 }
 
+/// A 128-bit file id as the 64 bits of [`Stat`]'s `ino`. NTFS fills
+/// only the low half, which is its 64-bit file index and stays as it is.
+/// ReFS uses both (the directory's number and the file's number in it),
+/// and its own 64-bit index packs the two into fewer bits, so two files
+/// may share one. Here the high half is mixed over all 64 bits first (the
+/// finalizer of MurmurHash3, which maps 0 to 0 and no two values to the
+/// same one): two ids that differ get the same result about once in 2^64
+/// pairs. irsync folds the id the same way.
+fn fold_file_id(id: [u8; 16]) -> u64 {
+    let id = u128::from_le_bytes(id);
+    let (low, mut high) = (id as u64, (id >> 64) as u64);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    high ^= high >> 33;
+    low ^ high
+}
+
+/// Which file the open `file` is, for `ino`: its 128-bit id, folded
+/// ([`fold_file_id`]). FAT32 and exFAT lack that class
+/// (`ERROR_INVALID_PARAMETER`): there the 64-bit `index` is all there is.
+fn file_id(file: &File, index: u64) -> io::Result<u64> {
+    match file_info::<FILE_ID_INFO>(file) {
+        Ok(id) => Ok(fold_file_id(id.FileId.Identifier)),
+        Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => Ok(index),
+        Err(e) => Err(e),
+    }
+}
+
 /// The metadata of the open file `file`.
 fn stat_of(file: &File) -> io::Result<Stat> {
     let info = winapi_util::file::information(file)?;
@@ -239,7 +275,7 @@ fn stat_of(file: &File) -> io::Result<Stat> {
         },
         mode: 0,
         mtime_ns: (i128::from(filetime) + i128::from(FILETIME_EPOCH_SEC) * 10_000_000) * 100,
-        ino: info.file_index(),
+        ino: file_id(file, info.file_index())?,
         dev: info.volume_serial_number(),
         nlink: info.number_of_links(),
         uid: 0,
@@ -299,9 +335,14 @@ pub fn bytes_to_os(bytes: &[u8]) -> io::Result<OsString> {
 /// [`needs_extended`]) below a root not in that form: the path would name
 /// another entry, or a device. filegen's root is canonical, and so in the
 /// extended form.
+///
+/// The components are collected first and joined to `root` in one step:
+/// `PathBuf::push` on a path in the extended form reads the whole path again
+/// and rebuilds it, so a push for each component took time with the square
+/// of the depth.
 pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
     let extended = is_extended(root);
-    let mut path = root.to_path_buf();
+    let mut below = PathBuf::new();
     for part in rel.split(|&b| b == b'/') {
         if ntfs_refuses(part) {
             return Err(io::Error::new(
@@ -323,7 +364,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
                         ),
                     ));
                 }
-                path.push(&name);
+                below.push(&name);
             }
             _ => {
                 return Err(io::Error::new(
@@ -333,7 +374,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
             }
         }
     }
-    Ok(path)
+    Ok(root.join(below))
 }
 
 /// Whether the stored name `part` holds a character NTFS refuses in a
@@ -1277,5 +1318,61 @@ mod tests {
         assert!(unsupported(set_xattr(p, "user.a", b"1")));
         assert!(unsupported(remove_xattr(p, "user.a")));
         assert!(unsupported(get_xattr(p, "user.a").map(drop)));
+    }
+
+    #[test]
+    fn a_file_id_is_folded_into_64_bits() {
+        let id = |high: u64, low: u64| {
+            fold_file_id(((u128::from(high) << 64) | u128::from(low)).to_le_bytes())
+        };
+        // NTFS: only the low half is used, and it stays.
+        for low in [0, 1, 0x0005_0000_0002_3974, u64::MAX] {
+            assert_eq!(id(0, low), low);
+        }
+        // ReFS: a directory's number above, a file's number in it below.
+        let mut seen = std::collections::HashSet::new();
+        for high in (0..200).chain([1 << 20, 1 << 32, u64::MAX]) {
+            for low in (0..200).chain([1 << 12, 1 << 44, u64::MAX]) {
+                assert!(seen.insert(id(high, low)), "{high:#x} {low:#x}");
+            }
+        }
+    }
+
+    /// Where a volume uses only the low half of the 128-bit id (NTFS), a
+    /// file keeps the number it had as its 64-bit index.
+    #[test]
+    fn the_folded_id_is_the_file_index_where_that_is_all_of_it() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("f");
+        std::fs::write(&f, b"x").unwrap();
+        let file = File::open(&f).unwrap();
+        let index = winapi_util::file::information(&file).unwrap().file_index();
+        let id: FILE_ID_INFO = file_info(&file).unwrap();
+        if id.FileId.Identifier[8..] == [0; 8] {
+            assert_eq!(lstat(&f).unwrap().ino, index);
+        } else {
+            eprintln!("skipping: the temporary directory's volume uses all 128 bits");
+        }
+    }
+
+    /// On ReFS (`IRSYNC_TEST_REFS`), the first files of two directories,
+    /// which it numbers alike, are two files; two names of one are one.
+    #[test]
+    fn files_on_refs_are_told_apart_by_the_whole_id() {
+        let Some(base) = std::env::var_os("IRSYNC_TEST_REFS").filter(|p| !p.is_empty()) else {
+            eprintln!("skipping: IRSYNC_TEST_REFS names no directory on a ReFS volume");
+            return;
+        };
+        let d = tempfile::tempdir_in(base).unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for name in ["p", "q", "r"] {
+            let sub = d.path().join(name);
+            std::fs::create_dir(&sub).unwrap();
+            std::fs::write(sub.join("first"), b"x").unwrap();
+            assert!(ids.insert(lstat(&sub.join("first")).unwrap().ino));
+            assert!(ids.insert(lstat(&sub).unwrap().ino));
+        }
+        std::fs::hard_link(d.path().join("p/first"), d.path().join("link")).unwrap();
+        assert!(!ids.insert(lstat(&d.path().join("link")).unwrap().ino));
     }
 }

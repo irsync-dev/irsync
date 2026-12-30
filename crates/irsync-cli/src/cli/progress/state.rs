@@ -434,6 +434,10 @@ impl Live {
                 self.xfr += 1;
                 self.done_bytes = self.done_bytes.saturating_add(*size);
             }
+            // Counted with the peer's skipped bytes, not as a transfer.
+            Event::FileInPlace(p) => {
+                self.rows.remove(p);
+            }
             Event::WouldTransfer(_) | Event::WouldLink(..) | Event::Linked(..) => {}
             Event::Skipped(_, size) => {
                 self.skipped_local = self.skipped_local.saturating_add(*size);

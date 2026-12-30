@@ -303,13 +303,16 @@ APIs everywhere else.
   `irsync-engine` re-exports it as `irsync_engine::platform`.
 - **`Dir`.** One type: a directory held open. Everything done below a
   root goes through it, by a single name: descend (open or create a
-  subdirectory), files (open, create new, open a regular file with its
-  stat), look (stat without following, read a link, list the names),
+  subdirectory), files (open, create new), look (stat without
+  following, read a link, list the names),
   change (remove a file, remove an empty directory, rename into another
   `Dir`, hard link from another `Dir`), create (a symlink; on Unix
   also a FIFO or device), metadata (set mtime; on Unix also mode and
-  owner). No operation takes a path of more than one component, and none
-  follows a link. The Unix-only operations exist on Windows too and
+  owner). No operation follows a link, and each takes a single name but
+  one: `open_beneath` opens a directory several components down in one
+  call where the system has a call that refuses every link on the way
+  (`openat2` on Linux, `O_NOFOLLOW_ANY` on macOS), and elsewhere tells
+  the caller to walk. The Unix-only operations exist on Windows too and
   answer *not supported*. Walking a `RelPath` below a root stays in
   `crates/irsync-engine/src/fs/safe.rs`, written once on top of `Dir`.
   [ADR-0014](ADR-0014-receiver-write-containment.md) holds the safety
@@ -469,8 +472,13 @@ beside the user's ssh keys.
 | Client key | `%USERPROFILE%\.irsync\id_ed25519` |
 
 `identity` in the config and `--identity` still name another file.
-Unix locations did not change. A variable that is unset is replaced by
-the folder Windows reports, never by the current directory
+On Unix the defaults are where they were, with two changes made during
+the port: `XDG_CONFIG_HOME` is honoured for the config as
+`XDG_STATE_HOME` already was for the state, and without a home
+directory there is no default location, where the current directory
+used to stand in (`default_locations` in
+`crates/irsync-platform/src/unix.rs`). On Windows a variable that is
+unset is replaced by the folder Windows reports, never by the current directory
 (`default_locations` in `crates/irsync-platform/src/windows.rs`).
 Before [#376](https://github.com/irsync-dev/irsync/pull/376) the key was made under `%APPDATA%\irsync`.
 
@@ -744,6 +752,12 @@ test bans `winapi_util` outside the platform crate.
   without one was still refused: safe, but wrong ([#395](https://github.com/irsync-dev/irsync/issues/395)). [#486](https://github.com/irsync-dev/irsync/pull/486)
   (2026-12-04) fixed that with `long_path_name` in the platform crate,
   and the limit left the book's limitations page.
+  The review of the whole port ([#418](https://github.com/irsync-dev/irsync/issues/418)) then found the same gap in the
+  receiver: a new name from the peer that was another entry's short
+  name was written through into that entry
+  ([#1232](https://github.com/irsync-dev/irsync/issues/1232)). The planner now looks a new name up in its directory
+  where names may alias, and refuses one the directory answers to but
+  does not list.
 - **The special-files warning is not repeated** when a session whose plan
   was complete resumes; the next run shows it.
 - **`process_cpu_seconds_total`, `process_max_resident_memory_bytes` and
@@ -796,7 +810,9 @@ test bans `winapi_util` outside the platform crate.
   daemon cannot talk.
 - **Stored state:** on Windows the config is in `%APPDATA%\irsync`, the
   state in `%LOCALAPPDATA%\irsync`, the client key in
-  `%USERPROFILE%\.irsync`. Unix locations did not change. The file
+  `%USERPROFILE%\.irsync`. On Unix the config now follows
+  `XDG_CONFIG_HOME`, and nothing is put under the current directory
+  when there is no home. The file
   lock on Windows takes one byte far past the end, so the locked file
   stays readable; file formats did not change.
 - **Security:** containment on Windows is as on Unix

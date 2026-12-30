@@ -23,15 +23,16 @@ rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
 nightly the fuzz targets build with, the `llvm-tools` component, uv, and
 cargo-nextest, cargo-deny, cargo-fuzz, cargo-llvm-cov, zizmor, dist,
-actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc that builds
-the text man pages. The nightly
-is a large download, and only fuzzing and Miri need it. Those twelve tools
+actionlint, shellcheck, mdbook, mdbook-d2, d2, Zola, vl-convert and the
+pandoc that builds the text man pages. The nightly
+is a large download, and only fuzzing and Miri need it. Those fourteen tools
 are downloaded from their release pages and checked against SHA-256s kept
 in the script. Cargo builds a tool only where its project has no binary for
 your machine, or when the script's hashes are for another version than
 CI's. There is no shellcheck or d2 binary for FreeBSD; there the script names
-what to install. They are held to the versions CI uses: if you have another
-version, it is replaced. mdbook-d2 is the exception: it prints no version,
+what to install. Zola and vl-convert have none for FreeBSD or for Windows on
+arm64, and the site and the offline book cannot be built there. They are held to the
+versions CI uses: if you have another version, it is replaced. mdbook-d2 is the exception: it prints no version,
 so a copy you already have is kept. It points git at the repo's hooks. System tools
 such as rsync, Python and a C compiler it only checks, naming the package
 to install. `tools/dev-setup.sh --check` reports without changing anything.
@@ -58,6 +59,10 @@ checks other things; see [Windows](#windows).
   the `CI` environment variable set, the test fails instead of skipping. On
   macOS the bundled rsync (2.6.9 or openrsync) is too old:
   `brew install rsync`.
+- **zsh and fish**, for [`press_tab.rs`](../../../crates/irsync/tests/press_tab.rs),
+  which presses Tab in each shell irsync completes in. Without one of them
+  its test prints a line and passes; with the `CI` environment variable set,
+  it fails instead.
 - **`curl`, and a `tar` that writes and reads `.tar.xz`**, for
   [`ssh_release.rs`](../../../crates/irsync/tests/ssh_release.rs), which builds a small release
   tarball and downloads it from a local directory. GNU tar needs the `xz`
@@ -78,7 +83,7 @@ checks other things; see [Windows](#windows).
   out of date, and `tools/ci.sh check` fails. Without that pandoc
   (FreeBSD has no download) the comparison is skipped, and CI makes it.
 - **dx, npm and the `wasm32-unknown-unknown` target**, for the web
-  admin's page (ADR-0059). Its source is the workspace in
+  admin panel (ADR-0059). Its source is the workspace in
   [`web/`](../../../web), and the built page is checked in under
   [`crates/irsync-web/app`](../../../crates/irsync-web/app), so a build of
   irsync needs none of them. After a change under `web/`, or to the
@@ -369,7 +374,9 @@ and refuses a program that still needs its DLLs.
 
 The `freebsd-build` job builds the FreeBSD tarball with the same build
 script. It runs on FreeBSD x86_64 and arm64, and CI does not run it. GitHub
-runs it, for x86_64 only, in a workflow you start by hand: see
+runs it, for x86_64 only, in a workflow you start by hand; a core
+maintainer's run builds arm64 too, on a dedicated arm64 FreeBSD runner
+(ADR-0069-dedicated-arm64-runners). See
 [Building a version on FreeBSD](releasing.md#building-a-version-on-freebsd).
 
 The `freebsd-cross` job builds the arm64 FreeBSD tarball on Linux, since

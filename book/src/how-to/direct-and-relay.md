@@ -47,10 +47,11 @@ closes the connection, and the client prints:
 the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
 ```
 
-The stricter side wins. If the path moves onto one of n0's relays during a
-sync, the sync closes the connection and dials again, as after a network
-drop. Run the same command again to resume. A few packets may still cross
-n0's relay before the close.
+The stricter side wins. If the direct path goes quiet for 10 seconds during
+a sync, with only n0's relays left, or the path moves onto one of them, the
+sync closes the connection and dials again, as after a network drop. It
+closes before iroh would send the sync's data over n0's relay. Run the same
+command again to resume.
 
 ## Wait longer for a direct path
 
@@ -140,6 +141,7 @@ over your relay. Only n0's relays are held back: a sync that would land on
 one of them is still stopped.
 
 1. Run `iroh-relay` on a host both sides can reach.
+   [Run your own relay](run-your-own-relay.md) shows how, step by step.
 
 2. Point the daemon at it, then [reload](change-exports.md#reload-the-daemon-settings):
 
@@ -155,6 +157,14 @@ one of them is still stopped.
    ```
 
    For one sync, `--relay URL` does the same.
+
+The client looks for the daemon on its own relay, and through the lookups as
+well. When both sides name the same relay, it needs no lookup: you can turn
+them all off. Keep n0's DNS service or the DHT on if some of your daemons use
+another relay. Without them, the client finds those daemons only by
+[their address](#dial-a-known-address).
+[Which outside servers irsync contacts](../explanation/outside-servers.md#without-n0)
+shows how to do without n0.
 
 ## Turn the lookups off
 

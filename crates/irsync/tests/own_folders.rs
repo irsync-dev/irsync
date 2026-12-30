@@ -9,7 +9,7 @@ mod common;
 use common::irsync_bin as irsync;
 use irsync_daemon::authz::{Authorizer, FileAuthorizer};
 use irsync_engine::config::paths::Paths;
-use irsync_engine::config::settings::{DaemonSettings, Settings, WebAdminSettings};
+use irsync_engine::config::settings::{DaemonSettings, PanelSettings, Settings};
 use irsync_engine::manage::own_folders::OwnFolders;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -100,10 +100,10 @@ fn a_key_kept_elsewhere_counts() {
             identity: tmp.join("keys/daemon_ed25519"),
             ..DaemonSettings::default()
         },
-        web_admin: WebAdminSettings {
-            identity: tmp.join("web/web_admin_ed25519"),
-            cert_key: tmp.join("tls/web_admin_cert_key.pem"),
-            ..WebAdminSettings::default()
+        panel: PanelSettings {
+            identity: tmp.join("web/panel_ed25519"),
+            cert_key: tmp.join("tls/panel_cert_key.pem"),
+            ..PanelSettings::default()
         },
         ..Settings::default()
     };

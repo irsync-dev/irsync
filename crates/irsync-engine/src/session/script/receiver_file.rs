@@ -109,6 +109,7 @@ async fn planning_whole_file_goes_to_placed() {
         (plan.file_id, Status::Done as i32)
     );
     assert_eq!(ack.matched, 0);
+    assert!(!ack.in_place, "a transferred file");
     let room = expect_msg!(peer, ListRoom);
     assert_eq!(room.records, u64::from(n));
     let root = rig.t.root().to_path_buf();
@@ -133,6 +134,50 @@ async fn planning_up_to_date_sends_nothing() {
     let o = outcome.expect("the role ends cleanly");
     assert_eq!(done.files_placed, 0);
     assert_eq!(o.files_skipped, 1);
+}
+
+/// The session's counts for the metrics grow as the receiver works, so a
+/// session that fails still has them (#1203): an entry counts as listed
+/// once planned, a file as skipped once found up to date, and as created
+/// only once placed.
+#[tokio::test(start_paused = true)]
+async fn the_metrics_counts_grow_as_the_work_is_done() {
+    use crate::session::counts::Counts;
+    let same = bytes(10_000, 3);
+    let seed: &[(&str, &[u8])] = &[("a", &same)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    peer.write("a", &same);
+    peer.same_mtime("a", &rig.t.root().join("a"));
+    peer.write("b", &bytes(1000, 4));
+    peer.listing(vec![peer.entry("a"), peer.entry("b")]).await;
+    peer.end_listing().await;
+    let counts = rig.t.ctx.busy.clone();
+    // The two files and the root.
+    let listed = crate::scan::ListStats {
+        reg: 2,
+        dir: 1,
+        ..Default::default()
+    };
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"b");
+    assert_eq!(
+        counts.counts.get(),
+        Counts::new(&listed, 1, 0),
+        "not placed yet"
+    );
+    let list = peer.chunk_list(plan.file_id, "b");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(plan.file_id, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    expect_msg!(peer, Ack);
+    expect_msg!(peer, ListRoom);
+    let placed = Counts::new(&listed, 1, 1).with_transferred(1);
+    assert_eq!(counts.counts.get(), placed, "placed");
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(counts.counts.get(), placed);
 }
 
 /// Planning: this is a dry run → nothing is sent (Up to date), and
@@ -232,6 +277,7 @@ async fn opening_delta_identical_settles_after_the_verdict() {
     let ack = expect_msg!(peer, Ack);
     assert_eq!(ack.status, Status::Done as i32);
     assert_eq!(ack.matched, content.len() as u64);
+    assert!(ack.in_place, "an identical file is left in place");
     assert_eq!(
         expect_msg!(peer, ListRoom).records,
         list.digest.chunks.len() as u64

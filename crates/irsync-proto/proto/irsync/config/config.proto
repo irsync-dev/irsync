@@ -40,7 +40,7 @@ message Config {
   repeated ServerEntry servers = 11;
   repeated ClientEntry clients = 12;
   repeated Export exports = 13;
-  WebAdmin web_admin = 14;
+  Panel panel = 14;
   optional uint32 concurrent_opens = 15;
 }
 
@@ -88,8 +88,8 @@ message Daemon {
   bool browse_roots_set = 24;  // the key is in the file, even when empty
 }
 
-// The web admin (ADR-0059), which `irsync setup --web-admin=yes` sets up.
-message WebAdmin {
+// The panel (ADR-0059), which `irsync setup --panel=yes` sets up.
+message Panel {
   Comment comment = 1; map<string, Comment> key_comments = 2; repeated string tail = 3;
   optional string identity = 4;
   optional string listen = 5;

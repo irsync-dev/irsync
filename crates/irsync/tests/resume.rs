@@ -176,6 +176,18 @@ fn twenty_files(root: &Path) {
     }
 }
 
+/// Drops the connection partway through. On a push the daemon receives and
+/// counts bytes that arrived. On a pull it sends, and bytes it has written
+/// may all still sit in QUIC's send buffer, since a data stream frees its
+/// `--parallel` slot once its data is buffered (#1111): count placed files
+/// there instead, so the resumed run has some to skip.
+fn drop_midway(h: &Harness, flow: Flow) {
+    match flow {
+        Flow::Push => h.daemon.fault.drop_after_bytes(10 * MIB as u64),
+        Flow::Pull => h.daemon.fault.drop_after_files(5),
+    }
+}
+
 /// No reconnects: the first failure ends the run.
 fn no_reconnect() -> ReconnectOpts {
     ReconnectOpts {
@@ -200,7 +212,7 @@ async fn connection_drop_mid_transfer_completes_byte_exact() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
 
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
@@ -233,7 +245,14 @@ async fn a_push_lost_at_session_done_resumes() {
         let h = Harness::new().await;
         twenty_files(h.src(Flow::Push));
         let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        h.daemon.hooks.lock().unwrap().drop_at_done = Some(armed.clone());
+        // Why the daemon kept a record, to show should it keep the wrong
+        // one (#1219).
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let mut hooks = h.daemon.hooks.lock().unwrap();
+            hooks.drop_at_done = Some(armed.clone());
+            hooks.kept = Some(kept.clone());
+        }
         let (out, reconnects) = h
             .run_reconnect(&opts, Flow::Push, fast(), h.local_side())
             .await;
@@ -247,7 +266,53 @@ async fn a_push_lost_at_session_done_resumes() {
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
         // The resumed connection ended cleanly: the daemon forgot it.
-        assert!(stored(&h).is_empty(), "the finished session was kept");
+        // The first connection keeps it, lost at its end; the second must not.
+        let kept = kept.lock().unwrap();
+        assert!(
+            stored(&h).is_empty(),
+            "the finished session was kept; the daemon kept a record {} times: {kept:#?}",
+            kept.len()
+        );
+        assert_eq!(kept.len(), 1, "{kept:#?}");
+    })
+    .await;
+}
+
+/// A session whose client read its end, but whose close never reached the
+/// daemon: a close is a single packet, sent once. The daemon forgets the
+/// session all the same, as the client ended its control stream (#1219).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_finished_session_whose_close_is_lost_is_forgotten() {
+    within60(async {
+        let opts = archive_opts();
+        for flow in [Flow::Push, Flow::Pull] {
+            let h = Harness::new().await;
+            fs::write(h.src(flow).join("f"), data(1024, 3)).unwrap();
+            let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            h.daemon.hooks.lock().unwrap().kept = Some(kept.clone());
+            let conn = h
+                .client
+                .connect(h.daemon.addr.clone(), irsync_proto::ALPN)
+                .await
+                .unwrap();
+            irsync_engine::net::tap::ConnTap::of(&conn).set_local_id(h.client.id());
+            let out = irsync_engine::session::engine::run_client(
+                conn.clone(),
+                Harness::hello(flow),
+                h.local_side(),
+                &opts,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            // Not the `done` a client closes with: the daemon sees the
+            // connection end another way, as when that packet is lost.
+            conn.close(99u32.into(), b"lost");
+            h.daemon.settle().await;
+            let kept = kept.lock().unwrap();
+            assert!(stored(&h).is_empty(), "{flow:?}: kept: {kept:#?}");
+            assert!(kept.is_empty(), "{flow:?}: {kept:#?}");
+        }
     })
     .await;
 }
@@ -366,7 +431,7 @@ async fn resumed_pull_keeps_inflight_cap() {
         let h = Harness::new().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -395,7 +460,7 @@ async fn client_restart_resumes_same_session() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
 
             // First "process": the connection drops and it gives up.
             let (first, reconnects) = h
@@ -485,7 +550,7 @@ async fn foreign_client_cannot_resume_session() {
         let (h, guest) = Harness::with_guest().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -494,7 +559,8 @@ async fn foreign_client_cannot_resume_session() {
 
         // Another authorised key presents the dormant session's id.
         let guest_dir = tempfile::tempdir().unwrap();
-        let guest_state = tempfile::tempdir().unwrap();
+        let guest_state =
+            irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         fs::write(guest_dir.path().join("evil.txt"), b"not yours").unwrap();
         let side = Harness::side_for(guest_dir.path(), guest_state.path());
         let conn = guest
@@ -620,7 +686,7 @@ async fn unknown_session_falls_back_to_fresh() {
         let h = Harness::new().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -938,7 +1004,7 @@ async fn resumed_session_reports_the_listed_totals() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert_eq!(reconnects, 1, "{flow:?}");
@@ -973,7 +1039,7 @@ async fn resumed_session_reports_the_created_count() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert_eq!(reconnects, 1, "{flow:?}");

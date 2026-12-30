@@ -1,8 +1,8 @@
 //! The admin folder picker (ADR-0059): the folders directly inside a
 //! path, for a client with `admin = "rw"`. Only under `[daemon]
 //! browse_roots`, links resolved; never a folder an export may not be
-//! (one that holds irsync's own folders), and nothing in the state
-//! directory. A path it will not look into gets the same answer as one
+//! (one that holds irsync's own folders, or in a container one not
+//! mounted from outside), and nothing in the state directory. A path it will not look into gets the same answer as one
 //! that does not exist.
 
 use std::path::{Path, PathBuf};
@@ -70,7 +70,7 @@ pub fn list(
         let Some(target) = real(&at.join(&name)) else {
             continue;
         };
-        if target.is_dir() && under_a_root(&target) && own.conflict(&target).is_none() {
+        if target.is_dir() && under_a_root(&target) && own.check(&target).is_ok() {
             names.push(name);
         }
     }

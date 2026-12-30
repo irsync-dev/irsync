@@ -54,7 +54,13 @@ allow-dirty = ["ci"]
 # directories; they land in the tarball as irsync-<target>/man/ (the man
 # pages, empty on Windows) and irsync-<target>/doc/book/ (the offline book,
 # with the man pages as HTML inside it; ADR-0051).
-include = ["packaging/dist/man", "packaging/dist/doc"]
+#
+# auto-includes is off because it would add CHANGELOG.md too: the release
+# notes are written after the build, and a change to them must not change the
+# archives (ADR-0075). So README.md and LICENSE are named here. dist still
+# reads CHANGELOG.md for the release page.
+auto-includes = false
+include = ["packaging/dist/man", "packaging/dist/doc", "README.md", "LICENSE"]
 
 # Our own installer, in place of dist's shell installer, so it can install
 # the man pages too (packaging/installer). Built in build-global-artifacts,

@@ -26,7 +26,7 @@ workflows do. Into DIR go:
   crates.csv     build time per crate, from cargo build --timings
   tests.csv      time per test, from nextest's report
   sizes.csv      the build folders, the cargo cache and the programs
-  machine.json   processor, cores, memory, runner image
+  machine.json   processor, cores, memory, runner image, the run and the runner
   summary.md     the peaks
 
 Command lines may hold secrets and anyone can download the files, so only a
@@ -53,6 +53,18 @@ TOP = 5
 LOG_SECONDS = 30
 # Walking the build folders at the end may take this long, not more.
 WALK_SECONDS = 20
+# A disk freeze: nearly all the time stuck waiting for the disk while the CPU
+# sits idle, for this long without a break (#1254).
+FREEZE_STALLED_PERCENT = 90
+FREEZE_CPU_PERCENT = 15
+FREEZE_SECONDS = 5
+# A stall: the machine barely ran, so the monitor's own samples came late. A
+# gap counts when it lost this much time; gaps with less than STALL_BREAK
+# seconds between them are one stall, listed when it lost STALL_SECONDS (#1320).
+SAMPLE_SECONDS = 1
+GAP_SECONDS = 0.5
+STALL_BREAK = 10
+STALL_SECONDS = 5
 GIB = 2**30
 COMPILERS = ("rustc", "clippy-driver", "rustdoc")
 PROGRAMS = {n + e for n in ("irsync", "fileset", "filegen") for e in ("", ".exe")}
@@ -319,10 +331,28 @@ class Peaks:
         self.first = {}
         self.at_memory_peak = (None, [])
         self.largest = {}
+        # Every unbroken wait for the disk, however short: start, end, job, step.
+        self.waits = []
+        self.waiting = False
+        # Every sample that came late: start, end, seconds lost, job, step.
+        self.gaps = []
+        self.late = False
 
     def add(self, row, top, seconds):
         self.samples += 1
         self.seconds += seconds
+        waiting = (row.get("stalled_io_percent", 0) > FREEZE_STALLED_PERCENT
+                   and row.get("cpu_percent", 100) < FREEZE_CPU_PERCENT)
+        if waiting and not self.waiting:
+            # A sample tells of the time since the one before it.
+            self.waits.append([row["time"] - seconds, row["time"], row.get("job", ""), row.get("step", "")])
+        elif waiting:
+            self.waits[-1][1] = row["time"]
+        self.waiting = waiting
+        lost = seconds - SAMPLE_SECONDS
+        self.late = lost >= GAP_SECONDS
+        if self.late:
+            self.gaps.append((row["time"] - seconds, row["time"], lost, row.get("job", ""), row.get("step", "")))
         for k, v in row.items():
             if not isinstance(v, (int, float)) or k == "time":
                 continue
@@ -338,6 +368,30 @@ class Peaks:
 
     def average(self, k):
         return self.sums.get(k, 0) / self.seconds if self.seconds else 0
+
+    def freezes(self):
+        """The waits long enough to count: start, end, job, step, and whether
+        it was still going at the last sample."""
+        return [(*w, self.waiting and w is self.waits[-1]) for w in self.waits
+                if w[1] - w[0] >= FREEZE_SECONDS]
+
+    def stalls(self):
+        """The times the machine barely ran, without the disk freezes: start,
+        end, seconds lost, job, step, and whether it was still going at the
+        last sample."""
+        freezes = self.freezes()
+        found = []
+        for gap in self.gaps:
+            start, end, lost, job, step = gap
+            if any(start < f[1] and end > f[0] for f in freezes):
+                continue
+            going = self.late and gap is self.gaps[-1]
+            if found and start - found[-1][1] < STALL_BREAK:
+                found[-1][1:3] = end, found[-1][2] + lost
+                found[-1][5] = going
+            else:
+                found.append([start, end, lost, job, step, going])
+        return [tuple(s) for s in found if s[2] >= STALL_SECONDS]
 
 
 def cpu_model():
@@ -371,10 +425,12 @@ def machine():
             "memory_bytes": psutil.virtual_memory().total,
             "swap_bytes": attempt(lambda: psutil.swap_memory().total),
             "drives": {d: attempt(lambda: shutil.disk_usage(d).total) for d in drives()},
-            # Set on GitHub: the runner image, and which run this is.
+            # Set on GitHub: the runner image, which run this is, and the runner.
+            # GITHUB_JOB is the same for every job of a matrix; the run, its
+            # attempt and the runner's name together tell which job it was.
             **{k.lower(): env[k] for k in ("ImageOS", "ImageVersion", "GITHUB_WORKFLOW", "GITHUB_JOB",
                                            "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA",
-                                           "GITHUB_REF") if env.get(k)}}
+                                           "GITHUB_REF", "RUNNER_NAME") if env.get(k)}}
 
 
 def folder_sizes(root, deadline):
@@ -488,12 +544,43 @@ def mib(n):
     return f"{n / 2**20:.0f} MiB"
 
 
+def command_of(step):
+    """A step and its command, cut to fit a table on the run's page."""
+    command = step["command"].replace("|", "\\|")
+    command = command if len(command) <= 80 else command[:77] + "..."
+    return f"{step['step']}: `{command}`"
+
+
+def times_table(head, going_text, found, steps):
+    """A table of start, end, seconds, job, step and whether it was still
+    going at the end, or nothing when none were found."""
+    if not found:
+        return []
+    lines = ["", head, "| --- | --- | --- |"]
+    for start, end, seconds, job, step, going in found:
+        ran = [s for s in steps if s["step"] == step and s.get("job", job) == job]
+        clock = [time.strftime("%H:%M:%S", time.gmtime(t)) for t in (start, end)]
+        lines.append(f"| {clock[0]} to {clock[1]}{f', {going_text} when the job ended' if going else ''} | "
+                     f"{seconds} | {command_of(ran[0]) if ran else step} |")
+    return lines
+
+
+def freeze_lines(peaks, steps):
+    """The disk freezes, and the other times the machine barely ran."""
+    return (times_table("| Disk freezes (UTC) | Seconds | Step |", "still frozen",
+                        [(s, e, f"{e - s:.0f}", *rest) for s, e, *rest in peaks.freezes()], steps)
+            + times_table("| Stalls (UTC) | Seconds lost | Step |", "still stalled",
+                          [(s, e, f"{lost:.0f} of {e - s:.0f}", *rest)
+                           for s, e, lost, *rest in peaks.stalls()], steps))
+
+
 def summary(info, peaks, steps, sizes, own):
     """The peaks as Markdown, for the run's page."""
     high, low = peaks.highest, peaks.lowest
     title = " ".join(str(info.get(k)) for k in ("system", "machine") if info.get(k))
-    job = info.get("github_job")
-    lines = [f"### Machine use: {title}{f', {job}' if job else ''}", "",
+    job, runner = info.get("github_job"), info.get("runner_name")
+    # The runner, because a disk freeze or little memory belongs to a machine.
+    lines = [f"### Machine use: {title}{f', {job}' if job else ''}{f' on {runner}' if runner else ''}", "",
              f"{info['cpu']}, {info['cores']} cores, {gib(info['memory_bytes'])} memory, "
              f"{peaks.seconds / 60:.1f} minutes", "", "| | Peak | Average |", "| --- | --- | --- |"]
     used = high.get("memory_used_bytes", 0)
@@ -527,14 +614,13 @@ def summary(info, peaks, steps, sizes, own):
             lines.append(f"- Size of {'the build folder' if r['kind'] == 'target' else 'the cargo cache'}: "
                          f"{'' if r['complete'] else 'over '}{gib(r['bytes'])}")
     lines.append(f"- The monitor itself: {own:.1f} s of CPU time, {peaks.samples} samples")
+    lines += freeze_lines(peaks, steps)
     longest = sorted(steps, key=lambda s: float(s["seconds"]), reverse=True)[:5]
     if longest:
         lines += ["", "| Longest steps | Minutes | Cores busy | Largest process |", "| --- | --- | --- | --- |"]
         for s in longest:
-            command = s["command"].replace("|", "\\|")
-            command = command if len(command) <= 80 else command[:77] + "..."
             size = gib(int(s["max_process_bytes"])) if s.get("max_process_bytes") else ""
-            lines.append(f"| {s['step']}: `{command}` | {float(s['seconds']) / 60:.1f} | "
+            lines.append(f"| {command_of(s)} | {float(s['seconds']) / 60:.1f} | "
                          f"{s.get('cores_busy', '')} | {size} |")
     return "\n".join(lines) + "\n\n"
 
@@ -601,7 +687,7 @@ def record(out, parent, log):
                   f"of {gib(row['memory_total_bytes'])}, disk {gib(free)} free{most}",
                   file=sys.stderr, flush=True)
         last = clock
-        time.sleep(max(0.05, clock + 1 - time.monotonic()))
+        time.sleep(max(0.05, clock + SAMPLE_SECONDS - time.monotonic()))
         clock = time.monotonic()
     system_table.close()
     process_table.close()

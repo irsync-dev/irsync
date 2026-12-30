@@ -443,7 +443,7 @@ fb: "fuzz-build (Linux)" {
 | `script-tests` | the tests of `workflows` alone, for Windows | when the change touches `.github/`, `tools/` or `packaging/`, as `windows-scripts` |
 | `shell-scripts` | shellcheck findings in any shell script | always, as a step of `workflows` |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
-| `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
+| `web-app` | a web admin panel in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
 | `release-build` | a broken release build or archive | when a pull request touches what it is made from; on `main`, after every push with code |
 | `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
 | `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |
@@ -656,9 +656,7 @@ docs -> no: "every file is"
 A docs-only pull request still gets a green `CI result`: the skipped
 builds count as passed. The same job also prints `site=true` when the
 change touches what the site is built from (`book/`, `site/`, `crates/`,
-`tools/`, `docs/` and a few files), and the `site` job runs only then. The `changes` job also checks that `CHANGELOG.md`
-has a section for the current version, because that test lives in the
-skipped builds.
+`tools/`, `docs/` and a few files), and the `site` job runs only then.
 
 The release build runs on a pull request only when `code-changed.sh` also
 prints `release=true` (#1019): the change touches code and something the
@@ -689,7 +687,14 @@ SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
 restores `main`'s cache but never saves its own, because those would push
 `main`'s out of the repository's 10 GB.
 
-The dedicated runners (ADR-0066) do not use GitHub's cache. They keep their
+A core maintainer's runs use dedicated runners of our own (ADR-0066 and
+ADR-0069-dedicated-arm64-runners) for the x86_64 and arm64 Linux jobs, the
+short checks, the Mac and `freebsd.yml` started by hand, which there builds
+arm64 FreeBSD natively too; Windows, the prerelease runs and the releases
+stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is
+GitHub's own Mac.
+
+The dedicated runners do not use GitHub's cache. They keep their
 disks from job to job, so each keeps the toolchains and one build folder per
 job and target in `~/.cache/irsync-ci`, and Cargo's downloads in `~/.cargo`.
 `.github/scripts/kept-rust.sh` moves the build folder into the checkout
@@ -714,8 +719,17 @@ it is setup.
 ### What a job uses of its machine
 
 Every job that runs `tools/ci.sh` records its memory, CPU, disk and network
-use, once a second. The peaks are on the run's page, one table per job, and
-the files are in the run's `ci-monitor-...` artifacts for 30 days:
+use, once a second. The peaks are on the run's page, one table per job
+under a heading that names the job and its runner, and
+the files are in the run's `ci-monitor-...` artifacts for 30 days. On Linux
+the table also lists each disk freeze: 5 seconds or more in which programs
+were stuck waiting for the disk more than 90% of the time while the CPU was
+under 15% busy, with its start and end in UTC and the step that was running.
+A test with a time limit that failed in those seconds most likely failed
+because of the freeze. On every system a second table lists each stall: a time
+when the whole machine barely ran, seen by the monitor's own samples coming
+late. It lists stalls that lost 5 seconds or more, and leaves out the disk
+freezes. A stall can make a test with a time limit fail too:
 
 ```sh
 gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
@@ -728,7 +742,7 @@ gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
 | `steps.csv` | each command `tools/ci.py` ran: its time, how it ended, CPU time, its largest process and more, as the system counted them |
 | `crates.csv`, `tests.csv` | build time per crate and time per test |
 | `sizes.csv` | the build folder, the cargo cache and the finished programs |
-| `machine.json` | processor, cores, memory and runner image |
+| `machine.json` | processor, cores, memory and runner image; on GitHub also the run, its attempt and the runner's name, which together tell which job it was |
 
 `time` in the first two and `start` and `end` in `steps.csv` are seconds
 since 1970, so the files fit together. Some things to know when you read them:
@@ -892,7 +906,7 @@ build: "build job, 2-6 min" {
   grid-rows: 1
   grid-gap: 16
   t: "1. site tool tests"
-  b: "2. site/build.sh:\n4 books + landing page"
+  b: "2. site/build.sh:\n4 books + the site's pages"
   c: "3. site/tools/check.py"
 }
 staging: "staging job\nwrangler deploy\nto irsync-dev"

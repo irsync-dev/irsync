@@ -38,14 +38,53 @@ use crate::platform::clone::Cloned;
 use crate::scan::ScanItem;
 use crate::telemetry::meter::{Activity, Counter, Meter};
 
-/// Data streams a sender keeps open at once. Each waits a round trip for
-/// the peer's acknowledgement after its last byte, so on a long link this
-/// bounds files per round trip; from a cold spinning disk it is also the
-/// reads in flight (decision 8 of
-/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`). The receiver
-/// accepts 256 at once (`net::endpoint`).
-pub const DEFAULT_PARALLEL: usize = 128;
+/// Data streams a sender keeps sending on at once. A stream gives its slot
+/// back once its data is sent, without waiting the round trip for the peer's
+/// acknowledgement; the peer allows up to `net::endpoint::MAX_UNI_STREAMS`
+/// open streams, which covers those still waiting. From a cold spinning disk
+/// this is also the reads in flight (decisions 8 and 19 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
+pub const DEFAULT_PARALLEL: usize = 256;
+/// The send priority of data streams: below the default of 0 that the
+/// control and listing streams keep, so their messages go first.
+const DATA_PRIORITY: i32 = -1;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
+
+/// How a file's data streams end (`DataChunk.unchanged_list`): once a
+/// stream's chunks are written, the source's stat is taken again, and the
+/// stream ends with the mark for chunk list `list` when it is still
+/// `hashed`. A changed stat fails the range as `InvalidData`, like a
+/// chunk that no longer matches. `hashed` `None`: the mark without the stat
+/// (tests that skip the checks before placing).
+#[derive(Clone, Copy, Debug)]
+pub struct StreamEnd {
+    pub list: u32,
+    pub hashed: Option<Freshness>,
+}
+
+/// A `--parallel` slot, held while a stream sends; dropping it frees the
+/// slot.
+struct Slot {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    inner: Arc<Inner>,
+}
+
+impl Slot {
+    fn new(permit: tokio::sync::OwnedSemaphorePermit, inner: Arc<Inner>) -> Self {
+        let now = inner.sending.fetch_add(1, Ordering::SeqCst) + 1;
+        inner.max_sending.fetch_max(now, Ordering::SeqCst);
+        Self {
+            _permit: permit,
+            inner,
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.inner.sending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// The most a bucket saves up while idle (and never more than one second
 /// of its rate, so a low limit does not burst far past it after a pause).
@@ -107,7 +146,9 @@ struct Inner {
     sem: Arc<Semaphore>,
     bucket: Option<Mutex<Bucket>>,
     active: AtomicU32,
-    max_active: AtomicU32,
+    /// Streams holding a `--parallel` slot, sending; and their high-water mark.
+    sending: AtomicU32,
+    max_sending: AtomicU32,
     /// Sends waiting for the peer to allow another stream.
     opening: AtomicU32,
     /// Sends waiting for the peer to acknowledge every byte.
@@ -125,6 +166,9 @@ struct Inner {
     /// Runs before a stream is reset (see `SideHooks::before_stream_reset`).
     #[cfg(feature = "test-hooks")]
     before_reset: std::sync::OnceLock<crate::session::PathHook>,
+    /// Runs before a stream's mark (see `SideHooks::before_stream_mark`).
+    #[cfg(feature = "test-hooks")]
+    before_mark: std::sync::OnceLock<crate::session::PathHook>,
 }
 
 /// Test hook: finishes a data stream early, after `after_chunks` chunks,
@@ -211,7 +255,8 @@ impl Sender {
                 sem: Arc::new(Semaphore::new(parallel.max(1))),
                 bucket: bwlimit.map(|b| Mutex::new(Bucket::new(b))),
                 active: AtomicU32::new(0),
-                max_active: AtomicU32::new(0),
+                sending: AtomicU32::new(0),
+                max_sending: AtomicU32::new(0),
                 opening: AtomicU32::new(0),
                 acking: AtomicU32::new(0),
                 progress: std::sync::OnceLock::new(),
@@ -222,6 +267,8 @@ impl Sender {
                 truncate: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
                 before_reset: std::sync::OnceLock::new(),
+                #[cfg(feature = "test-hooks")]
+                before_mark: std::sync::OnceLock::new(),
             }),
         };
         report_sends(Arc::downgrade(&s.inner));
@@ -277,10 +324,17 @@ impl Sender {
         let _ = self.inner.before_reset.set(hook);
     }
 
-    /// High-water mark of simultaneously open data streams.
+    /// Installs (once) a hook that runs before a stream's mark.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn set_before_mark(&self, hook: crate::session::PathHook) {
+        let _ = self.inner.before_mark.set(hook);
+    }
+
+    /// High-water mark of data streams sending at once, each holding a
+    /// `--parallel` slot.
     #[cfg(feature = "test-hooks")]
     pub fn max_concurrency(&self) -> u32 {
-        self.inner.max_active.load(Ordering::SeqCst)
+        self.inner.max_sending.load(Ordering::SeqCst)
     }
 
     /// Sends the chunks `idxs` of `digest` as one stream per contiguous range,
@@ -318,6 +372,7 @@ impl Sender {
             &BTreeMap::new(),
             &sent,
             None,
+            None,
         )
         .await
     }
@@ -327,7 +382,8 @@ impl Sender {
     /// went. Returns the bytes this call sent. With `clone`, the chunks are
     /// read from that clone of the file (`--paranoid`), not from the file.
     /// `held`: chunks the receiver holds the first bytes of (index ->
-    /// bytes); they start there, raw.
+    /// bytes); they start there, raw. With `end`, each stream ends with the
+    /// mark that the source is unchanged (see [`StreamEnd`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn send_chunks_counted(
         &self,
@@ -339,6 +395,7 @@ impl Sender {
         held: &BTreeMap<u32, u32>,
         sent: &Arc<AtomicU64>,
         clone: Option<Arc<Cloned>>,
+        end: Option<StreamEnd>,
     ) -> io::Result<u64> {
         let before = sent.load(Ordering::SeqCst);
         let mut sorted: Vec<usize> = idxs.iter().map(|&i| i as usize).collect();
@@ -400,12 +457,11 @@ impl Sender {
                 sent.clone(),
             );
             tasks.spawn(async move {
-                let _permit = permit;
+                let mut permit = Some(Slot::new(permit, inner.clone()));
                 if cancelled.load(Ordering::SeqCst) {
                     return Ok(());
                 }
                 let active = Counted::new(&inner.active);
-                inner.max_active.fetch_max(active.now, Ordering::SeqCst);
                 let res = inner
                     .send_range(
                         file_id,
@@ -417,6 +473,8 @@ impl Sender {
                         r,
                         &bases,
                         &sent,
+                        end,
+                        &mut permit,
                     )
                     .await;
                 drop(active);
@@ -481,14 +539,12 @@ fn split_ranges(
 /// it waits is uncounted too.
 struct Counted<'a> {
     counter: &'a AtomicU32,
-    /// The count with this task in it.
-    now: u32,
 }
 
 impl<'a> Counted<'a> {
     fn new(counter: &'a AtomicU32) -> Counted<'a> {
-        let now = counter.fetch_add(1, Ordering::SeqCst) + 1;
-        Counted { counter, now }
+        counter.fetch_add(1, Ordering::SeqCst);
+        Counted { counter }
     }
 }
 
@@ -565,6 +621,8 @@ impl Inner {
         r: Range,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        end: Option<StreamEnd>,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         // Never follow a symlink swapped in since the file was listed, as
@@ -581,11 +639,22 @@ impl Inner {
         let opened = self.conn.open_uni().await;
         drop(opening);
         let mut send = opened.map_err(io::Error::other)?;
+        // Send data streams one after another, oldest first, and after
+        // everything else. A stream frees its `--parallel` slot once its data
+        // is in QUIC's send buffer, which holds up to the connection's send
+        // window: sent side by side, a dropped connection would leave every
+        // file in that window partial and none whole. In order, the files
+        // still complete one by one, and control messages never wait behind
+        // the buffered data. A stream closed already shows up at the first
+        // write.
+        let _ = send.set_priority(DATA_PRIORITY);
+        let _ = send.set_incremental(false);
         let tap = ConnTap::of(&self.conn).stream(TapStream::Data, u64::from(send.id()));
         let _open = self.meter.get().map(|m| m.hold("irsync_streams_open"));
         let res = self
             .write_range(
-                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent,
+                &mut send, &tap, file_id, &file, root, name, rel, digest, &r, first, bases, sent,
+                end, permit,
             )
             .await;
         match res {
@@ -618,6 +687,7 @@ impl Inner {
         tap: &StreamTap,
         file_id: u64,
         file: &Arc<File>,
+        root: &Path,
         name: &str,
         rel: &RelPath,
         digest: &FileDigest,
@@ -625,6 +695,8 @@ impl Inner {
         first: Vec<u8>,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        end: Option<StreamEnd>,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         let skip = u64::from(r.skip);
@@ -695,6 +767,24 @@ impl Inner {
                 }
             }
         }
+        if let Some(end) = end {
+            // Read to the end of the range: the receiver may place the file
+            // on this mark without asking (step 2 of
+            // `docs/adr/ADR-0072-fewer-round-trips-per-file.md`).
+            #[cfg(feature = "test-hooks")]
+            if let Some(h) = self.before_mark.get() {
+                h(rel).await;
+            }
+            if let Some(hashed) = end.hashed {
+                unchanged_since(root, rel, name, hashed).await?;
+            }
+            let mark = DataChunk {
+                unchanged_list: Some(end.list),
+                ..DataChunk::default()
+            };
+            let _send = timed();
+            write_msg_tapped(send, &mark, tap).await?;
+        }
         {
             let _send = timed();
             send.finish().map_err(io::Error::other)?;
@@ -706,6 +796,13 @@ impl Inner {
         // peer that answers anything acknowledges this data too; a dead one
         // ends the connection (QUIC idle timeout, `--idle-timeout`), which ends
         // this wait with an error.
+        // The data is sent: give the slot back now, not once it is
+        // acknowledged. Waiting for the acknowledgement held each slot about a
+        // round trip longer than the sending took, which on a long link capped
+        // a push of small files at about `--parallel` files per round trip
+        // (#1111). The stream itself stays open until the wait below ends; the
+        // peer's stream limit (`MAX_UNI_STREAMS`) bounds those.
+        permit.take();
         let acking = Counted::new(&self.acking);
         let stopped = send.stopped().await;
         drop(acking);
@@ -721,6 +818,28 @@ impl Inner {
             ))),
             Err(e) => Err(io::Error::other(e)),
         }
+    }
+}
+
+/// Fails with `InvalidData` unless the source file at `rel` is still as it
+/// was hashed (`hashed`): the stat the checks before placing compare too
+/// (`PlaceCheck` in `session/sender.rs`).
+async fn unchanged_since(
+    root: &Path,
+    rel: &RelPath,
+    name: &str,
+    hashed: Freshness,
+) -> io::Result<()> {
+    let (root, rel2) = (root.to_path_buf(), rel.clone());
+    let now = tokio::task::spawn_blocking(move || crate::fs::meta::lstat_beneath(&root, &rel2))
+        .await
+        .map_err(io::Error::other)?;
+    match now {
+        Ok((entry, ctime)) if crate::hasher::freshness_of_entry(&entry, ctime) == hashed => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{name}: changed after it was hashed"),
+        )),
     }
 }
 
@@ -752,6 +871,7 @@ async fn payload(
                 data: Default::default(),
                 compression: None,
                 ops: ops.iter().map(Op::to_wire).collect(),
+                unchanged_list: None,
             };
             vec![(frame, n as u64)]
         } else {
@@ -779,6 +899,7 @@ fn pieces(data: Vec<u8>) -> Vec<(DataChunk, u64)> {
                     data: p,
                     compression: None,
                     ops: Vec::new(),
+                    unchanged_list: None,
                 },
                 n,
             )
@@ -820,6 +941,7 @@ async fn compressed_pieces(data: Vec<u8>, c: Compression) -> io::Result<Vec<(Dat
                         data: packed.into(),
                         ops: Vec::new(),
                         compression: Some(c as i32),
+                        unchanged_list: None,
                     };
                     (frame, n)
                 } else {

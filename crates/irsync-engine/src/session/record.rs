@@ -64,6 +64,7 @@ impl SessionRecord {
             owner,
             listed,
             created,
+            skipped_before,
         } = &self.plan;
         SessionPlan {
             entries: Vec::new(),
@@ -75,6 +76,7 @@ impl SessionRecord {
             owner: owner.clone(),
             listed: *listed,
             created: *created,
+            skipped_before: *skipped_before,
         }
     }
 
@@ -138,12 +140,10 @@ mod tests {
 
     #[test]
     fn index_scope_maps_session_paths_to_index_keys() {
-        let ix = crate::index::Index::open(
-            tempfile::tempdir().unwrap().path(),
-            tempfile::tempdir().unwrap().path(),
-        )
-        .unwrap()
-        .into_handle();
+        let (state, top) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ix = crate::index::Index::open(state.path(), top.path())
+            .unwrap()
+            .into_handle();
         let r = |s: &[u8]| RelPath::new(s).unwrap();
         let s = IndexScope::new(ix.clone(), r(b"sub/d"));
         assert_eq!(s.key(&r(b"f")), r(b"sub/d/f"));
@@ -186,6 +186,11 @@ mod tests {
                         ..Default::default()
                     }),
                 }],
+                counted: Some(irsync_proto::v1::SessionCounts {
+                    skipped: 4,
+                    ..Default::default()
+                }),
+                transferred: 8,
             },
             created_at: 1,
             updated_at: 2,

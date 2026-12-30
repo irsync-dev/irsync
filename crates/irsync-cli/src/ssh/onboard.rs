@@ -227,7 +227,7 @@ pub fn onboard(
             Install::Current
         }
         Step::UpgradeClient { version } => {
-            upgrade_this_machine(version)?;
+            upgrade_this_machine(version, false)?;
             let v = version.split_whitespace().next().unwrap_or(version);
             let mut msg = format!(
                 "upgraded this machine to irsync {v} in ~/.local/bin. Run `irsync pair {dest}` \

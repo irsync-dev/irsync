@@ -1631,7 +1631,7 @@ impl FileWriter {
                         Counter::FsyncNanos,
                         u64::try_from(took.as_nanos()).unwrap_or(u64::MAX),
                     );
-                    metrics::histogram!("irsync_fsync_seconds", m.labels())
+                    metrics::histogram!("irsync_fsync_duration_seconds", m.labels())
                         .record(took.as_secs_f64());
                 }
                 activity.fetch_add(1, Ordering::Relaxed);

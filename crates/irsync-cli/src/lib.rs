@@ -6,8 +6,10 @@
 //! setup over ssh.
 
 pub mod cli;
+mod complete;
 pub mod program;
 pub mod service;
 pub mod ssh;
+pub mod update;
 
 pub use program::main;

@@ -65,8 +65,8 @@ class ContextTests(unittest.TestCase):
             for name in ("irsync", "fileset", "LICENSE"):
                 with open(os.path.join(self.out, arch, name)) as f:
                     self.assertEqual(f.read(), f"{name} for {target}\n")
-        for v in ("config", "state", "data"):
-            self.assertTrue(os.path.isdir(os.path.join(self.out, "volumes", v)))
+        for v in ("volumes/config", "volumes/state", "shared/data"):
+            self.assertTrue(os.path.isdir(os.path.join(self.out, v)), v)
         with open(os.path.join(self.out, "Dockerfile")) as a, open(DOCKERFILE) as b:
             self.assertEqual(a.read(), b.read())
 
@@ -144,6 +144,20 @@ class DockerfileTests(unittest.TestCase):
         self.assertIn(f"--chown={image.UID}:{image.UID}", self.text)
         self.assertIn("XDG_CONFIG_HOME=/config", self.text)
         self.assertIn("XDG_STATE_HOME=/state", self.text)
+
+    def test_any_user_may_enter_data(self):
+        # #1322: with --user, the folders mounted under /data stay in reach.
+        self.assertIn("--chmod=0700 volumes/ /", self.text)
+        self.assertIn("--chmod=0755 shared/ /", self.text)
+
+    def test_tells_irsync_it_runs_in_a_container(self):
+        # #1199: only folders mounted from outside are exported.
+        self.assertIn("ENV IRSYNC_CONTAINER=1", self.text)
+
+    def test_runs_serve_setup_and_declares_the_panels_port(self):
+        # ADR-0059: one container runs the daemon and the panel.
+        self.assertIn('CMD ["serve", "--setup", "-vv"]', self.text)
+        self.assertIn("EXPOSE 8443/tcp", self.text)
 
 
 if __name__ == "__main__":

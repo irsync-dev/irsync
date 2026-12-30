@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds irsync's tarball on FreeBSD, for the workflow. FreeBSD is Tier 3
-# (docs/adr/ADR-0043-target-tiers.md): built, not tested (#696).
+# (docs/adr/ADR-0043-target-tiers.md): built, not tested (#696), but for the
+# three tests on a FAT32 volume, which the VM makes (#1304).
 #
 # .github/workflows/freebsd.yml runs this from the checkout, in one of two
 # ways. After a passing run of either, the tarball and its .sha256 are in
@@ -100,6 +101,20 @@ if [ "$(id -u)" -eq 0 ]; then
         pw useradd "$user" -m
     fi
 
+    # A FAT32 volume for the tests of what FreeBSD's msdosfs driver answers
+    # (crates/irsync-platform/src/dir_tests/fat.rs, #1304): no other system
+    # can show that. Only here, where the script is root: on a dedicated
+    # runner there is no volume and those tests do not run. FreeBSD's kernel
+    # has no exFAT driver, so there is no exFAT volume. The image is small,
+    # so one sector per cluster gives it the clusters FAT32 needs.
+    fat=/home/$user/irfat32
+    truncate -s 100M "$fat.img"
+    md=$(mdconfig -a -t vnode -f "$fat.img")
+    newfs_msdos -F 32 -c 1 "/dev/$md"
+    mkdir -p "$fat"
+    mount_msdosfs -u "$(id -u "$user")" -g "$(id -g "$user")" "/dev/$md" "$fat"
+    mkdir "$fat/tests"
+
     # Build on the VM's own disk, outside the folder the VM action syncs:
     # it would copy gigabytes of target/ back to the runner.
     rm -rf "$work"
@@ -108,7 +123,7 @@ if [ "$(id -u)" -eq 0 ]; then
 
     # `su -l` starts with an empty environment, so set what the build needs.
     code=0
-    su -l "$user" -c "cd '$work' && export IRSYNC_CI_MONITOR='${IRSYNC_CI_MONITOR:-}' IRSYNC_CI_MONITOR_DIR='$work/target/ci-monitor' && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh" || code=$?
+    su -l "$user" -c "cd '$work' && export IRSYNC_CI_MONITOR='${IRSYNC_CI_MONITOR:-}' IRSYNC_CI_MONITOR_DIR='$work/target/ci-monitor' IRSYNC_TEST_FAT32='$fat/tests' && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh" || code=$?
     hand_over
 fi
 
@@ -133,8 +148,8 @@ rustc --version
 uv --version
 
 # The offline book, built on Linux by the workflow (ADR-0051), which put it
-# in the checkout: without it the build makes its own, which needs mdbook
-# and d2.
+# in the checkout: without it the build makes its own, which needs
+# mdbook, d2 and vl-convert, and FreeBSD has no vl-convert.
 if [ -d freebsd-book/unix ]; then
     IRSYNC_BOOK_DIR=$(pwd)/freebsd-book/unix
     export IRSYNC_BOOK_DIR

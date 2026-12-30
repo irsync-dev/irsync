@@ -30,9 +30,10 @@ const OVER_AFTER: Duration = Duration::from_secs(600);
 
 /// The event format `F`, writing a failing mDNS send only once.
 ///
-/// Not a [`Filter`](tracing_subscriber::layer::Filter): one that turns an
-/// event down by its message leaves tracing-subscriber's per-thread state
-/// set, which can cost the next event its line.
+/// Not a [`Filter`](tracing_subscriber::layer::Filter): in a debug build,
+/// tracing-subscriber panics when a filter turns an event down by its message
+/// (`event_enabled`) after it answered `Interest::always()` for the callsite
+/// (#996).
 #[derive(Debug)]
 pub(crate) struct ShowOnce<F> {
     format: F,

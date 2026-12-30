@@ -143,7 +143,7 @@ fn AccessSelect(
     }
 }
 
-/// The whole page: the setup, the login, or the server, as the web admin
+/// The whole page: the setup, the login, or the server, as the panel
 /// says.
 #[component]
 pub fn Admin(data: Data) -> Element {
@@ -176,7 +176,7 @@ pub fn Admin(data: Data) -> Element {
         div { class: "min-h-screen flex flex-col items-center px-4 py-10",
             header { class: if stage() == Some(Stage::In) { "w-full max-w-3xl mb-8 flex items-baseline gap-2" } else { "w-full max-w-md mb-8 flex items-baseline gap-2" },
                 span { class: "font-display font-semibold text-heading", "irsync" }
-                span { class: "font-condensed text-label text-muted", "web admin" }
+                span { class: "font-condensed text-label text-muted", "web admin panel" }
                 if stage() == Some(Stage::In) {
                     button { class: "btn btn-outline h-11 ml-auto self-center", r#type: "button", onclick: logout, "Log out" }
                 }
@@ -351,7 +351,7 @@ fn Setup(stage: Signal<Option<Stage>>) -> Element {
     rsx! {
         h1 { class: "text-heading mb-2", "Finish setting up" }
         p { class: "mb-6",
-            "Enter the one-time code that the web admin printed when it started. Then choose the password for this page."
+            "Enter the one-time code that the panel printed when it started. Then choose the password for this panel."
         }
         form { onsubmit: submit,
             Field { id: "code", label: "One-time code", kind: "text", autocomplete: "one-time-code", value: code, hint: "Eight letters and digits, such as 4F7K-92QD." }

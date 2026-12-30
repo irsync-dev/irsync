@@ -118,10 +118,25 @@ pub async fn wait_for_exit_signal(signals: Option<ExitSignals>) {
 /// Unix. The listeners are set up by this call, before the future is first
 /// polled, so an event that arrives right after it is not lost. Called
 /// inside the runtime.
+///
+/// In a Windows service, only when the service manager asks it to stop
+/// ([`super::service`]): no console event is listened for, since a service
+/// gets the log-off event of every user who signs out.
 pub fn stop_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
     use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
-    let (c, brk, close) = (ctrl_c(), ctrl_break().ok(), ctrl_close().ok());
+    let service = super::service::stop_requested();
+    let console = service
+        .is_none()
+        .then(|| (ctrl_c(), ctrl_break().ok(), ctrl_close().ok()));
     async move {
+        if let Some(mut stop) = service {
+            // The sender lives as long as the process.
+            let _ = stop.wait_for(|stop| *stop).await;
+            return;
+        }
+        let Some((c, brk, close)) = console else {
+            return;
+        };
         let Ok(mut c) = c else { return };
         let brk = async {
             match brk {

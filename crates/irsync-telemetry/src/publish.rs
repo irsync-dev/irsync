@@ -18,31 +18,40 @@ pub struct PoolUse {
     pub full: u64,
 }
 
+/// The build the metrics come from, as labels of `irsync_build_info`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Build {
+    /// Package version.
+    pub version: &'static str,
+    /// Short commit hash, or "unknown" when not built from a checkout.
+    pub commit: &'static str,
+}
+
 const INTERVAL: Duration = Duration::from_secs(1);
 
 /// The meter counters published as `metrics` counters: name, unit and help.
 const COUNTERS: [(Counter, &str, Unit, &str); 6] = [
     (
         Counter::BytesLiteral,
-        "irsync_bytes_literal_total",
+        "irsync_literal_bytes_total",
         Unit::Bytes,
         "File data sent or received as literal chunk bytes",
     ),
     (
         Counter::BytesMatched,
-        "irsync_bytes_matched_total",
+        "irsync_matched_bytes_total",
         Unit::Bytes,
         "File data the receiver did not take from the sender, counted when each file is placed",
     ),
     (
         Counter::BytesHashed,
-        "irsync_bytes_hashed_total",
+        "irsync_hashed_bytes_total",
         Unit::Bytes,
         "Bytes the hashers read",
     ),
     (
         Counter::FilesHashed,
-        "irsync_files_hashed_total",
+        "irsync_hashed_files_total",
         Unit::Count,
         "Files the hashers read",
     ),
@@ -86,7 +95,7 @@ pub fn describe() {
     describe_counter!(
         "irsync_files_total",
         Unit::Count,
-        "Files by result (transferred/skipped/failed/created)"
+        "Regular files by result (transferred/skipped)"
     );
     describe_counter!(
         "irsync_entries_listed_total",
@@ -99,9 +108,19 @@ pub fn describe() {
         "Bytes on the QUIC connection, by direction (tx/rx)"
     );
     describe_counter!(
-        "irsync_deleted_total",
+        "irsync_created_entries_total",
         Unit::Count,
-        "Paths the receiver deleted"
+        "Entries of any kind created new at the destination"
+    );
+    describe_counter!(
+        "irsync_failed_entries_total",
+        Unit::Count,
+        "Entries of any kind with at least one error"
+    );
+    describe_counter!(
+        "irsync_deleted_entries_total",
+        Unit::Count,
+        "Entries the receiver deleted"
     );
     describe_counter!(
         "irsync_reconnects_total",
@@ -119,17 +138,17 @@ pub fn describe() {
         "Wall time of each session phase; phases overlap"
     );
     describe_histogram!(
-        "irsync_file_transfer_seconds",
+        "irsync_file_transfer_duration_seconds",
         Unit::Seconds,
         "Time from a file's first request to its DONE"
     );
     describe_histogram!(
-        "irsync_hash_wait_seconds",
+        "irsync_hash_wait_duration_seconds",
         Unit::Seconds,
         "Time a role waited on a hash result"
     );
     describe_histogram!(
-        "irsync_fsync_seconds",
+        "irsync_fsync_duration_seconds",
         Unit::Seconds,
         "Time to fsync a received file"
     );
@@ -144,6 +163,11 @@ pub fn describe() {
         "QUIC path RTT, sampled once a second per connection"
     );
     describe_gauge!(
+        "irsync_build_info",
+        Unit::Count,
+        "Always 1; the labels name the irsync build that publishes these metrics (version/commit)"
+    );
+    describe_gauge!(
         "irsync_sessions_active",
         Unit::Count,
         "Sessions the daemon is serving"
@@ -154,6 +178,7 @@ pub fn describe() {
         Unit::Count,
         "Hash jobs waiting for a worker"
     );
+    // A counter that holds a fraction: the sinks send it as a counter.
     describe_gauge!(
         "process_cpu_seconds_total",
         Unit::Seconds,
@@ -186,8 +211,18 @@ pub fn describe() {
     );
 }
 
-/// Publishes the global meters of `side` and the process usage once.
-pub fn once(side: Side, pool: fn() -> PoolUse) {
+/// Publishes `build`, the global meters of `side` and the process usage once.
+pub fn once(side: Side, build: Build, pool: fn() -> PoolUse) {
+    // First, so that no scrape sees the other metrics without it.
+    metrics::gauge!(
+        "irsync_build_info",
+        vec![
+            Label::from_static_parts("side", side.label()),
+            Label::from_static_parts("version", build.version),
+            Label::from_static_parts("commit", build.commit),
+        ]
+    )
+    .set(1.0);
     for role in [Role::Sender, Role::Receiver] {
         let u = global(side, role).usage();
         let labels = crate::labels(side, role, None);
@@ -240,12 +275,12 @@ pub fn once(side: Side, pool: fn() -> PoolUse) {
 }
 
 /// Publishes [`once`] every second until aborted.
-pub fn spawn(side: Side, pool: fn() -> PoolUse) -> JoinHandle<()> {
+pub fn spawn(side: Side, build: Build, pool: fn() -> PoolUse) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(INTERVAL);
         loop {
             tick.tick().await;
-            once(side, pool);
+            once(side, build, pool);
         }
     })
 }
@@ -256,11 +291,16 @@ mod tests {
     use metrics_util::debugging::DebuggingRecorder;
     use metrics_util::MetricKind;
 
+    const BUILD: Build = Build {
+        version: "1.2.3",
+        commit: "abc1234",
+    };
+
     #[test]
     fn once_publishes_each_role_with_side_and_role_labels() {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || once(Side::Daemon, PoolUse::default));
+        metrics::with_local_recorder(&recorder, || once(Side::Daemon, BUILD, PoolUse::default));
         let keys: Vec<_> = snapshotter
             .snapshot()
             .into_vec()
@@ -292,6 +332,15 @@ mod tests {
                 assert!(has(MetricKind::Counter, name, &side_role), "{name}");
             }
         }
+        assert!(has(
+            MetricKind::Gauge,
+            "irsync_build_info",
+            &[
+                ("side", "daemon"),
+                ("version", "1.2.3"),
+                ("commit", "abc1234")
+            ]
+        ));
         assert!(has(
             MetricKind::Gauge,
             "process_cpu_seconds_total",
@@ -332,7 +381,7 @@ mod tests {
         }
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || once(Side::Client, pool));
+        metrics::with_local_recorder(&recorder, || once(Side::Client, BUILD, pool));
         let snapshot = snapshotter.snapshot().into_vec();
         let value = |name: &str, label: Option<(&str, &str)>| {
             snapshot.iter().find_map(|(k, _, _, v)| {

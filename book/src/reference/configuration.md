@@ -33,7 +33,7 @@ concurrent_opens = 2            # on macOS; 0 elsewhere: no limit
 
 [defaults]                   # this machine as a client
 identity = "~/.config/irsync/id_ed25519"
-parallel = 128
+parallel = 256
 reconnect = "1d"
 dial_retries = 4
 ssh_install = true           # false: copy nothing to the server
@@ -73,12 +73,12 @@ browse_roots = ["~"]         # where the folder picker looks
 otlp_endpoint = "http://localhost:4318"  # no default: off
 otlp_protocol = "http"       # or "grpc"
 
-[web_admin]
-identity = "~/.config/irsync/web_admin_ed25519"
+[panel]
+identity = "~/.config/irsync/panel_ed25519"
 listen = "0.0.0.0:8443"
 tls = true                   # false: plain HTTP, loopback only
-cert = "~/.config/irsync/web_admin_cert.pem"
-cert_key = "~/.config/irsync/web_admin_cert_key.pem"
+cert = "~/.config/irsync/panel_cert.pem"
+cert_key = "~/.config/irsync/panel_cert_key.pem"
 
 # One [servers.NAME] table per machine this one connects to.
 [servers.myserver]
@@ -196,11 +196,11 @@ built-in default.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `identity` | `~/.config/irsync/id_ed25519` | The client's private key, an OpenSSH Ed25519 key file. See [Identity and state](#identity-and-state). Flag: `--identity`. |
-| `parallel` | `128` | Data streams a push keeps open at once; at least 1. Flag: `--parallel`. |
+| `parallel` | `256` | Data streams a push sends on at once; at least 1. Flag: `--parallel`. |
 | `reconnect` | `1d` | How long a sync keeps redialling after a dropped connection; `0` gives up at once. Flag: `--reconnect`. |
-| `dial_retries` | `4` | How often a sync retries a server that has not answered yet, waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives up; `0` gives up on the first failure. `reconnect` applies only once the server has answered. A server `irsync pair` saved is dialled once when no `dial_retries` is set: not here, not in its table and not by the flag. Flag: `--dial-retries`. |
+| `dial_retries` | `4` | How often a sync retries a server that has not answered yet, waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives up; `0` gives up on the first failure. `reconnect` applies only once the server has answered. A server `irsync pair` saved is dialled once when no `dial_retries` is set: not here, not in its table and not by the flag. Each try waits at most 15 seconds for such a server, and at most 10 when the client looks for the daemon only on a relay of your own (DHT and DNS lookups off). Flag: `--dial-retries`. |
 | `ssh_install` | `true` | Copy irsync to the server when `irsync pair` sets it up. `false` copies nothing: `pair` uses the irsync already at `~/.local/bin/irsync` there, and stops if it is missing or another version. Flag: `--no-ssh-install`. |
-| `relay` | `connect` | Which relay to use: `connect` uses n0's public relays to connect, and a sync runs only over a direct path; `transfer` lets syncs also run over n0's relays; `disabled` uses no relay (the lookups stay on); a URL is a relay of your own, and syncs may use it, but a sync that would land on n0's relay is still stopped. `default` was renamed and is refused. Flag: `--relay`. |
+| `relay` | `connect` | Which relay to use: `connect` uses n0's public relays to connect, and a sync runs only over a direct path; `transfer` lets syncs also run over n0's relays; `disabled` uses no relay (the lookups stay on); a URL is a relay of your own, and syncs may use it, but a sync that would land on n0's relay is still stopped. The client also looks for the daemon on that relay, so with the same relay on both sides no lookup is needed. `default` was renamed and is refused. Flag: `--relay`. |
 | `direct_timeout` | `15s` | How long a sync waits for a direct path, or for your own relay, before it stops. Written as for `reconnect`. The wait for the daemon's first answer lasts at least this plus 5 seconds, whatever `idle_timeout` says. Flag: `--direct-timeout`. |
 | `dht` | `true` | Look daemons up in the mainline DHT. Flag: `--no-dht`. |
 | `dns` | `true` | Look daemons up through n0's DNS service. Flag: `--no-dns`. |
@@ -255,7 +255,7 @@ an `EndpointId`.
 | `congestion` | `[defaults]`'s | The congestion controller for pushes to this server. |
 | `ack_every` | `[defaults]`'s | How many packets of a push this server acknowledges at once; at least 1. |
 | `pq_key_exchange` | `[defaults]`'s | `require`: refuse this server when it does not offer the post-quantum key exchange. |
-| `parallel` | `[defaults]`'s | Data streams a push to this server keeps open at once; at least 1. |
+| `parallel` | `[defaults]`'s | Data streams a push to this server sends on at once; at least 1. |
 | `reconnect` | `[defaults]`'s | How long to keep redialling. |
 | `dial_retries` | `[defaults]`'s | How often to retry this server before it has answered. A server with `ssh` is dialled once when neither this nor `[defaults]` sets it. |
 | `ssh` | none | The ssh destination this server was set up through, such as `myserver` or `me@myserver`. [`irsync pair`](../tutorial/first-sync.md#the-quick-way-over-ssh) writes it. It is what `irsync pair` logs in to. A sync never uses it, except to find the server when you type that address. `irsync pair` for a saved server checks it again, and never adds back `all_paths` that was taken from a client the server still knows. |
@@ -319,7 +319,7 @@ the daemon is restarted.
 | `allow_all_paths` | `true` | Honour every client's `all_paths`. `false`: the daemon ignores `all_paths` and makes no automatic exports, so clients reach only the exports granted to them. |
 | `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). Not checked on Windows, where an elevated daemon starts like any other. |
 | `log_size` | `10MiB` | When the daemon writes its own log (`--log-file`, as under `irsync setup` outside systemd), the size at which the log moves to `FILE.1` and a new one begins. A number of bytes, or with `KiB`, `MiB`, `GiB` (also `K`, `M`, `G`) or `KB`, `MB`, `GB`; at least `64KiB`. Flag: `--log-size`. |
-| `browse_roots` | `["~"]` | The folders that `irsync remote SERVER folders`, the folder picker of the web admin, may look into: each absolute, or `~` and what follows it, the daemon account's home. Folders under them, links followed, and nothing else. An empty list turns the picker off. It never shows irsync's own folders, a folder that holds them, or anything in the state directory. |
+| `browse_roots` | `["~"]` | The folders that `irsync remote SERVER folders`, the folder picker of the web admin panel, may look into: each absolute, or `~` and what follows it, the daemon account's home. Folders under them, links followed, and nothing else. An empty list turns the picker off. It never shows irsync's own folders, a folder that holds them, or anything in the state directory. In a container (`IRSYNC_CONTAINER=1`) without this key, the picker starts at the folders mounted from outside instead, and shows only folders on them. |
 
 ### Ciphers
 
@@ -344,18 +344,18 @@ every connection. Every irsync from this version on prefers ChaCha20 to it. An
 older client gets AES-128 from a daemon set to `chacha20`: still secure, but
 not faster.
 
-## Web admin
+## Web admin panel
 
-`[web_admin]` is for the web admin of this machine's daemon, which
-`irsync setup --web-admin=yes` sets up.
+`[panel]` is for the web admin panel of this machine's daemon, which
+`irsync setup --panel=yes` sets up.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `identity` | `~/.config/irsync/web_admin_ed25519` | The web admin's private key. `irsync setup --web-admin=yes` or `irsync id add web-admin` makes it. The daemon knows it as the client `web-admin`, with `admin = "rw"`. Its folder is one of irsync's own: no export may hold it. The password hash, `web_admin_password`, sits beside it. |
-| `listen` | `0.0.0.0:8443` | Where `irsync web-admin` serves the page: `IP:PORT`, or a port on every address. |
+| `identity` | `~/.config/irsync/panel_ed25519` | The web admin panel's private key. `irsync setup --panel=yes` or `irsync id add panel` makes it. The daemon knows it as the client `panel`, with `admin = "rw"`. Its folder is one of irsync's own: no export may hold it. The password hash, `panel_password`, sits beside it. |
+| `listen` | `0.0.0.0:8443` | Where `irsync panel` serves the panel: `IP:PORT`, or a port on every address. |
 | `tls` | `true` | HTTPS. `false` serves plain HTTP, and only on a loopback address, such as `127.0.0.1:8443`, for an HTTPS proxy of your own in front. |
-| `cert` | `~/.config/irsync/web_admin_cert.pem` | The page's certificate, PEM, the full chain. `irsync setup --web-admin=yes` makes a self-signed one when there is none, good for 820 days, and the web admin makes it again 30 days before it runs out. Name a certificate of your own here, and irsync leaves it alone. |
-| `cert_key` | `~/.config/irsync/web_admin_cert_key.pem` | The certificate's private key, PEM. Its folder is one of irsync's own, as the keys' folders are. |
+| `cert` | `~/.config/irsync/panel_cert.pem` | The panel's certificate, PEM, the full chain. `irsync setup --panel=yes` makes a self-signed one when there is none, good for 820 days, and the web admin panel makes it again 30 days before it runs out. Name a certificate of your own here, and irsync leaves it alone. |
+| `cert_key` | `~/.config/irsync/panel_cert_key.pem` | The certificate's private key, PEM. Its folder is one of irsync's own, as the keys' folders are. |
 
 ## Telemetry
 

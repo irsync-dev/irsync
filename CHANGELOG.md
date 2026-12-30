@@ -5,6 +5,265 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## Next release
+
+<!-- A temporary heading. Notes that must not be forgotten collect here until
+the next release is prepared: then rename it to that version, such as
+`## v1.2.3`, and write the rest of the section. -->
+
+### Fixed
+
+- In the container image, a daemon run as another user (`--user`, or
+  `user:` in Compose) can now export folders mounted under `/data`.
+  Before, `irsync export add` said "not a directory". [#1322]
+
+### Behind the scenes
+
+- The release archives no longer hold `CHANGELOG.md`. Each release's notes
+  are on its page on GitHub. [#1332]
+
+## v0.1.0-beta.12
+
+This release adds the web admin panel, an app in the browser that manages a
+server. New devices can pair with a one-time code, `irsync update` upgrades
+irsync here or on a server, and there is a container image. Many small files
+now sync faster over long links.
+
+### Upgrading
+
+- Both ends need this version: the protocol changed (version 16), and an
+  older irsync on the other end is refused with a version mismatch. For a
+  server you set up with `irsync pair`, upgrade the client and run
+  `irsync pair myserver` again: it offers to upgrade the server. [#1111]
+- An export may no longer hold irsync's own files: its config, its keys or
+  its state directory. `export add` refuses such a folder, and the daemon no
+  longer serves one that is already in the config; it says so in its log.
+  This includes your whole home folder and `/`. Export the folders inside
+  it instead. [#957]
+- The install scripts now change your shell's startup files. `install.sh`,
+  and the copy `irsync pair` runs on a server, adds one line, below a note,
+  to `~/.bashrc` (`~/.bash_profile` on macOS) or `.zshrc`; fish gets files
+  of its own under `~/.config/fish`. `install.ps1` adds a line to your
+  PowerShell profiles. The line puts `~/.local/bin` on `PATH` and turns on
+  tab completion. To leave the files alone, add `--no-modify-path`
+  (`-NoModifyPath` on Windows) or set `IRSYNC_NO_MODIFY_PATH=1`: the
+  installer then prints the line instead. `--uninstall` (`-Uninstall`) takes
+  it out again. [#367]
+- `irsync pair` has no flag for this. To keep a server's startup files
+  untouched, install irsync there by hand with `--no-modify-path`. [#367]
+- Several metrics have new names, so dashboards and alerts need a change:
+  - `irsync_bytes_literal_total`, `irsync_bytes_matched_total` and
+    `irsync_bytes_hashed_total` are now `irsync_literal_bytes_total`,
+    `irsync_matched_bytes_total` and `irsync_hashed_bytes_total`.
+  - `irsync_files_hashed_total` is now `irsync_hashed_files_total`, and
+    `irsync_deleted_total` is now `irsync_deleted_entries_total`.
+  - `irsync_file_transfer_seconds`, `irsync_hash_wait_seconds` and
+    `irsync_fsync_seconds` now end in `_duration_seconds`.
+  - The label `dir` of `irsync_wire_bytes_total` is now `direction`.
+  - `irsync_files_total` counts regular files only, as `transferred` or
+    `skipped`. What it counted as `created` and `failed` is now in
+    `irsync_created_entries_total` and `irsync_failed_entries_total`.
+  - `/metrics` serves real histograms, with buckets, instead of summaries.
+
+  [#443] [#1157]
+- `fileset` no longer has the `fjall` manifest store. For a tree with a
+  `.fileset.fjall` manifest, make a new one with `fileset init`. [#1034]
+- On a ReFS volume, irsync now tells files apart by their full 128-bit id.
+  The numbers it stored for files there no longer match, so the first run
+  after upgrading reads and hashes those files again, and a transfer that
+  was interrupted there may start over. NTFS, FAT32 and exFAT are not
+  affected. [#1235]
+- `fileset` does the same. A manifest of a tree on ReFS holds the old
+  numbers, so the first `fileset update` after upgrading hashes every file
+  there again. Run `fileset check` before that update, as always. [#1243]
+- `pbwalk` no longer has irsync's message definitions built in: pass them
+  with `--proto-path`. [#771]
+- `irsync` and `fileset` with no arguments at all now exit with 0, not 2.
+  They still print the short help, now on stdout. [#1140]
+
+### New
+
+- The web admin panel: an app in the browser that manages a server's
+  daemon. Share folders, connect a new device with a one-time code, and
+  see and change what each device may use. `irsync setup --panel=yes`
+  sets it up beside the daemon, on port 8443, and `irsync pair --code`
+  connects a device with the code it makes. See "Manage a server with the
+  web admin panel" in the book. [#358]
+- Pair a new device without ssh: `irsync remote myserver invite add photos=rw`
+  prints a one-time code, and `irsync pair --code CODE` on the new device
+  uses it. A code works for an hour unless you give `--expires`. [#958]
+- `irsync update` upgrades irsync on this machine, and `irsync update myserver`
+  on a server, over ssh. A beta follows the betas until a stable release is
+  newer; `--beta` and `--alpha` choose another channel. It works for an
+  irsync that the install script placed. [#801] [#1175]
+- A container image with each release, for x86_64 and arm64:
+  `ghcr.io/irsync-dev/irsync`. Without a command it starts
+  `irsync serve --setup -vv`, which makes the keys it needs and runs the
+  daemon and the web admin panel. It shares only folders mounted from
+  outside the container, since anything else is lost when the container is
+  replaced. See "Run the daemon in a container" in the book. [#359] [#963]
+  [#1199]
+- `irsync serve` runs the daemon and the web admin panel together, for a
+  container, where no service manager runs them. It starts either one again
+  when it stops, and marks each line of their output with which one wrote
+  it. `--setup` first sets up both, without starting them as a service.
+  [#963]
+- `irsync remote myserver` with no command opens a prompt for that server.
+  `begin` collects changes and `commit` sends them as one. [#300]
+- Tab completion for bash, zsh, fish and PowerShell. `irsync completions SHELL`
+  and `fileset completions SHELL` print the script, the install scripts turn
+  it on, and the deb, rpm and Homebrew packages install it for bash, zsh and
+  fish. [#367]
+- Tab in `irsync` also completes the names in your config file: saved
+  servers (`my<Tab>` gives `myserver:`), clients and exports, and the keys
+  of `irsync config`. Flags are offered once you type a `-`. [#967]
+- The whole book now comes with irsync, to read offline. `irsync man --html`
+  and `fileset man --html` open their pages in it. [#842] [#843]
+- On a machine without AES instructions, such as a Raspberry Pi 4, irsync
+  now encrypts with ChaCha20, which made syncs there about twice as fast.
+  For a daemon, `irsync setup` writes `ciphers = "chacha20"` under
+  `[daemon]`. [#933]
+- `--modify-window NUM` (`-@ NUM`), as in rsync: times that differ by no more
+  than `NUM` seconds count as the same. [#891]
+- With a relay of your own on both sides, the client finds the daemon on
+  that relay without a lookup: `dns`, `dht` and `mdns` can all be off.
+  When the daemon is not there and the lookups are off, each try gives up
+  after 10 seconds, and the error says so and names what to change.
+  [#1272] [#1285]
+- `fileset` seals each manifest it writes with a checksum over the whole
+  file, and warns when a seal is missing or broken. `--require-seal` makes
+  that an error, and `--no-seal` leaves the seal off. [#537]
+- `-P` shows how full the network receive buffers are on both machines, on
+  Linux and macOS. [#382]
+- The metrics now say which irsync they come from: `irsync_build_info` is
+  always 1 and carries the `version` and the `commit` as labels, so a
+  dashboard can tell the numbers before an upgrade from those after. [#1158]
+- `pbwalk` also reads ordinary protobuf data, with `--input message` or
+  `--input stream` and `--type`. [#1033]
+
+### Faster
+
+- Many small files over a long link: each file whose data goes over the
+  network takes one round trip less to finish, a file no longer holds up the
+  next one while it waits for an answer, and `--parallel` is now 256 by
+  default, not 128. [#1111]
+- A push of many small files takes less CPU on both sides, and the daemon
+  writes about half as much to its index. [#384] [#455] [#538]
+- A push of many small files from a Mac no longer spends most of its CPU
+  time opening files. `concurrent_opens` in the config changes how many it
+  opens at once. [#1051]
+- On a Mac, a push to a server on the same local network is about as fast
+  when irsync finds the server by itself as with its `address` in the
+  config. In a test over a 1 Gbit/s network, 2.3 GB took 22 s instead of
+  33 s, with a third of the CPU time. [#1106] [#1303]
+- With `congestion = "cubic"`, a connection starts without a short wait.
+  [#434]
+- `fileset check` on Windows is much faster on very deep trees. [#636]
+
+### Fixed
+
+- When a direct path between the two machines goes silent, irsync now closes
+  the connection before any of the sync's data can move onto a public relay
+  it was told to use only for connecting. [#1169]
+- Several short network failures that ended a sync for good now make it
+  reconnect and resume: a direct path that takes over 10 s to come up, a
+  file list that arrives late, and a single stream that breaks. [#808] [#809]
+  [#820]
+- When the connection drops at the very end of a push, the client no longer
+  runs the whole sync again. [#819]
+- When a relay does not answer at once, as on a slow mobile link, irsync now
+  finds it within seconds. It used to take 20 to 26 s. [#1212]
+- USB sticks and SD cards with FAT32 or exFAT: on Linux and macOS, a repeated
+  sync no longer sets every time and permission again, and `-H` makes a copy
+  where it used to fail. On a Mac, files can now be placed on such a volume
+  at all. [#892] [#939]
+- On volumes that keep times to the second only, such as HFS+ and some ext4,
+  a repeated sync no longer sees every file as changed. [#873]
+- On a Mac, `--delete` onto FAT32 or exFAT leaves the `._NAME` files alone in
+  which macOS keeps a file's attributes. `--delete-system-files` deletes them
+  as before. [#938]
+- A symlink is no longer made again on every run with `-p` between a Mac and
+  another system. [#1187]
+- A client that lost its key and made a new one can pair again over ssh. A
+  client you removed gets access again too when it pairs this way, since it
+  needs an ssh login to the server for that. [#866]
+- A daemon with a fixed port in `listen` now applies its changed settings on
+  a reload. [#950]
+- `irsync setup` no longer says the daemon has started before it has. [#909]
+- A failing mDNS send (the lookup on the local network) is shown once, not
+  every second. On macOS, the daemon under launchd still cannot send mDNS;
+  clients find it in other ways. [#886]
+- On Windows, a cloud folder that irsync cannot read as a normal folder is
+  skipped with a warning. It used to give an error and hold back `--delete`.
+  [#1240]
+- Two `fileset update` runs on one SQLite manifest no longer run over each
+  other: the second is refused. [#1084]
+- `fileset update` no longer misses a change made in the same instant as the
+  update before it.
+- On Windows, a name sent by the other end that is the 8.3 short name of a
+  file or folder already there, such as `LONGFI~1.TXT` for
+  `longfilename.txt`, no longer replaces that file or lands in that folder.
+  It fails by itself with `is another name of NAME`. [#1232]
+- A folder very deep in a tree, whose path below the synced folder is
+  longer than 4096 bytes on Linux or 1024 on macOS, no longer fails with
+  `File name too long` on the receiving side. [#1239]
+- A dry run with `-c`, such as `irsync -acni`, now reads both sides and
+  lists only the files whose content differs. It used to list every file
+  as changed, even when both copies were the same. [#1284]
+- When the source has no trailing slash, the lines of `-v` and `-i`
+  now start with the source folder's name, as rsync's do:
+  `lisbon/IMG_0412.jpg` for `irsync -av ~/Photos/lisbon myserver:photos/`,
+  where the folder itself is copied. [#1301]
+- An `-i` line for a folder now ends in a slash, as rsync's does:
+  `cd+++++++++ day1/`. [#1306]
+- A single file copied to a new name, as in
+  `irsync -av a.jpg myserver:photos/new`, is now listed by `-v` and `-i`
+  under its own name, `a.jpg`, as rsync lists it. [#1310]
+- On a push, the progress percent no longer counts a file twice when the
+  server finds its content unchanged and leaves it in place. Such a file is
+  no longer counted as transferred in the progress display or listed by
+  `-v`, as on a pull. [#1221]
+- On a Mac, a name that is not valid text now fails with `not a valid name on
+  this system` instead of `Illegal byte sequence (os error 92)`. [#1188]
+- On a Mac, two names that differ only by case or only by Unicode form (`é`
+  as one character, or as `e` and an accent) no longer land in one file. The
+  second fails by itself with `differs only by case from NAME` or `differs
+  only by Unicode form from NAME`, and the first stays. The same holds for
+  case on FAT32 and exFAT sticks on Linux. [#1186]
+- On a Mac, a repeated sync with `--delete` onto an HFS+ or FAT32 volume
+  no longer deletes files with an accent in their name. [#1186]
+- On a Mac, a repeated sync onto an HFS+, FAT32 or exFAT volume no longer
+  sends unchanged files with an accent in their name again. With `--delete`,
+  files the source no longer has now also go from folders with an accent in
+  their name. [#1194]
+- A session that failed, for example because the connection was lost, no
+  longer leaves the metrics without its wire bytes, the files it transferred
+  and the entries it deleted. `irsync_wire_bytes_total` now also moves once
+  a second during a transfer, not only at its end. [#1155] [#1202]
+- On the sending side, `irsync_file_transfer_duration_seconds` and
+  `irsync_file_size_bytes` no longer get a sample for a file the receiver
+  found unchanged and left in place. [#1213]
+- A session that fails and is never resumed now also counts the entries it
+  listed, the files it skipped and the entries it created. A session spread
+  over several connections counts each of these once: a file an earlier
+  connection transferred is no longer also counted as `skipped`, and the
+  sending side now counts skipped files too. [#1203]
+- A file placed just as a connection was lost is no longer missing from
+  `irsync_files_total{result="transferred"}` once the session resumes. It
+  went uncounted on the side that did not hear of it in time, the sending
+  side or both. [#1267]
+
+### Behind the scenes
+
+- The book has new pages: irsync or rsync, running your own relay, which
+  outside servers irsync contacts, and how irsync is built. [#1262]
+- The parts that run a sync are rewritten as state machines, with tests that
+  play a faulty other side. [#805]
+- iroh and noq, the network libraries, are now at 1.7, with fixes of our own
+  on top in the release builds. A build with `cargo install` does not have
+  those fixes, so it can be slower. Other dependencies are updated too, one
+  of them for a security fix. [#1121]
+
 ## v0.1.0-beta.11
 
 This release adds `irsync setup`, which makes a machine a client, a server

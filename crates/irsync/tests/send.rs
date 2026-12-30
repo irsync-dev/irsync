@@ -58,16 +58,16 @@ fn receive(server: iroh::endpoint::Connection, total: u64) -> tokio::task::JoinH
 
 struct Fixture {
     root: tempfile::TempDir,
-    _state: tempfile::TempDir,
     hasher: Arc<Hasher>,
     client: iroh::endpoint::Connection,
     server: iroh::endpoint::Connection,
     _eps: (iroh::Endpoint, iroh::Endpoint),
+    _state: irsync_engine::platform::testdir::TestDir,
 }
 
 async fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let idx = Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
@@ -151,6 +151,7 @@ async fn a_held_chunk_starts_after_its_held_bytes() {
         &held,
         &sent,
         None,
+        None,
     ))
     .await
     .unwrap();
@@ -214,8 +215,10 @@ async fn parallel_bound_respected() {
     })
     .await;
     within(rx).await.unwrap();
+    // At most the bound. A stream's data goes into QUIC's send buffer at
+    // once, so on a fast machine one may finish before the next starts.
     let max = s.max_concurrency();
-    assert_eq!(max, 2, "max concurrency");
+    assert!((1..=2).contains(&max), "max concurrency {max}");
 }
 
 #[tokio::test]

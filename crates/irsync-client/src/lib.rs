@@ -29,11 +29,11 @@ use irsync_engine::location::Location;
 use irsync_engine::net::udp_watch::UdpWatch;
 use irsync_engine::options::{Direction, SyncOptions};
 use irsync_engine::session::reconnect::{
-    ask_with_retries, never_reached, probe_path, run_with_reconnect, ConnState, NeverReached,
-    ReconnectOpts,
+    ask_with_retries, probe_path, run_with_reconnect, ConnState, NeverReached, ReconnectOpts,
 };
 use irsync_engine::session::{
-    resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, SyncHello,
+    remote_name, resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, Shown,
+    SyncHello,
 };
 use irsync_engine::telemetry::meter::Usage;
 use plan::{pull_plan, push_plan, Plan};
@@ -182,6 +182,15 @@ pub async fn sync(
         let typed = path;
         let path = &irsync_engine::platform::local_path(path);
         let (root, name) = resolve_roots(direction, typed, path, *local_co, rpath, *remote_co);
+        // The name the paths are shown under, unless a single file is
+        // copied (see `Shown`).
+        let shown_as = match direction {
+            Direction::ClientSends => name.clone(),
+            Direction::DaemonSends if !*remote_co => {
+                remote_name(rpath).map(<[u8]>::to_vec).unwrap_or_default()
+            }
+            Direction::DaemonSends => Vec::new(),
+        };
         let dir_plan = Plan {
             root,
             local_contents_only: *local_co,
@@ -227,6 +236,18 @@ pub async fn sync(
                     }
                     Direction::DaemonSends => dir_plan.clone(),
                 };
+                // A single file goes by the source's name: this side's on a
+                // push, the remote path's last one on a pull.
+                let source_name = match direction {
+                    Direction::ClientSends => plan.single.clone(),
+                    Direction::DaemonSends => remote_name(rpath).map(<[u8]>::to_vec),
+                };
+                bus.emit(Event::Named(match (&plan.single, source_name) {
+                    (Some(_), Some(name)) => Shown::File(name),
+                    (Some(_), None) => Shown::AsTheyAre,
+                    (None, _) if shown_as.is_empty() => Shown::AsTheyAre,
+                    (None, _) => Shown::Under(shown_as.clone()),
+                }));
                 session(
                     &conn.endpoint,
                     conn.target.clone(),
@@ -243,9 +264,7 @@ pub async fn sync(
             .await;
             // A server that was never reached (a refusal is final).
             match res {
-                Err(e) if e.downcast_ref::<NeverReached>().is_some() => {
-                    Err(never_reached(e, conn.paired()))
-                }
+                Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(conn.never_reached(e)),
                 res => res,
             }
         };
@@ -550,7 +569,7 @@ async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<E
     };
     let target = c.target.clone();
     match ask_with_retries(&c.endpoint, target, operand, c.reconnect_opts(), ask).await {
-        Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(never_reached(e, c.paired())),
+        Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(c.never_reached(e)),
         res => res,
     }
 }

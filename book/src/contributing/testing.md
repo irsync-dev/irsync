@@ -118,6 +118,26 @@ does QUIC inside iroh, from 1.6.0 on
 ([n0-computer/iroh#4677](https://github.com/n0-computer/iroh/pull/4677)).
 [Before pushing](setup.md#before-pushing) lists the other checks.
 
+### Temporary folders
+
+A test must leave no temporary folder behind: `tools/ci.sh check` fails when
+the tests pass but one stays. `tempfile` removes a folder when it is dropped,
+but says nothing when it cannot, and Windows does not let go of an index that is
+still open. So drop the folder last:
+
+- For a daemon that is a process of its own, put the `TempDir` field after it
+  in the test's struct. Rust drops fields from the first to the last.
+- In an async test, a task may use the index for a moment after the test's
+  last line. Give the folder of an index or a daemon there to
+  `until_test_ends` in
+  [`testdir.rs`](../../../crates/irsync-platform/src/testdir.rs). It keeps the
+  folder until the tasks are gone. The `Harness` in `tests/common` does this.
+- When a test takes the access to a folder away (mode 000), give it back at the
+  end, in the copy too.
+
+A run that fails keeps the tests' files in `irsync-` and eight characters in
+the system's temporary folder. The next run in the same checkout removes them.
+
 ## Cargo features
 
 - `otel` (on by default) builds the OpenTelemetry export. The clippy run
@@ -169,10 +189,17 @@ far, nor an exFAT or FAT32 volume, so these tests skip on Windows in CI. On
 Linux and macOS, CI makes a FAT32 and an exFAT image and mounts them (the
 step "Make FAT32 and exFAT volumes" in
 [`check.yml`](../../../.github/workflows/check.yml)); a Linux runner whose
-kernel has no exFAT driver leaves that one out. The tests are
+kernel has no exFAT driver leaves that one out. The FreeBSD run makes a
+FAT32 volume in its VM
+([`freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh)) and runs only
+the tests of `dir_tests/fat.rs` on it: FreeBSD's kernel has no exFAT
+driver, and nothing else is tested there. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
-[`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs)
-and those in [`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
+[`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs),
+those in [`dir_tests/fat.rs`](../../../crates/irsync-platform/src/dir_tests/fat.rs)
+on Unix, which hold what each system's driver answers (the volume the root
+check finds, the error for a link, how a time is rounded), and those in
+[`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
 
 ```sh
 IRSYNC_TEST_REFS='R:\' IRSYNC_TEST_EXFAT='E:\' IRSYNC_TEST_FAT32='F:\' \
@@ -189,6 +216,19 @@ udisksctl loop-setup -f fat32.img                        # prints /dev/loopN
 udisksctl mount -b /dev/loopN
 IRSYNC_TEST_FAT32=/run/media/$USER/... \
   cargo test -p irsync --all-features --test volumes
+```
+
+The daemon as a Windows service (ADR-0071) is tested by installing a real
+one, which needs an admin and changes the machine. So
+[`tests/windows_service.rs`](../../../crates/irsync/tests/windows_service.rs)
+installs, starts, stops and removes the service only when
+`IRSYNC_TEST_SERVICE=1`, once with the service's own virtual account and
+once with a throwaway local user, and prints a `skipping:` line otherwise.
+CI's x86_64 Windows job sets it; its runner runs as an admin. To run them
+yourself, from an admin prompt:
+
+```sh
+IRSYNC_TEST_SERVICE=1 cargo test -p irsync --test windows_service
 ```
 
 The macOS CI job leaves out [`backpressure.rs`](../../../crates/irsync/tests/backpressure.rs),
@@ -270,7 +310,7 @@ per file in [`fuzz/fuzz_targets/`](../../../fuzz/fuzz_targets):
 | `glob` | a pattern and a path, split at a NUL byte, through `Glob::new` and `matches` | the match ends; a pattern with no wildcards matches itself |
 | `manifest` | a file opened as `.fileset.sqlite` the way `fileset list` opens it, then every entry | none |
 | `redb_manifest` | a file opened as `.fileset.redb` the same way, then every entry | none |
-| `pbwalk` | bytes as a capture file, listed with `pbwalk --full`, unwrapped and as-is | none |
+| `pbwalk` | bytes as a capture file, listed with `pbwalk --full`, unwrapped and as-is, then as one message and as a stream of messages | none |
 | `relpath` | bytes given to `RelPath::new` | an accepted path is not absolute and has no empty, `.` or `..` component and no NUL |
 
 A target fails on a panic, a crash, an input that takes over 10 seconds

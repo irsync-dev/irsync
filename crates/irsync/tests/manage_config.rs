@@ -169,7 +169,7 @@ const NO_DEFAULT: &[&str] = &[
     "daemon.debug_addr",
     "telemetry",
     "telemetry.otlp_endpoint",
-    "web_admin",
+    "panel",
     "servers",
     "servers.*",
     "servers.*.endpoint_id",
@@ -315,7 +315,7 @@ fn defaults_for_settings_keys() {
     // The [defaults] keys book/src/reference/configuration.md lists with defaults: the effective ones.
     assert_eq!(
         default_of(&p("defaults.parallel")),
-        Some(vec!["128".into()])
+        Some(vec!["256".into()])
     );
     assert_eq!(
         default_of(&p("defaults.reconnect")),
@@ -652,11 +652,11 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("daemon.mdns", &["false"]),
     ("telemetry.otlp_endpoint", &["http://c:4318/"]),
     ("telemetry.otlp_protocol", &["http"]),
-    ("web_admin.identity", &["~/keys/web_admin"]),
-    ("web_admin.listen", &["127.0.0.1:9443"]),
-    ("web_admin.tls", &["false"]),
-    ("web_admin.cert", &["~/keys/web.pem"]),
-    ("web_admin.cert_key", &["~/keys/web_key.pem"]),
+    ("panel.identity", &["~/keys/panel"]),
+    ("panel.listen", &["127.0.0.1:9443"]),
+    ("panel.tls", &["false"]),
+    ("panel.cert", &["~/keys/web.pem"]),
+    ("panel.cert_key", &["~/keys/web_key.pem"]),
     ("servers.nas.endpoint_id", &[ID5]),
     ("servers.nas.relay", &["transfer"]),
     ("servers.nas.congestion", &["cubic"]),

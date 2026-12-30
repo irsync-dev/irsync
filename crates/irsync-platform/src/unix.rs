@@ -24,10 +24,15 @@ pub mod clone;
 // Errors: what an error number means.
 
 /// What `e` means, from its raw error number. An error without one is
-/// [`Cause::Other`].
+/// [`Cause::NotSupported`] if its kind says unsupported (a link on a
+/// volume that holds none), else [`Cause::Other`]: as on Windows.
 pub fn cause(e: &io::Error) -> Cause {
     let Some(n) = e.raw_os_error() else {
-        return Cause::Other;
+        return if e.kind() == io::ErrorKind::Unsupported {
+            Cause::NotSupported
+        } else {
+            Cause::Other
+        };
     };
     // Comparisons, not a `match`: some of these numbers are equal on some
     // systems (`ENOTSUP` and `EOPNOTSUPP` on Linux and FreeBSD), which a
@@ -70,6 +75,28 @@ pub fn is_transient_extra(e: &io::Error) -> bool {
 
 fn errno_of(e: nix::Error) -> io::Error {
     io::Error::from_raw_os_error(e as i32)
+}
+
+/// What a volume without links (FAT32, exFAT) answers for one:
+/// [`Cause::NotSupported`], in the words Windows uses. `what` is
+/// `symlinks` or `hard links`.
+fn no_links(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("this volume cannot hold {what} (exFAT and FAT32 have none)"),
+    )
+}
+
+/// The error for a link that `dir` refused with `e`: [`no_links`] when
+/// `e` is what the FAT drivers say for one (`EPERM` on Linux, "not
+/// supported" elsewhere) and `dir` lies on such a volume, else `e` itself.
+fn link_error(dir: &OwnedFd, what: &str, e: nix::Error) -> io::Error {
+    let refused = [nix::Error::EPERM, nix::Error::ENOTSUP, nix::Error::ENOSYS];
+    if refused.contains(&e) && fat_volume(dir).is_some() {
+        no_links(what)
+    } else {
+        errno_of(e)
+    }
 }
 
 /// The error a write gets on a full disk (`ENOSPC`), for a test that
@@ -159,8 +186,22 @@ pub fn check_root_dir(dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
         } else {
             crate::Times::Fine
         },
+        rewrites_forms: rewrites_forms(&dir.0),
         ..crate::Volume::default()
     })
+}
+
+/// See [`crate::Volume::rewrites_forms`]. On macOS only APFS is known to
+/// keep each name as it was made; a network share may do either.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn rewrites_forms(fd: &OwnedFd) -> bool {
+    nix::sys::statfs::fstatfs(fd).is_ok_and(|fs| fs.filesystem_type_name() != "apfs")
+}
+
+/// Other systems list a name as it was made.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn rewrites_forms(_: &OwnedFd) -> bool {
+    false
 }
 
 /// What to note about the volume `fd` lies on when it is FAT or exFAT,
@@ -195,6 +236,7 @@ fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
     };
     Some(crate::Volume {
         side_files: cfg!(not(target_os = "freebsd")),
+        rewrites_forms: rewrites_forms(fd),
         ..crate::Volume::fat(times)
     })
 }
@@ -213,6 +255,13 @@ fn fat_volume(_: &OwnedFd) -> Option<crate::Volume> {
 /// Whether `name` at the top of a volume is one the system keeps there for
 /// itself, which a walk leaves out: on Unix no name is.
 pub fn is_builtin_exclude(_name: &[u8]) -> bool {
+    false
+}
+
+/// Whether `path`, which a listing gave as a directory, is one a walk
+/// must not go down into because it is a link of a kind irsync does not
+/// copy: on Unix no directory is, so never (nothing is looked up).
+pub fn is_foreign_dir(_path: &Path) -> bool {
     false
 }
 
@@ -294,18 +343,30 @@ impl Dir {
     }
 
     /// Opens `path` by name, like [`Dir::open_root`], but a link as its
-    /// final name is refused ([`Cause::LinkRefused`], or on Linux
-    /// [`Cause::NotADirectory`]). Links before it are followed: the caller
-    /// trusts them.
+    /// final name is refused ([`Cause::LinkRefused`]); anything else that
+    /// is not a directory is [`Cause::NotADirectory`]. Links before it are
+    /// followed: the caller trusts them.
+    // `st_mode` is narrower on macOS.
+    #[allow(clippy::unnecessary_cast)]
     pub fn open_root_nofollow(path: &Path) -> io::Result<Dir> {
-        openat(
+        match openat(
             AT_FDCWD,
             path,
             dir_flags() | OFlag::O_NOFOLLOW,
             Mode::empty(),
-        )
-        .map(Dir)
-        .map_err(errno_of)
+        ) {
+            Ok(fd) => Ok(Dir(fd)),
+            // As in `open_dir`: Linux says not a directory for a link.
+            Err(nix::Error::ENOTDIR) => {
+                match fstatat(AT_FDCWD, path, AtFlags::AT_SYMLINK_NOFOLLOW) {
+                    Ok(st) if kind_of_mode(st.st_mode as u32) == Kind::Symlink => {
+                        Err(io::Error::from_raw_os_error(libc::ELOOP))
+                    }
+                    _ => Err(errno_of(nix::Error::ENOTDIR)),
+                }
+            }
+            Err(e) => Err(errno_of(e)),
+        }
     }
 
     /// Opens the directory `name`. A link there is [`Cause::LinkRefused`],
@@ -345,7 +406,9 @@ impl Dir {
     ///
     /// `None` when the system has no `openat2` (or a filter refuses it):
     /// the answer is remembered, and the caller walks component by
-    /// component instead.
+    /// component instead. Also `None`, for this path only, when `rel` is
+    /// longer than one call takes (`PATH_MAX`): the walk has no limit on
+    /// the whole path, and reports a single name that is too long itself.
     #[cfg(target_os = "linux")]
     pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
         use std::sync::atomic::{AtomicU8, Ordering};
@@ -375,6 +438,7 @@ impl Dir {
                 }
                 None
             }
+            Err(nix::Error::ENAMETOOLONG) => None,
             // A way out of the directory (`..`, an absolute link) is a refusal.
             Err(nix::Error::EXDEV) => Some(Err(io::Error::from_raw_os_error(libc::ELOOP))),
             Err(e) => Some(Err(errno_of(e))),
@@ -390,6 +454,8 @@ impl Dir {
     ///
     /// `None` on a macOS older than 11, which may not know the flag and
     /// follow a link: the caller walks component by component instead.
+    /// Also `None` when `rel` is longer than one call takes (`PATH_MAX`),
+    /// as on Linux.
     #[cfg(target_os = "macos")]
     pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
         if !knows_nofollow_any() {
@@ -399,11 +465,11 @@ impl Dir {
             return Some(Err(io::Error::from_raw_os_error(libc::ELOOP)));
         }
         let flags = dir_flags() | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
-        Some(
-            openat(&self.0, OsStr::from_bytes(rel), flags, Mode::empty())
-                .map(Dir)
-                .map_err(errno_of),
-        )
+        match openat(&self.0, OsStr::from_bytes(rel), flags, Mode::empty()) {
+            Ok(fd) => Some(Ok(Dir(fd))),
+            Err(nix::Error::ENAMETOOLONG) => None,
+            Err(e) => Some(Err(errno_of(e))),
+        }
     }
 
     /// No single call does this here: always `None`, and the caller walks
@@ -419,7 +485,12 @@ impl Dir {
         mkdirat(&self.0, name, Mode::from_bits_truncate(mode as _)).map_err(errno_of)
     }
 
-    /// Opens the file `name` as `how` says.
+    /// Opens the file `name` as `how` says. A link there is
+    /// [`Cause::LinkRefused`]. A directory is [`Cause::IsADirectory`] when
+    /// `how` writes or creates. A read-only open of a directory works on
+    /// Unix, where Windows refuses it: the `File` is the directory, and the
+    /// first read from it is what fails, with [`Cause::IsADirectory`]. A
+    /// caller that must have a regular file checks with [`fstat`].
     pub fn open_file(&self, name: &[u8], how: Open) -> io::Result<File> {
         let name = one_name(name)?;
         openat(
@@ -451,11 +522,24 @@ impl Dir {
     /// as far as this system can tell; `None` when it cannot. macOS says
     /// so per volume (`_PC_CASE_SENSITIVE`). On Linux it is a flag of the
     /// directory (`chattr +F`), read only on the file systems that have
-    /// it (ext4, f2fs, tmpfs); btrfs always keeps case apart. Any other
-    /// file system is `None`: vfat, exFAT, CIFS and others can ignore
-    /// case for the whole mount, which no flag shows.
+    /// it (ext4, f2fs, tmpfs); btrfs always keeps case apart, FAT32 and
+    /// exFAT never do. Any other file system is `None`: CIFS and others can
+    /// ignore case for the whole mount, which no flag shows.
     pub fn ignores_case(&self) -> Option<bool> {
         ignores_case(&self.0)
+    }
+
+    /// Which names this directory takes for one, as far as this system can
+    /// tell (what it cannot tell counts as kept apart). macOS takes the
+    /// Unicode forms of a name for one on every volume; so does Linux in a
+    /// directory whose flag says it ignores case.
+    pub fn folding(&self) -> crate::Folding {
+        let case = self.ignores_case() == Some(true);
+        crate::Folding {
+            case,
+            forms: cfg!(any(target_os = "macos", target_os = "ios"))
+                || (case && fat_volume(&self.0).is_none()),
+        }
     }
 
     /// The target of the link `name`, as stored.
@@ -497,10 +581,26 @@ impl Dir {
     }
 
     /// Removes `name`, which is not a directory (a link is removed, not
-    /// followed).
+    /// followed). A directory is [`Cause::IsADirectory`].
     pub fn remove_file(&self, name: &[u8]) -> io::Result<()> {
         let name = one_name(name)?;
-        unlinkat(&self.0, name, UnlinkatFlags::NoRemoveDir).map_err(errno_of)
+        unlinkat(&self.0, name, UnlinkatFlags::NoRemoveDir).map_err(|e| {
+            // Linux says `EISDIR` for a directory; macOS and FreeBSD say
+            // `EPERM`, as POSIX has it. Only then is the name looked at.
+            if e == nix::Error::EPERM && self.is_dir(name) {
+                errno_of(nix::Error::EISDIR)
+            } else {
+                errno_of(e)
+            }
+        })
+    }
+
+    /// Whether `name` is a directory right now (a link is not followed).
+    // `st_mode` is narrower on macOS.
+    #[allow(clippy::unnecessary_cast)]
+    fn is_dir(&self, name: &[u8]) -> bool {
+        fstatat(&self.0, name, AtFlags::AT_SYMLINK_NOFOLLOW)
+            .is_ok_and(|st| kind_of_mode(st.st_mode as u32) == Kind::Dir)
     }
 
     /// Removes the empty directory `name`.
@@ -516,26 +616,28 @@ impl Dir {
     }
 
     /// Makes `name` a second name of the file `from_name` in `from`. A
-    /// link at `from_name` is linked itself, never followed.
+    /// link at `from_name` is linked itself, never followed. A directory
+    /// there is [`Cause::IsADirectory`]; on a volume without hard links
+    /// (FAT32, exFAT) the error is [`Cause::NotSupported`].
     pub fn hard_link(&self, name: &[u8], from: &Dir, from_name: &[u8]) -> io::Result<()> {
         let (name, from_name) = (one_name(name)?, one_name(from_name)?);
-        linkat(&from.0, from_name, &self.0, name, AtFlags::empty()).map_err(errno_of)
-    }
-
-    /// Makes `name` a symlink to `target`. Unix links have no kind.
-    pub fn symlink(&self, name: &[u8], target: &[u8], _kind: LinkKind) -> io::Result<()> {
-        let name = one_name(name)?;
-        symlinkat(target, &self.0, name).map_err(|e| {
-            let refused = [nix::Error::EPERM, nix::Error::ENOTSUP, nix::Error::ENOSYS];
-            if refused.contains(&e) && fat_volume(&self.0).is_some() {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "this volume cannot hold symlinks (exFAT and FAT32 have none)",
-                )
+        linkat(&from.0, from_name, &self.0, name, AtFlags::empty()).map_err(|e| {
+            // Every Unix says `EPERM` for a directory, as it does for
+            // much else. Only then is the name looked at.
+            if e == nix::Error::EPERM && from.is_dir(from_name) {
+                errno_of(nix::Error::EISDIR)
             } else {
-                errno_of(e)
+                link_error(&self.0, "hard links", e)
             }
         })
+    }
+
+    /// Makes `name` a symlink to `target`. Unix links have no kind. On a
+    /// volume without symlinks (FAT32, exFAT) the error is
+    /// [`Cause::NotSupported`].
+    pub fn symlink(&self, name: &[u8], target: &[u8], _kind: LinkKind) -> io::Result<()> {
+        let name = one_name(name)?;
+        symlinkat(target, &self.0, name).map_err(|e| link_error(&self.0, "symlinks", e))
     }
 
     /// The kind the symlink `name` was made as: always [`LinkKind::File`],
@@ -592,7 +694,9 @@ impl Dir {
 
 /// Opens the file at `path` for reading. A link as the final name is
 /// refused ([`Cause::LinkRefused`]); links before it are followed: the
-/// caller trusts them. A FIFO there cannot block the open.
+/// caller trusts them. A FIFO there cannot block the open. A directory
+/// opens on Unix, where Windows refuses it ([`Cause::IsADirectory`]), as
+/// with a read-only [`Dir::open_file`]: the first read is what fails.
 pub fn open_read_nofollow(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
@@ -1155,6 +1259,9 @@ pub fn local_time(secs: i64) -> String {
 // signals (`process.rs`); a daemon started in the background
 // (`daemonize.rs`).
 
+mod nets;
+pub use nets::*;
+
 mod private;
 pub use private::*;
 
@@ -1165,6 +1272,8 @@ mod udp;
 pub use udp::*;
 
 pub mod daemonize;
+
+pub mod service;
 
 // ---------------------------------------------------------------------------
 // Test helpers.
@@ -1199,6 +1308,9 @@ fn ignores_case(fd: &OwnedFd) -> Option<bool> {
     let kind = fstatfs(fd).ok()?.filesystem_type();
     if kind == BTRFS_SUPER_MAGIC {
         return Some(false);
+    }
+    if fat_volume(fd).is_some() {
+        return Some(true);
     }
     if ![EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, TMPFS_MAGIC].contains(&kind) {
         return None;
@@ -1306,6 +1418,28 @@ mod tests {
             assert_eq!(cause(&io::Error::from_raw_os_error(n)), want, "{n}");
         }
         assert_eq!(cause(&io::Error::other("x")), Cause::Other);
+    }
+
+    /// The answer for a volume without links, for a run with no FAT volume
+    /// to ask: it reads as not supported, in the words Windows uses. On real
+    /// volumes: `dir_tests/fat.rs`.
+    #[test]
+    fn a_volume_without_links_says_not_supported() {
+        for what in ["symlinks", "hard links"] {
+            let e = no_links(what);
+            assert_eq!(cause(&e), Cause::NotSupported);
+            assert_eq!(
+                e.to_string(),
+                format!("this volume cannot hold {what} (exFAT and FAT32 have none)")
+            );
+        }
+        // A volume that is not FAT keeps the error it gave.
+        let t = tempfile::tempdir().unwrap();
+        let d = Dir::open_root(t.path()).unwrap();
+        if fat_volume(&d.0).is_none() {
+            let e = link_error(&d.0, "symlinks", nix::Error::EPERM);
+            assert_eq!(e.raw_os_error(), Some(libc::EPERM));
+        }
     }
 
     #[test]

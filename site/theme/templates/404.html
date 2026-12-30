@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{# Served for any unknown address outside the books. #}
+{% block meta %}<title>No page here · irsync</title>
+    <meta name="robots" content="noindex" />{% endblock %}
+{% block main %}<main>
+      <section class="pt-14 pb-16 sm:pt-20" aria-labelledby="headline">
+        <h1 id="headline" class="max-w-[17ch] text-display">No page here</h1>
+        <p class="mt-8 max-w-[34em] text-lede">Nothing is published at this address. Check the link, or start from one of these.</p>
+        <p class="mt-8 flex flex-wrap gap-3">
+          <a class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline" href="/">Go to the irsync home page</a>
+          <a class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200" href="/book/">Open the documentation</a>
+        </p>
+      </section>
+    </main>{% endblock %}

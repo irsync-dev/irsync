@@ -157,7 +157,8 @@ async fn checksum_against_a_cold_index_reads_once_and_changes_nothing() {
 
         // `-c` with a receiver that has never hashed its copy.
         let hashed_before = h.daemon_files_hashed();
-        let fresh_state = tempfile::tempdir().unwrap();
+        let fresh_state =
+            irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = Harness::side_for(h.local.path(), fresh_state.path());
         local.hooks.events = Some(log.clone());
@@ -423,6 +424,75 @@ async fn checksum_reads_every_file_on_both_sides_and_rewrites_nothing() {
             (out.files_hashed, h.daemon_files_hashed() - hashed_before),
             (0, 0)
         );
+    })
+    .await;
+}
+
+fn dry_checksum_opts() -> irsync_engine::options::SyncOptions {
+    let args =
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-acni", "src/", "host:m/"]).unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
+}
+
+/// `-c` with `-n` compares the contents (#1284): a dry run lists only the
+/// file whose bytes differ, not those that are identical, both ways, and
+/// changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn checksum_dry_run_lists_only_files_that_differ() {
+    within30(async {
+        for flow in [Flow::Push, Flow::Pull] {
+            let h = Harness::new().await;
+            let names = ["a.bin", "b.bin", "c.bin"];
+            for (i, name) in names.iter().enumerate() {
+                fs::write(h.src(flow).join(name), data(100 * 1024, 40 + i as u32)).unwrap();
+            }
+            let first_run = h.run(&archive_opts(), flow).await.unwrap();
+            assert!(first_run.errors.is_empty(), "{:?}", first_run.errors);
+
+            // Identical: nothing would change.
+            let local = h.local_side();
+            let mut rx = local.bus.subscribe();
+            let out = h.run_side(&dry_checksum_opts(), flow, local).await.unwrap();
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            let mut bus = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                bus.push(e);
+            }
+            for name in names {
+                assert_eq!(
+                    itemized(&bus, name),
+                    Vec::<String>::new(),
+                    "{flow:?}: {name}"
+                );
+            }
+
+            // One byte changed at the destination, size and mtime kept.
+            let dst = h.dst(flow).join("b.bin");
+            let keep = mtime(&dst);
+            let mut bytes = fs::read(&dst).unwrap();
+            bytes[5000] ^= 0xff;
+            fs::write(&dst, &bytes).unwrap();
+            set_mtime(&dst, keep);
+
+            let local = h.local_side();
+            let mut rx = local.bus.subscribe();
+            let out = h.run_side(&dry_checksum_opts(), flow, local).await.unwrap();
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            let mut bus = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                bus.push(e);
+            }
+            assert_eq!(itemized(&bus, "a.bin"), Vec::<String>::new(), "{flow:?}");
+            assert_eq!(itemized(&bus, "c.bin"), Vec::<String>::new(), "{flow:?}");
+            let b = itemized(&bus, "b.bin");
+            assert_eq!(b.len(), 1, "{flow:?}: {b:?}");
+            assert!(b[0][2..].starts_with('c'), "{flow:?}: {b:?}");
+            assert_eq!(
+                fs::read(&dst).unwrap(),
+                bytes,
+                "{flow:?}: the dry run changed b.bin"
+            );
+        }
     })
     .await;
 }

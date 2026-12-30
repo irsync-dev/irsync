@@ -60,9 +60,16 @@ macro_rules! say_out {
 }
 
 // After the macros above, which it uses.
+mod serve;
 mod setup;
+mod update;
 
 pub fn main() {
+    // A Tab in the user's shell, before anything is parsed or set up.
+    let mut words = std::env::args_os().skip(1);
+    if words.next().is_some_and(|w| w == crate::complete::FLAG) {
+        std::process::exit(crate::complete::run(words.collect()));
+    }
     let mut args = Args::parse();
     args.local_paths();
     // The receiver holds a descriptor per file in flight; see
@@ -75,7 +82,7 @@ pub fn main() {
     let (log, files) = (args.log, &args.files);
     if !matches!(
         args.cmd,
-        Some(Command::Sync(_) | Command::List(_) | Command::Daemon(_))
+        Some(Command::Sync(_) | Command::List(_) | Command::Daemon(_) | Command::ServiceDaemon(_))
     ) {
         init_command_logging(log);
     }
@@ -89,7 +96,29 @@ pub fn main() {
             exit_after_capture(run_list(args, &opts));
         }
         Some(Command::Daemon(d)) => exit_after_capture(run_daemon(d, log, files)),
-        Some(Command::WebAdmin(w)) => std::process::exit(run_web_admin(w, files)),
+        Some(Command::ServiceDaemon(d)) => {
+            // The service manager keeps this thread; the daemon, with its
+            // runtime, runs on the thread it calls back on.
+            // The user's folders, not the service account's (ADR-0074): set
+            // while this is the only thread.
+            if let Some(dir) = &d.appdata {
+                std::env::set_var("APPDATA", dir);
+            }
+            if let Some(dir) = &d.local_appdata {
+                std::env::set_var("LOCALAPPDATA", dir);
+            }
+            let (d, files) = (d.daemon.clone(), files.clone());
+            let run = move || run_daemon(&d, log, &files);
+            match irsync_engine::platform::service::run_service(run) {
+                Ok(code) => exit_after_capture(code),
+                Err(e) => {
+                    eprintln!("irsync service-daemon: {e:#}");
+                    std::process::exit(2)
+                }
+            }
+        }
+        Some(Command::Panel(w)) => std::process::exit(run_panel(w, files)),
+        Some(Command::Serve(s)) => std::process::exit(serve::run(s, log, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),
         Some(Command::Index(ix)) => std::process::exit(run_index(ix, log, files)),
         Some(Command::Server(s)) => std::process::exit(run_server(s, log, files)),
@@ -108,6 +137,15 @@ pub fn main() {
         }
         Some(Command::Show(s)) => std::process::exit(show::run(s, log, files)),
         Some(Command::Setup(a)) => std::process::exit(setup::run(a, log, files)),
+        Some(Command::Update(a)) => {
+            if a.host.is_some() {
+                refuse_unless(
+                    Platform::CURRENT.onboards_over_ssh(),
+                    "updating a server over ssh",
+                );
+            }
+            std::process::exit(update::run(a, log, files))
+        }
         Some(Command::Man(m)) => {
             std::process::exit(irsync_man::run(m, irsync_man::Page::Irsync, "irsync"))
         }
@@ -446,7 +484,10 @@ fn combine_exit_codes(outcomes: &[Outcome], failed: usize, total: usize) -> i32 
 /// not an error.
 fn run_completions(shell: CompletionShell) -> i32 {
     use std::io::Write;
-    match std::io::stdout().lock().write_all(&shell.script()) {
+    match std::io::stdout()
+        .lock()
+        .write_all(shell.script().as_bytes())
+    {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
             eprintln!("irsync: completions: {e}");
             1
@@ -714,6 +755,16 @@ fn run_pair_code(
     )
 }
 
+/// Asks `question` on the terminal; `yes` (`--yes`) agrees to it unasked.
+/// `None`: there is no terminal to ask on.
+fn offer(question: &str, yes: bool) -> Option<bool> {
+    if yes {
+        return Some(true);
+    }
+    let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    terminal.then(|| setup::ask_yes_no(&format!("{question} [y/n] "), None))
+}
+
 /// `irsync pair HOST`: sets the server up over ssh and saves it.
 fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs) -> i32 {
     let log = LogWriter::new();
@@ -760,17 +811,7 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 )?,
             };
             let host = &t.host;
-            // An offer is a question on the terminal; --yes agrees to it.
-            let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-            let mut ask = |q: &str| {
-                if a.yes {
-                    Some(true)
-                } else if terminal {
-                    Some(setup::ask_yes_no(&format!("{q} [y/n] "), None))
-                } else {
-                    None
-                }
-            };
+            let mut ask = |q: &str| offer(q, a.yes);
             let o = crate::ssh::onboard::onboard(
                 &paths,
                 &rsh,
@@ -1210,23 +1251,23 @@ fn open_daemon_log(path: &Path, limit: u64) -> anyhow::Result<telemetry::rotatin
         .with_context(|| format!("opening {}", path.display()))
 }
 
-/// `irsync web-admin`: the web admin of this machine's daemon (ADR-0059).
-fn run_web_admin(w: &crate::cli::WebAdminArgs, files: &FilesArgs) -> i32 {
+/// `irsync panel`: the panel of this machine's daemon (ADR-0059).
+fn run_panel(w: &crate::cli::PanelArgs, files: &FilesArgs) -> i32 {
     if !Platform::CURRENT.sets_up_a_daemon() {
         eprintln!(
-            "irsync web-admin: not on this system yet: the web admin manages a daemon \
+            "irsync panel: not on this system yet: the panel manages a daemon \
              on its own machine, and irsync cannot set one up here"
         );
         return 1;
     }
     if running_as_root() {
-        eprintln!("irsync web-admin: refusing to run as root: run it as the daemon's account");
+        eprintln!("irsync panel: refusing to run as root: run it as the daemon's account");
         return 1;
     }
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("irsync web-admin: {e:#}");
+            eprintln!("irsync panel: {e:#}");
             return 1;
         }
     };
@@ -1237,7 +1278,7 @@ fn run_web_admin(w: &crate::cli::WebAdminArgs, files: &FilesArgs) -> i32 {
     match rt.block_on(irsync_web::run(opts)) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("irsync web-admin: {e:#}");
+            eprintln!("irsync panel: {e:#}");
             1
         }
     }
@@ -1843,7 +1884,7 @@ fn id_path(f: &FilesArgs, settings: &Settings, role: IdRole) -> PathBuf {
             .clone()
             .unwrap_or_else(|| settings.identity.clone()),
         IdRole::Daemon => settings.daemon.identity.clone(),
-        IdRole::WebAdmin => settings.web_admin.identity.clone(),
+        IdRole::Panel => settings.panel.identity.clone(),
     }
 }
 
@@ -2019,7 +2060,7 @@ fn id_generate(
 enum IdRole {
     Client,
     Daemon,
-    WebAdmin,
+    Panel,
 }
 
 impl From<IdName> for IdRole {
@@ -2027,7 +2068,7 @@ impl From<IdName> for IdRole {
         match n {
             IdName::Client => IdRole::Client,
             IdName::Daemon => IdRole::Daemon,
-            IdName::WebAdmin => IdRole::WebAdmin,
+            IdName::Panel => IdRole::Panel,
         }
     }
 }
@@ -2038,7 +2079,7 @@ impl IdRole {
         match self {
             IdRole::Client => "client",
             IdRole::Daemon => "daemon",
-            IdRole::WebAdmin => "web-admin",
+            IdRole::Panel => "panel",
         }
     }
 
@@ -2047,7 +2088,7 @@ impl IdRole {
         match self {
             IdRole::Client => irsync_engine::identity::KeyRole::Client,
             IdRole::Daemon => irsync_engine::identity::KeyRole::Daemon,
-            IdRole::WebAdmin => irsync_engine::identity::KeyRole::WebAdmin,
+            IdRole::Panel => irsync_engine::identity::KeyRole::Panel,
         }
     }
 
@@ -2056,7 +2097,7 @@ impl IdRole {
         match self {
             IdRole::Client => "irsync",
             IdRole::Daemon => "irsync-daemon",
-            IdRole::WebAdmin => "irsync-web-admin",
+            IdRole::Panel => "irsync-panel",
         }
     }
 }
@@ -2137,7 +2178,7 @@ fn id_list(f: &FilesArgs, log: LogArgs) -> i32 {
                 settings.unsafe_config_allowed,
             );
             let mut any = false;
-            for role in [IdRole::Client, IdRole::Daemon, IdRole::WebAdmin] {
+            for role in [IdRole::Client, IdRole::Daemon, IdRole::Panel] {
                 let key = id_path(f, &settings, role);
                 let what = || format!("{} identity {}", role.label(), key.display());
                 match key.symlink_metadata() {

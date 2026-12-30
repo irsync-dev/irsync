@@ -52,9 +52,9 @@ Three claims together, none leading:
   rsync's. Install is `curl … | sh`, or `install.ps1` in PowerShell on
   Windows; Homebrew, apt and dnf come from v0.1.0 on.
 - `irsync pair` sets up the server over ssh; syncs connect over iroh.
-- Three web surfaces, built from this repository: the landing page at
-  irsync.org, the page with the apt and dnf commands at dist.irsync.org
-  (`packaging/repo/`), and the book (mdbook) once per release channel (`/book/`,
+- Three web surfaces, built from this repository: irsync.org, with the
+  landing page, a page for each tool and the blog, the page with the apt and dnf commands at dist.irsync.org
+  (`site/dist.irsync.org/`), and the book (mdbook) once per release channel (`/book/`,
   `/stable/`, `/beta/`, `/alpha/`; `/dev/`, the book as on `main`, is on
   dev.irsync.org only). See
   `book/src/contributing/website.md`.
@@ -148,6 +148,28 @@ to the book page that proves it, and make nothing up.
   this project; that it models a particular real-world workload.
 - Its documentation is in the contributor guide for now. The page links
   there, through the released book.
+
+## The Blog
+
+irsync.org/blog/ is for people who might try irsync, and for those who use it
+and want to know why it works as it does. A post keeps the rules of the other
+pages: show the command, link a claim to the book page that proves it, and make
+nothing up. Also:
+
+- **Beta honesty holds in every post.** One that invites people to try irsync
+  uses the "Try irsync" box, which carries the beta note and says where to
+  report back.
+- **A measurement comes with its circumstances:** when it was made, with which
+  versions, on what setup, how often, and how to repeat it. Where another tool
+  was faster, the post says so.
+- **Other tools are treated fairly.** Say what they do well, and test them with
+  settings their users would pick.
+- **A post is dated and not rewritten** when irsync changes. A correction is
+  marked in the text, and the post shows the day it was updated. A link that
+  follows a moved page is no correction.
+- **It names its authors,** the people who stand behind what it says.
+- **It must not hold** quotes, user counts or stories that nobody gave us, or
+  promises of features with a date.
 
 ## Evidence on Hand
 

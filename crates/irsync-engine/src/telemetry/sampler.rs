@@ -23,6 +23,8 @@ struct Acc {
     rtt_sum: Duration,
     rtt_samples: u32,
     last_lost: u64,
+    /// The connection's UDP bytes at the last reading: sent, received.
+    last_wire: [u64; 2],
 }
 
 struct Inner {
@@ -82,6 +84,16 @@ impl Inner {
         metrics::counter!("irsync_quic_lost_packets_total", self.labels.clone())
             .increment(lost.saturating_sub(a.last_lost));
         a.last_lost = lost;
+        // Counted as they move, so a session that fails has them too, and
+        // a long transfer shows them before it ends.
+        let wire = [("tx", stats.udp_tx.bytes), ("rx", stats.udp_rx.bytes)];
+        for (i, (direction, bytes)) in wire.into_iter().enumerate() {
+            let mut labels = self.labels.clone();
+            labels.push(metrics::Label::from_static_parts("direction", direction));
+            metrics::counter!("irsync_wire_bytes_total", labels)
+                .increment(bytes.saturating_sub(a.last_wire[i]));
+            a.last_wire[i] = bytes;
+        }
         a.net.lost_packets = lost;
         a.net.sent_packets = stats.udp_tx.datagrams;
     }
@@ -180,6 +192,68 @@ mod tests {
         if crate::telemetry::process::sample().open_fds.is_some() {
             assert!(process.peak_fds > 0, "{process:?}");
         }
+    }
+
+    /// The wire bytes are counted as they move, each once: a session that
+    /// fails has no outcome to take them from (#1155).
+    #[tokio::test]
+    async fn each_sample_adds_the_wire_bytes_since_the_last() {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+        let (a, b) = (loopback().await, loopback().await);
+        let accept = async { b.accept().await.unwrap().await.unwrap() };
+        let (conn, server) = tokio::join!(
+            async { a.connect(b.addr(), irsync_proto::ALPN).await.unwrap() },
+            accept
+        );
+        let meter = Meter::new(Side::Client, Role::Sender, None, true);
+        // No periodic task: every sample is taken here, under the recorder.
+        let inner = Inner {
+            conn: conn.clone(),
+            labels: meter.labels(),
+            base: process::sample(),
+            acc: Mutex::default(),
+        };
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || inner.sample());
+        let sink = tokio::spawn(async move {
+            let mut recv = server.accept_uni().await.unwrap();
+            recv.read_to_end(1 << 20).await.unwrap();
+            server
+        });
+        let mut send = conn.open_uni().await.unwrap();
+        send.write_all(&vec![7u8; 256 * 1024]).await.unwrap();
+        send.finish().unwrap();
+        let _server = sink.await.unwrap();
+        metrics::with_local_recorder(&recorder, || {
+            inner.sample();
+            inner.sample();
+        });
+        let after = conn.stats();
+
+        // One snapshot: taking it resets the counters.
+        let counted = snapshotter.snapshot().into_vec();
+        let wire = |direction: &str| -> u64 {
+            counted
+                .iter()
+                .find(|(k, ..)| {
+                    k.key().name() == "irsync_wire_bytes_total"
+                        && k.key()
+                            .labels()
+                            .any(|l| l.key() == "direction" && l.value() == direction)
+                })
+                .map(|(.., v)| match v {
+                    DebugValue::Counter(n) => *n,
+                    v => panic!("not a counter: {v:?}"),
+                })
+                .unwrap_or_else(|| panic!("no {direction} counter"))
+        };
+        let (tx, rx) = (wire("tx"), wire("rx"));
+        // All the data, and never more than the connection sent: a second
+        // sample adds only what moved since the first.
+        assert!(tx >= 256 * 1024, "{tx}");
+        assert!(tx <= after.udp_tx.bytes, "{tx} of {}", after.udp_tx.bytes);
+        assert!(rx > 0 && rx <= after.udp_rx.bytes, "{rx}");
     }
 
     #[tokio::test]

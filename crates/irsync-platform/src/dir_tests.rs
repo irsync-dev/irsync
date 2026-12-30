@@ -223,6 +223,58 @@ fn error_meanings() {
     );
 }
 
+/// The answers that Unix and Windows once gave differently (#1282): the
+/// same now, except a read-only open of a directory, where each system's
+/// answer is held.
+#[test]
+fn a_directory_or_a_link_in_the_wrong_place_means_the_same_everywhere() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir(t.path().join("sub")).unwrap();
+    std::fs::write(t.path().join("f"), b"f").unwrap();
+    let d = Dir::open_root(t.path()).unwrap();
+    let cause_of = |r: io::Result<()>| cause(&r.unwrap_err());
+
+    // A directory is not removed as a file, nor given a second name.
+    assert_eq!(cause_of(d.remove_file(b"sub")), Cause::IsADirectory);
+    assert_eq!(cause_of(d.hard_link(b"h", &d, b"sub")), Cause::IsADirectory);
+    assert_eq!(d.stat(b"sub").unwrap().kind, Kind::Dir);
+    assert_eq!(cause_of(d.stat(b"h").map(drop)), Cause::NotThere);
+
+    // An error that says "unsupported" without a number, which is what a
+    // volume without links answers for one.
+    let unsupported = io::Error::new(io::ErrorKind::Unsupported, "x");
+    assert_eq!(cause(&unsupported), Cause::NotSupported);
+    assert_eq!(cause(&io::Error::other("x")), Cause::Other);
+
+    // A read-only open of a directory: Unix opens it and refuses the
+    // read, Windows refuses the open.
+    let sub = t.path().join("sub");
+    #[cfg(unix)]
+    for mut file in [d.open_file(b"sub", READ), open_read_nofollow(&sub)].map(Result::unwrap) {
+        assert_eq!(fstat(&file).unwrap().kind, Kind::Dir);
+        let e = file.read(&mut [0u8; 1]).unwrap_err();
+        assert_eq!(cause(&e), Cause::IsADirectory, "{e}");
+    }
+    #[cfg(windows)]
+    for r in [d.open_file(b"sub", READ), open_read_nofollow(&sub)] {
+        assert_eq!(cause_of(r.map(drop)), Cause::IsADirectory);
+    }
+
+    // A root that is not a directory, and one that is a link.
+    let root = |name: &str| Dir::open_root_nofollow(&t.path().join(name)).map(drop);
+    root("sub").unwrap();
+    assert_eq!(cause_of(root("f")), Cause::NotADirectory);
+    assert_eq!(cause_of(root("missing")), Cause::NotThere);
+    if !symlinks() {
+        return;
+    }
+    testutil::symlink(&sub, &t.path().join("dir_link")).unwrap();
+    testutil::symlink(&t.path().join("f"), &t.path().join("file_link")).unwrap();
+    assert_eq!(cause_of(root("dir_link")), Cause::LinkRefused);
+    assert_eq!(cause_of(root("file_link")), Cause::LinkRefused);
+    Dir::open_root(&t.path().join("dir_link")).unwrap();
+}
+
 #[test]
 fn a_name_with_a_separator_or_nul_is_refused() {
     let t = tempfile::tempdir().unwrap();
@@ -570,6 +622,9 @@ fn a_file_opened_to_read_takes_a_new_mtime() {
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
+mod fat;
+
 /// What `ignores_case` says agrees with the directory: where a name is
 /// found in another case it never says case is kept apart, and where it is
 /// not found it never says case is ignored.
@@ -606,10 +661,18 @@ fn a_short_sleep_is_short_after_raise_timer_resolution() {
         .enable_time()
         .build()
         .unwrap();
-    let median_sleep = || {
+    // A 2 ms sleep takes about 3.5 ms at a 1 ms resolution, 16 ms at the
+    // Windows default. A busy machine stretches most sleeps past any limit
+    // that tells the two apart, so the median fails there (#1244), but a
+    // good share still end on time: the 5th shortest of 100 was 3 to 7 ms
+    // under heavy load. Not the very shortest: at the default resolution a
+    // sleep that starts late within a tick ends early, as short as 3 ms,
+    // but too rarely to count: there the 5th shortest never fell below
+    // 11 ms. The best of a few rounds, for a burst of load.
+    let fifth_shortest = || {
         let mut took: Vec<Duration> = rt.block_on(async {
             let mut took = Vec::new();
-            for _ in 0..51 {
+            for _ in 0..100 {
                 let start = Instant::now();
                 tokio::time::sleep(Duration::from_millis(2)).await;
                 took.push(start.elapsed());
@@ -617,16 +680,12 @@ fn a_short_sleep_is_short_after_raise_timer_resolution() {
             took
         });
         took.sort();
-        took[took.len() / 2]
+        took[4]
     };
-    // A 2 ms sleep takes about 3.5 ms at a 1 ms resolution, 16 ms at the
-    // Windows default. The best median of a few rounds, so that a machine
-    // busy with the other tests does not fail it: at the default
-    // resolution no round comes near.
-    let best = (0..5).map(|_| median_sleep()).min().unwrap();
+    let best = (0..5).map(|_| fifth_shortest()).min().unwrap();
     assert!(
         best < Duration::from_millis(8),
-        "a 2 ms sleep took {best:?} (best median of 5 rounds): the timer resolution was not raised"
+        "the 5th shortest of 100 sleeps of 2 ms took {best:?} (best of 5 rounds): the timer resolution was not raised"
     );
 }
 

@@ -7,9 +7,13 @@
 1.2.3-beta.1, without a "v") in Cargo.toml ([workspace.package], and the
 version of each path entry in [workspace.dependencies]) and in
 packaging/dist/dist.toml, updates Cargo.lock and fuzz/Cargo.lock to match, and
-commits the four files as "Release vVERSION" on a new branch, bump-vVERSION.
-The release notes are not its work: when CHANGELOG.md has no section for the
-version yet, it says so at the end.
+sets the version the documentation tells people to install
+(install-versions.sh). It commits these files as "Release vVERSION" on a new
+branch, bump-vVERSION. When the documentation still speaks of this release as
+one to come, it lists the lines to rewrite.
+The release notes are not its work: when CHANGELOG.md on main has no section
+for the version yet, it says so at the end. They go to main, also for a patch,
+any time before the release gate starts (ADR-0075).
 
 Run bump-version.sh on the branch the bump goes to (bump-branch.sh has the
 rule): main for a pre-release or X.Y.0 while main is on the line X.Y,
@@ -29,13 +33,15 @@ once that release is published (ADR-0047): to X.Y.Z-beta.N.dev after a
 pre-release, X.Y.(Z+1)-dev after a stable release. Such a version is never
 published, so packing the crates builds them against each other and not
 against the copies on crates.io. Run it on main, up to date, with the
-release's tag fetched. It commits the same four files as "Move main past
+release's tag fetched. It commits the same files, without the documentation,
+which goes on naming the release, as "Move main past
 vVERSION" on a new branch, dev-after-vVERSION, for a pull request to main.
 """
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 import releaselib as rl
@@ -131,6 +137,19 @@ def uncommitted():
         print("error: there are uncommitted changes. Commit or stash them first.", file=sys.stderr)
         return True
     return False
+
+
+def main_has_notes(version):
+    """True when CHANGELOG.md on origin/main has the notes of version."""
+    r = subprocess.run(rl.program("git", "show", "origin/main:CHANGELOG.md"),
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r.returncode:
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "CHANGELOG.md"), "wb") as f:
+            f.write(r.stdout)
+        return sibling("changelog-section.py", version, cwd=d, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL).returncode == 0
 
 
 def run_dev():
@@ -235,18 +254,27 @@ def run(argv):
     code = sibling("check-release-tag.py", "--versions", tag, stdout=subprocess.DEVNULL).returncode
     if code:
         return code
+    # A release takes the README files and the book along as they are now.
+    r = sibling("install-versions.py", "set", version, stdout=subprocess.PIPE, text=True)
+    if r.returncode:
+        return r.returncode
+    docs = r.stdout.splitlines()
 
     rl.must("git", "switch", "--quiet", "-c", branch)
-    rl.must("git", "commit", "--quiet", "-m", f"Release {tag}", "--", *FILES)
+    rl.must("git", "commit", "--quiet", "-m", f"Release {tag}", "--", *FILES, *docs)
     rl.must("git", "log", "--oneline", "-1")
 
-    # The gate refuses a release without its notes, and so does a test in CI.
     notes = ""
-    if sibling("changelog-section.py", version, stdout=subprocess.DEVNULL,
-               stderr=subprocess.DEVNULL).returncode:
-        notes = (f"  # write the release notes in CHANGELOG.md, under the heading '## {tag}'\n"
-                 "  # (AGENTS.md, Release notes, says how), then:\n"
-                 f"  git commit -m 'Release notes for {tag}' -- CHANGELOG.md\n")
+    # What only a person can fix: "Until v0.1.0 is out" in the release 0.1.0.
+    # The gate refuses the release with it, and so does CI.
+    if docs and sibling("install-versions.py", "check", version).returncode:
+        notes = (f"  # fix the lines of the documentation named above, commit them, and check:\n"
+                 f"  .github/scripts/install-versions.sh check {version}\n") + notes
+    # The gate takes the notes from main and refuses a release without them.
+    changelog = ""
+    if not main_has_notes(version):
+        changelog = (f"  # any time before the gate: write the release notes in CHANGELOG.md on main,\n"
+                     f"  # under the heading '## {tag}', in a pull request (AGENTS.md, Release notes)\n")
     prepare = ""
     if base == "main":
         prepare = (f"  # create or rebase {release_branch} onto main:\n"
@@ -258,7 +286,7 @@ Next:
   gh pr create --fill --base {base}
   # once "CI result" passes:
   gh pr merge --merge
-{prepare}  gh workflow run release-gate.yml --ref {release_branch} -f version={version}
+{prepare}{changelog}  gh workflow run release-gate.yml --ref {release_branch} -f version={version}
   # once the gate has made the draft: sign it, check it on GitHub, then publish:
   .github/scripts/sign-release.sh {version}
   .github/scripts/sign-release.sh --publish {version}""")

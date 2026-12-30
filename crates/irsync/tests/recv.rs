@@ -42,13 +42,14 @@ fn piece<'a>(data: &'a [u8], cl: &FileDigest, idx: usize) -> &'a [u8] {
 }
 
 struct Env {
-    _tmp: tempfile::TempDir,
     root: PathBuf,
     index: IndexHandle,
+    /// Kept until the test ends: the writers' tasks use the index in it.
+    _tmp: irsync_engine::platform::testdir::TestDir,
 }
 
 fn env() -> Env {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     fs::create_dir_all(root.join("dir")).unwrap();
@@ -1188,6 +1189,28 @@ mod temp_names {
         assert!(std::str::from_utf8(&t).is_ok(), "{t:?}");
     }
 
+    /// A Windows name with a lone surrogate is WTF-8, not UTF-8. A cut
+    /// inside its three bytes would leave a name the system cannot hold.
+    #[test]
+    fn names_with_a_lone_surrogate_are_cut_on_a_character_boundary() {
+        let lone = [0xEDu8, 0xA0, 0x80];
+        for lead in [222, 223, 224, 225] {
+            let mut name = vec![b'a'; lead];
+            name.extend_from_slice(&lone.repeat(10));
+            assert!(name.len() <= NAME_MAX);
+            let t = temp_name(&name, b".part");
+            assert!(t.len() <= NAME_MAX);
+            let kept = &t[".irsync.".len()..t.len() - "~".len() - 16 - ".part".len()];
+            assert!(name.starts_with(kept), "lead {lead}");
+            assert_eq!(
+                (kept.len() - lead) % 3,
+                0,
+                "lead {lead}: cut inside a character"
+            );
+            assert_eq!(t[".irsync.".len() + kept.len()], b'~');
+        }
+    }
+
     #[test]
     fn non_utf8_names_are_cut_bytewise() {
         let name = vec![0xFFu8; NAME_MAX];
@@ -1224,7 +1247,8 @@ async fn finalize_does_not_read_the_part_file_back() {
 fn env_in_target() -> Env {
     let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     fs::create_dir_all(base).unwrap();
-    let tmp = tempfile::tempdir_in(base).unwrap();
+    let tmp =
+        irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir_in(base).unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     fs::create_dir_all(root.join("dir")).unwrap();
@@ -1584,7 +1608,7 @@ async fn part_file_is_private_until_placed() {
 #[test]
 #[cfg(unix)]
 fn index_directory_is_private() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let (root, state) = (tmp.path().join("root"), tmp.path().join("state"));
     fs::create_dir_all(&root).unwrap();
     let mode = |p: &Path| mode_of(&fs::metadata(p).unwrap()) & 0o7777;

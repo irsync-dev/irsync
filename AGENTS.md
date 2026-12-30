@@ -125,8 +125,10 @@ gh pr ready N    # fewer than eight: start its CI
   failed, `CI result` fails too, and it is a real failure. To run it again:
   first the macOS run's failed job, then `CI result`. A prerelease run does
   need its Mac.
-- **A core maintainer's runs use dedicated runners** for the x86_64 Linux
-  jobs and the short checks (ADR-0066-dedicated-runners): the repository
+- **A core maintainer's runs use dedicated runners** for the Linux jobs
+  (x86_64 and arm64), the short checks, the Mac and a FreeBSD build
+  started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
+  ADR-0069-dedicated-arm64-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
   on GitHub's runners as above. Those runs take fewer of GitHub's slots,
   but the limit of eight still holds. When the dedicated runners are down,
@@ -186,15 +188,94 @@ gh pr merge N --auto --merge
   stack (a draft's does not count). For a flaky test, file its issue and run
   the job again.
 
+## Dependencies
+
+Dependabot opens one grouped pull request per ecosystem each week
+(`.github/dependabot.yml`), and only for releases that are 7 days old.
+It cannot run our scripts, so its pull requests usually fail CI until
+someone fixes them up. When you see one open and red, tell the user and
+offer to fix it. The rules behind all this are in
+`book/src/contributing/supply-chain.md` and ADR-0030.
+
+### Fixing up a Dependabot pull request
+
+Work on Dependabot's own branch, in a worktree named after the pull
+request, such as `.claude/worktrees/1250-cargo-group`:
+
+```sh
+git fetch origin BRANCH
+git worktree add -B BRANCH .claude/worktrees/N-NAME origin/BRANCH
+```
+
+Read the failed jobs first, then add one commit with the fixes and push it
+normally. Never rebase or force-push the branch. These pull requests are
+not drafts: each push starts CI at once and counts toward the eight of
+"Drafts wait their turn". Merge only when the user says so, then check
+that the branch is gone from GitHub and delete it if it is not.
+
+The cargo pull request (#1250 is an example):
+
+- **`check` fails at `tools/sync-fuzz-lock.sh --check`.** Dependabot
+  updates `Cargo.lock` but not the crates `fuzz/Cargo.lock` shares with
+  it. Run `tools/sync-fuzz-lock.sh` and commit `fuzz/Cargo.lock`.
+- **`deny` finds a crate in two versions.** Usually Dependabot raised a
+  version in `Cargo.toml` (tower-http from `0.6` to `0.7`) while another
+  crate still needs the older one. Follow "Accepting a second version of
+  a crate" in `supply-chain.md`, and check with `tools/ci.sh deny`. The
+  same run fails on a `skip` entry in `deny.toml` that no longer matches:
+  remove it.
+- **A new version does not compile or fails a test.** Change our code in
+  the same pull request. When that is more than a small change, keep that
+  one crate where it was instead: put its line in `Cargo.toml` back,
+  run `cargo update -p NAME --precise OLD_VERSION`, say why in the
+  commit message, and file an issue for the upgrade. Sync the fuzz lock
+  file again afterwards.
+
+The Actions pull request (#1251 is an example):
+
+- **`test_uv_pins_agree` fails** in `workflows`, `windows-scripts` and
+  `Release tooling`. Dependabot reads the workflows, not
+  `.github/build-setup.yml`, which dist copies into `release.yml`. Copy
+  the new `taiki-e/install-action` commit and its version comment from
+  `ci.yml` into `build-setup.yml`, run
+  `.github/scripts/release-yml.sh write`, and commit both files.
+- **It moves an Action that `[dist.github-action-commits]` in
+  `dist-workspace.toml` names.** Dependabot leaves `release.yml` alone,
+  so set the same commit and version in that table and write
+  `release.yml` again as above.
+- Check with `tools/ci.sh workflows`.
+
+### Upgrading a dependency by hand
+
+- **A newer version that fits `Cargo.toml`:** `cargo update -p NAME`, or
+  a bare `cargo update` for all of them. **A breaking one** (`0.6` to
+  `0.7`, `1` to `2`): change the version in the root `Cargo.toml`, then
+  fix what no longer compiles.
+- **After any change to `Cargo.lock`:** run `tools/sync-fuzz-lock.sh` and
+  commit both lock files, then run `tools/ci.sh deny` and the tests. Add
+  `tools/ci.sh typecheck` when a crate that differs by system moved
+  (`windows-sys`, `nix`, `libc`).
+- **Dependabot's 7-day wait does not cover you.** A `cargo update` takes
+  releases of today (ADR-0030, decision 11). Say in the pull request
+  that the update was made by hand.
+- **`web/` has a `Cargo.lock` of its own that Dependabot does not
+  update.** After a change there, rebuild the panel's app with
+  `tools/build-web-app.sh` and commit it.
+- **An Action by hand:** pin it by commit with the version as a comment,
+  the same in every workflow, in `.github/build-setup.yml` and in
+  `[dist.github-action-commits]`, then run
+  `.github/scripts/release-yml.sh write`.
+
 ## Release notes
 
 Once a release is published, move `main` past it with
 `.github/scripts/bump-version.sh --dev`, in a pull request of its own
 (ADR-0047, "Main between releases" in `releasing.md`).
 
-When you prepare a release (`.github/scripts/bump-version.sh`, see
-`book/src/contributing/releasing.md`), write its notes too, on the bump
-branch, before you open the pull request:
+A release (`.github/scripts/bump-version.sh`, see
+`book/src/contributing/releasing.md`) needs its notes in `CHANGELOG.md` on
+`main` before the release gate starts. They are no part of the build
+(ADR-0075), so they can be written after the bump and the prerelease run:
 
 1. List what was merged since the last release: `gh pr list --state merged
    --base main --search "merged:>=DATE"`, with the date of the last
@@ -205,7 +286,9 @@ branch, before you open the pull request:
    defaults, anything that now refuses to start or fails where it worked
    before, security fixes, and changes to the protocol or to stored state.
 3. Add a section to `CHANGELOG.md`, above the older ones, under the
-   heading `## vX.Y.Z` exactly as the version is written. Start with one or
+   heading `## vX.Y.Z` exactly as the version is written. When the file
+   starts with a `## Next release` section, rename that one instead and keep
+   its lines: notes collect there between releases. Start with one or
    two sentences on what the release is about. Then, each only when it has
    something in it: `### Upgrading` (what to do or know before upgrading,
    first because it matters most), `### New`, `### Fixed`, and one short
@@ -217,19 +300,27 @@ branch, before you open the pull request:
 4. Write it in the book's style: short sentences, plain words, for people
    who use irsync and have not read the code. For a security fix, say what
    is safer now, and leave out how the problem could have been used.
-5. Commit it on the bump branch (`git commit -m 'Release notes for vX.Y.Z'
-   -- CHANGELOG.md`) and say in the pull request that the section wants a
-   read. The maintainer reviews it there.
+5. Commit it (`git commit -m 'Release notes for vX.Y.Z' -- CHANGELOG.md`)
+   in a pull request to `main`, also for a patch of an older line. The bump's
+   pull request will do when that goes to `main`. Say in it that the section
+   wants a read. The maintainer reviews it there.
 
-A test and the release gate both refuse a version without its section
-(`.github/scripts/changelog-section.sh`).
+The release gate refuses a version without its section
+(`.github/scripts/changelog-section.sh`). CI does not check it.
+
+The bump script also sets the version that the READMEs and the book tell
+people to install (`.github/scripts/install-versions.sh`): they can't be
+changed once the release is published. When it lists lines such as "Until
+v0.1.0 is out", rewrite those on the bump branch. CI and the release gate
+refuse the release until that is done. Before a release, also read the
+install pages for anything else the release makes untrue.
 
 ## Setup
 
 `tools/dev-setup.sh` installs the Rust tooling (rustup, toolchain, the
 nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
-cargo-fuzz, cargo-llvm-cov, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck and
-d2, at CI's
+cargo-fuzz, cargo-llvm-cov, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck,
+d2, Zola and vl-convert, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
 reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
 which does the rest. On Windows it runs in Git Bash and checks only what
@@ -405,7 +496,10 @@ runs. `prerelease-extra.yml` runs it (#718).
 
 `tools/ci.sh freebsd-build` builds the FreeBSD tarball, on FreeBSD x86_64
 or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
-`prerelease-extra.yml` (see `book/src/contributing/releasing.md`).
+`prerelease-extra.yml` (see `book/src/contributing/releasing.md`). In the
+VM it first runs the tests of `crates/irsync-platform/src/dir_tests/fat.rs`
+on a FAT32 volume that `freebsd-vm.sh` makes, the only tests FreeBSD gets
+(#1304); a failure there stops the build.
 `prerelease-extra.yml` also packs the Intel Mac tarball, and
 `release-extra.yml` adds both tarballs to a draft release (ADR-0045).
 
@@ -434,7 +528,7 @@ cargo test -p irsync-netstress -- --include-ignored
   targets) and compiles every tier (`typecheck`). Tier 2 (the two
   `-linux-gnu` targets) runs in `prerelease.yml`, nightly or by hand,
   and in the release gate. Tier 3 (`x86_64-apple-darwin`, x86_64 and arm64 FreeBSD) is only built, never
-  tested, in `prerelease-extra.yml`, by hand, where a red job leaves the run
+  tested (but for FreeBSD's three tests on a FAT32 volume, #1304), in `prerelease-extra.yml`, by hand, where a red job leaves the run
   green: look at the jobs themselves, and tell the user about such a
   failure rather than call the run passing.
 - **Every platform-specific call goes in
@@ -457,6 +551,12 @@ cargo test -p irsync-netstress -- --include-ignored
   `mod_module_files` lint refuses any other, and
   `crates/irsync/tests/module_file_rule.rs` does the same for the whole
   repository, `fuzz/` included.
+- **No `setup`, `update`, `install` or `patch` in the name of a test
+  file, binary or crate.** Windows takes such a program for an installer
+  and will not start it without admin rights, which stops the whole test
+  run for a developer there; CI has admin rights and does not see it.
+  `crates/irsync/tests/program_name_rule.rs` refuses such a name on
+  every system. Use another word (`set_up_e2e.rs`, `upgrade_e2e.rs`).
 - **GNU rsync 3.1 or newer must be on `PATH`.** Without it,
   `crates/irsync/tests/rsync_compare.rs` passes without checking anything.
   macOS ships an older rsync: `brew install rsync`.
@@ -471,7 +571,7 @@ cargo test -p irsync-netstress -- --include-ignored
   from the landing page.
 - **Formatting is checked on push** by `.githooks/pre-push`. Install it once
   per clone: `git config core.hooksPath .githooks`.
-- **The web admin's page is checked in** (`crates/irsync-web/app`), built
+- **The web admin panel's app is checked in** (`crates/irsync-web/app`), built
   from the workspace in `web/` (ADR-0059), which has a `Cargo.lock` of its
   own and is not part of `cargo test --workspace`. After a change under
   `web/`, to `crates/irsync-web-api`, or to `site/tokens.json` or

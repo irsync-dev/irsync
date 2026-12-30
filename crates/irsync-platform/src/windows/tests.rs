@@ -637,20 +637,13 @@ fn long_path_name_keeps_long_names_and_needs_every_name() {
 }
 
 /// A short name set by hand, with no `~`, is spelled long. Needs admin
-/// rights to set it; skips without.
+/// rights to set it; skips without, and fails with `CI` set.
 #[test]
 fn long_path_name_expands_a_short_name_without_a_tilde() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("a long directory name");
     std::fs::create_dir_all(dir.join("in")).unwrap();
-    let set = std::process::Command::new("fsutil")
-        .args(["file", "setshortname"])
-        .arg(&dir)
-        .arg("NOTILDE")
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !set {
-        eprintln!("skipping: cannot set a short name here (needs admin rights)");
+    if !testutil::set_short_name(&dir, "NOTILDE") {
         return;
     }
     let long = long_path_name(&t.path().join("NOTILDE").join("in")).unwrap();
@@ -773,4 +766,39 @@ fn a_folder_that_takes_no_new_files_is_still_access_denied() {
     let e = open_nofollow_with(create_new(), &path, || refused += 1).unwrap_err();
     assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
     assert_eq!(refused, OPEN_TRIES);
+}
+
+#[test]
+fn a_file_id_is_folded_into_64_bits() {
+    let id = |high: u64, low: u64| {
+        fold_file_id(((u128::from(high) << 64) | u128::from(low)).to_le_bytes())
+    };
+    // NTFS: only the low half is used, and it stays.
+    for low in [0, 1, 0x0005_0000_0002_3974, u64::MAX] {
+        assert_eq!(id(0, low), low);
+    }
+    // ReFS: a directory's number above, a file's number in it below. A
+    // grid of both gives as many results.
+    let mut seen = std::collections::HashSet::new();
+    for high in (0..200).chain([1 << 20, 1 << 32, u64::MAX]) {
+        for low in (0..200).chain([1 << 12, 1 << 44, u64::MAX]) {
+            assert!(seen.insert(id(high, low)), "{high:#x} {low:#x}");
+        }
+    }
+}
+
+/// Where a volume uses only the low half of the 128-bit id (NTFS), a
+/// file keeps the number it had as its 64-bit index.
+#[test]
+fn the_folded_id_is_the_file_index_where_that_is_all_of_it() {
+    let t = tempfile::tempdir().unwrap();
+    let f = std::fs::File::create(t.path().join("f")).unwrap();
+    let h = f.as_handle();
+    let index: FILE_INTERNAL_INFORMATION = native::query(h).unwrap();
+    let id: FILE_ID_INFORMATION = native::query(h).unwrap();
+    if id.FileId.Identifier[8..] == [0; 8] {
+        assert_eq!(stat_of(h).unwrap().ino, index.IndexNumber as u64);
+    } else {
+        eprintln!("skipping: the temporary directory's volume uses all 128 bits");
+    }
 }

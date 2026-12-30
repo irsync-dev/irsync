@@ -12,7 +12,7 @@ docker and its buildx plugin.
       of the two Linux tarballs in ARCHIVES (irsync-x86_64-unknown-linux-musl
       and irsync-aarch64-unknown-linux-musl, .tar.xz each with its .sha256),
       as OUT/amd64 and OUT/arm64, the empty folders the image mounts
-      (OUT/volumes) and the Dockerfile. Each tarball must match its .sha256.
+      (OUT/volumes and OUT/shared) and the Dockerfile. Each tarball must match its .sha256.
 
   image.sh build CONTEXT VERSION REVISION EPOCH (--push IMAGE | --load NAME)
           [--builder NAME]
@@ -25,9 +25,11 @@ docker and its buildx plugin.
       only and loads it into docker as NAME.
 
   image.sh smoke REF VERSION
-      Checks the image REF: it runs as uid 65532, prints VERSION, makes a
-      daemon key in a fresh volume and starts the daemon, which must print
-      its endpoint id. Removes what it made.
+      Checks the image REF: it runs as uid 65532, prints VERSION, and
+      started with no command on fresh volumes, sets up and runs the daemon
+      and the panel: the daemon must print its endpoint id and the
+      panel its one-time setup code. Run as another user, it must reach a
+      folder mounted under /data. Removes what it made.
 """
 import hashlib
 import json
@@ -45,9 +47,15 @@ ARCHES = {"amd64": "x86_64-unknown-linux-musl", "arm64": "aarch64-unknown-linux-
 # What each platform's folder takes from its tarball.
 FILES = ["irsync", "fileset", "LICENSE"]
 # The folders the image mounts (book/src/how-to/run-in-a-container.md), owned
-# by the image's user.
-VOLUMES = ["config", "state", "data"]
+# by the image's user, by the folder of the context that holds them: the
+# Dockerfile gives each its own mode.
+VOLUMES = {"volumes": ["config", "state"], "shared": ["data"]}
 UID = "65532"
+# Another user the smoke check runs the image as: TrueNAS's user for apps.
+OTHER_USER = "568:568"
+# What a fresh container without a command must print (`irsync serve` marks
+# each child's lines): the daemon's id, and the panel's setup code.
+SMOKE_LINES = ["daemon: endpoint id:", "panel:   one-time code:"]
 TITLE = "irsync"
 DESCRIPTION = ("rsync-style file sync that survives network drops and needs no open ports. "
                "Runs the irsync daemon.")
@@ -114,8 +122,9 @@ def context(archives, out):
                     die(f"{member} in irsync-{target}.tar.xz is not a plain file")
                 with tar.extractfile(info) as src, open(os.path.join(dest, name), "wb") as dst:
                     shutil.copyfileobj(src, dst)
-    for v in VOLUMES:
-        os.makedirs(os.path.join(out, "volumes", v))
+    for folder, names in VOLUMES.items():
+        for name in names:
+            os.makedirs(os.path.join(out, folder, name))
     shutil.copy(os.path.join(HERE, "Dockerfile"), os.path.join(out, "Dockerfile"))
     print(f"context in {out}")
 
@@ -206,27 +215,37 @@ def smoke(argv):
     suffix = f"irsync-smoke-{os.getpid()}"
     vols = [f"{suffix}-{v}" for v in ("config", "state")]
     mounts = ["-v", f"{vols[0]}:/config", "-v", f"{vols[1]}:/state"]
+    shared = f"{suffix}-shared"
     try:
-        docker("run", "--rm", *mounts, ref, "id", "add", "daemon")
+        # As another user (`--user`, as on a NAS), a folder mounted under
+        # /data must be in reach (#1322).
+        docker("run", "--rm", "--user", OTHER_USER,
+               "--tmpfs", "/config:mode=0777", "--tmpfs", "/state:mode=0777",
+               "-v", f"{shared}:/data/shared", ref, "export", "add", "shared:/data/shared")
+        # No command: `serve --setup`, which makes the keys itself.
         docker("run", "-d", "--name", suffix, *mounts, ref)
         deadline = time.monotonic() + 60
         logs = ""
         while time.monotonic() < deadline:
-            logs = docker("logs", suffix).stdout
-            if "endpoint id:" in logs:
+            r = docker("logs", suffix)
+            logs = r.stdout + r.stderr
+            if all(want in logs for want in SMOKE_LINES):
                 break
             if docker("inspect", "--format", "{{.State.Running}}", suffix).stdout.strip() != "true":
-                die(f"the daemon stopped:\n{docker('logs', suffix).stderr}")
+                die(f"the container stopped:\n{logs}")
             time.sleep(1)
         else:
-            die(f"the daemon printed no endpoint id within 60 s:\n{docker('logs', suffix).stderr}")
+            missing = [w for w in SMOKE_LINES if w not in logs]
+            die(f"no {missing} in the container's output within 60 s:\n{logs}")
         listed = docker("exec", suffix, "/usr/local/bin/irsync", "id", "list").stdout
-        if "daemon" not in listed:
-            die(f"irsync id list in the container shows no daemon key:\n{listed}")
-        print(f"{ref}: ok ({logs.splitlines()[0]})")
+        for role in ("daemon", "panel"):
+            if role not in listed:
+                die(f"irsync id list in the container shows no {role} key:\n{listed}")
+        endpoint = next(l for l in logs.splitlines() if SMOKE_LINES[0] in l)
+        print(f"{ref}: ok ({endpoint.strip()})")
     finally:
         docker("rm", "-f", suffix, check=False)
-        docker("volume", "rm", *vols, check=False)
+        docker("volume", "rm", *vols, shared, check=False)
 
 
 def main(argv):

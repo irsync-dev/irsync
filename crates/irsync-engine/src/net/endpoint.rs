@@ -1,7 +1,7 @@
 //! Building the iroh endpoint used by both client and daemon.
 
 use std::ffi::OsStr;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use crate::config::settings::{Ciphers, Congestion, DaemonSettings, Relay};
 
 use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
 use iroh::endpoint::{
-    presets, AckFrequencyConfig, BindError, IdleTimeout, InvalidSocketAddr, PortmapperConfig,
-    QuicTransportConfig, VarInt,
+    presets, AckFrequencyConfig, BindError, BindOpts, IdleTimeout, InvalidSocketAddr,
+    PortmapperConfig, QuicTransportConfig, VarInt,
 };
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey};
 use iroh_mainline_address_lookup::DhtAddressLookup;
@@ -37,6 +37,11 @@ pub struct EndpointOpts {
     /// Bind exactly these instead of iroh's unspecified IPv4/IPv6 defaults
     /// (tests use loopback). Empty keeps the defaults.
     pub bind_addrs: Vec<SocketAddr>,
+    /// Local addresses to bind as well, each with the prefix length of its
+    /// network. What goes to an address in that network is sent from there;
+    /// everything else still leaves from the sockets above. An address that
+    /// cannot be bound is left out.
+    pub subnet_binds: Vec<(IpAddr, u8)>,
     /// iroh's UPnP/PCP/NAT-PMP port mapper.
     pub portmap: bool,
     /// The congestion controller for what this endpoint sends.
@@ -61,6 +66,7 @@ impl EndpointOpts {
             mdns: false,
             publish: false,
             bind_addrs: Vec::new(),
+            subnet_binds: Vec::new(),
             portmap: false,
             congestion: Congestion::default(),
             ciphers: Ciphers::default(),
@@ -79,6 +85,7 @@ impl EndpointOpts {
             mdns,
             publish,
             bind_addrs,
+            subnet_binds,
             portmap,
             congestion,
             ciphers,
@@ -88,6 +95,7 @@ impl EndpointOpts {
             && *relay == other.relay
             && (*dht, *dns, *mdns, *publish) == (other.dht, other.dns, other.mdns, other.publish)
             && *bind_addrs == other.bind_addrs
+            && *subnet_binds == other.subnet_binds
             && *portmap == other.portmap
             && *congestion == other.congestion
             && *ciphers == other.ciphers
@@ -255,6 +263,12 @@ fn ack_frequency_for(
 /// Bytes each stream may receive ahead of what the application has read.
 const STREAM_WINDOW: u32 = 8 * MIB;
 
+/// Data streams a peer may have open towards us at once. A sender frees a
+/// `--parallel` slot once a stream's data is sent, while the stream itself
+/// stays open about a round trip longer, until we acknowledge it; this limit,
+/// four times the default of `--parallel`, leaves room for those (#1111).
+pub const MAX_UNI_STREAMS: u32 = 1024;
+
 /// QUIC transport tuned for bulk transfer: 60 s idle, 5 s keep-alive, large
 /// windows, the congestion controller `congestion`, and an ACK for every
 /// packet asked of the peer (see [`acks`]).
@@ -281,7 +295,7 @@ fn transport_config_with(
         .receive_window(VarInt::from_u32(64 * MIB))
         .stream_receive_window(VarInt::from_u32(stream_window))
         .send_window(64 * u64::from(MIB))
-        .max_concurrent_uni_streams(VarInt::from_u32(256))
+        .max_concurrent_uni_streams(VarInt::from_u32(MAX_UNI_STREAMS))
         .max_concurrent_bidi_streams(VarInt::from_u32(8))
         .congestion_controller_factory(controller)
         .ack_frequency_config(acks)
@@ -306,6 +320,7 @@ pub fn client_endpoint_opts(secret: SecretKey, dial: &Dial) -> EndpointOpts {
         mdns: dial.mdns,
         publish: false,
         bind_addrs: Vec::new(),
+        subnet_binds: Vec::new(),
         portmap: true,
         congestion: dial.congestion,
         ciphers: Ciphers::default(),
@@ -328,6 +343,7 @@ pub fn daemon_endpoint_opts(
         mdns: cfg.discovery.mdns,
         publish: true,
         bind_addrs,
+        subnet_binds: Vec::new(),
         portmap: cfg.portmap,
         congestion: cfg.congestion,
         ciphers: cfg.ciphers,
@@ -399,14 +415,19 @@ pub async fn build_endpoint_with_stream_window(
 
 /// How long [`retry_relay_until_online`] first waits for a home relay
 /// before it asks iroh to look again; each wait after doubles.
-const RELAY_RETRY_FIRST: Duration = Duration::from_secs(2);
+///
+/// Longer than the 3 s iroh gives its own look: on a slow link the relay
+/// often answers shortly after that, and asking again any sooner throws
+/// that answer away. Over simulated 3G a first wait of 2 s made a start
+/// 3 s slower on average; 5 s was the first that cost nothing (#1212).
+const RELAY_RETRY_FIRST: Duration = Duration::from_secs(5);
 
 /// Past this, [`retry_relay_until_online`] stops: iroh's own next look,
 /// 20 to 26 s after its first, has come by then.
 const RELAY_RETRY_UNTIL: Duration = Duration::from_secs(30);
 
-/// Asks iroh to look for a home relay again, at 2, 6, 14 and 30 s, until
-/// `ep` has one, closes, or 30 s have passed (#561).
+/// Asks iroh to look for a home relay again, at 5, 15 and 35 s, until
+/// `ep` has one or closes (#561).
 ///
 /// iroh picks the home relay from a network report, which gives each
 /// relay 3 s to answer. When none does, as on a busy machine or a slow
@@ -542,8 +563,19 @@ async fn build(
             builder = builder.bind_addr(*addr)?;
         }
     }
+    for (ip, prefix_len) in &opts.subnet_binds {
+        let bind = BindOpts::default()
+            .set_prefix_len(*prefix_len)
+            .set_is_required(false)
+            .set_is_default_route(false);
+        builder = builder.bind_addr_with_opts(SocketAddr::new(*ip, 0), bind)?;
+    }
     if !opts.portmap {
         builder = builder.portmapper_config(PortmapperConfig::Disabled);
+    }
+    #[cfg(feature = "test-hooks")]
+    if test_relay_insecure() {
+        builder = builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
     }
 
     let ep = builder.bind().await?;
@@ -551,6 +583,20 @@ async fn build(
         tokio::spawn(retry_relay_until_online(ep.clone(), relays));
     }
     Ok(ep)
+}
+
+/// Test hook: whether `IRSYNC_TEST_RELAY_INSECURE=1` is set. Then the
+/// endpoint takes any relay's certificate, so a test can run the binaries
+/// through iroh's test relay, whose certificate is self-signed (#1286).
+/// Only a build with `test-hooks` reads it; a release build never has
+/// that feature (`packaging/dist/build.py`).
+#[cfg(feature = "test-hooks")]
+fn test_relay_insecure() -> bool {
+    let on = std::env::var("IRSYNC_TEST_RELAY_INSECURE").is_ok_and(|v| v == "1");
+    if on {
+        tracing::warn!("IRSYNC_TEST_RELAY_INSECURE: taking any relay's certificate");
+    }
+    on
 }
 
 #[cfg(test)]

@@ -10,11 +10,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Bucket bounds for durations in seconds: 1 ms to 5 min.
-const SECONDS_BOUNDS: [f64; 16] = [
-    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
-];
-
 /// Forwards `metrics` counters, gauges and histograms to OTel instruments,
 /// one per key, created on first use. Labels become attributes.
 pub struct OtelRecorder {
@@ -23,6 +18,7 @@ pub struct OtelRecorder {
     described: Mutex<HashMap<String, (Option<Unit>, SharedString)>>,
     counters: Mutex<HashMap<Key, Arc<OtelCounter>>>,
     gauges: Mutex<HashMap<Key, Arc<OtelGauge>>>,
+    fraction_counters: Mutex<HashMap<Key, Arc<OtelFractionCounter>>>,
     histograms: Mutex<HashMap<Key, Arc<OtelHistogram>>>,
 }
 
@@ -33,6 +29,7 @@ impl OtelRecorder {
             described: Mutex::default(),
             counters: Mutex::default(),
             gauges: Mutex::default(),
+            fraction_counters: Mutex::default(),
             histograms: Mutex::default(),
         }
     }
@@ -113,6 +110,9 @@ impl Recorder for OtelRecorder {
     }
 
     fn register_gauge(&self, key: &Key, _: &Metadata<'_>) -> Gauge {
+        if crate::kinds::fraction_counter(key.name()) {
+            return self.register_fraction_counter(key);
+        }
         let g = cached(&self.gauges, key, || {
             let (unit, help) = self.description(key.name());
             let mut b = self
@@ -142,11 +142,8 @@ impl Recorder for OtelRecorder {
                 b = b.with_unit(u);
             }
             match unit {
-                Some(Unit::Seconds) => b = b.with_boundaries(SECONDS_BOUNDS.to_vec()),
-                // 1 KiB to 1 GiB in powers of four.
-                Some(Unit::Bytes) => {
-                    b = b.with_boundaries((5..=15).map(|i| 4f64.powi(i)).collect());
-                }
+                Some(Unit::Seconds) => b = b.with_boundaries(crate::buckets::SECONDS.to_vec()),
+                Some(Unit::Bytes) => b = b.with_boundaries(crate::buckets::bytes()),
                 _ => {}
             }
             OtelHistogram {
@@ -155,6 +152,28 @@ impl Recorder for OtelRecorder {
             }
         });
         Histogram::from_arc(h)
+    }
+}
+
+impl OtelRecorder {
+    /// A gauge that is a counter holding a fraction, sent as an `f64` sum.
+    fn register_fraction_counter(&self, key: &Key) -> Gauge {
+        let c = cached(&self.fraction_counters, key, || {
+            let (unit, help) = self.description(key.name());
+            let mut b = self
+                .meter
+                .f64_counter(key.name().to_owned())
+                .with_description(help);
+            if let Some(u) = unit.and_then(ucum) {
+                b = b.with_unit(u);
+            }
+            OtelFractionCounter {
+                inner: b.build(),
+                attributes: attributes(key),
+                last: Mutex::new(0.0),
+            }
+        });
+        Gauge::from_arc(c)
     }
 }
 
@@ -175,6 +194,33 @@ impl CounterFn for OtelCounter {
         let prev = self.last.fetch_max(value, Ordering::Relaxed);
         if value > prev {
             self.inner.add(value - prev, &self.attributes);
+        }
+    }
+}
+
+/// An `f64` counter set from its running total, as a gauge is; `set` adds
+/// the rise since the highest value seen, and nothing makes it fall.
+struct OtelFractionCounter {
+    inner: opentelemetry::metrics::Counter<f64>,
+    attributes: Vec<KeyValue>,
+    last: Mutex<f64>,
+}
+
+impl GaugeFn for OtelFractionCounter {
+    fn increment(&self, value: f64) {
+        if value > 0.0 {
+            *lock(&self.last) += value;
+            self.inner.add(value, &self.attributes);
+        }
+    }
+
+    fn decrement(&self, _: f64) {}
+
+    fn set(&self, value: f64) {
+        let mut last = lock(&self.last);
+        if value > *last {
+            self.inner.add(value - *last, &self.attributes);
+            *last = value;
         }
     }
 }

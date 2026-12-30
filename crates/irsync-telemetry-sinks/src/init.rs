@@ -1,8 +1,10 @@
 //! The process's tracing subscriber and metrics recorder, set up for the sinks that are on.
 
+use super::buckets;
 use super::flame::{FlameLayer, FlameState};
 use super::http::{self, Routes};
 use super::plain::LogStyle;
+use irsync_engine::build_info::build;
 use irsync_engine::config::settings::{OtlpProtocol, TelemetrySettings};
 use irsync_engine::side::Side;
 use irsync_engine::telemetry::publish;
@@ -106,12 +108,50 @@ pub fn trace_files_from_env() -> bool {
     std::env::var_os("IRSYNC_TRACE_FILES").is_some_and(|v| v == "1")
 }
 
+/// The debug port's `/metrics` text. A gauge that is a counter holding a
+/// fraction ([`fraction_counter`](crate::kinds::fraction_counter)) is typed
+/// `counter`, which the exporter cannot do itself.
+pub fn render(handle: &PrometheusHandle) -> String {
+    let text = handle.render();
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let name = line
+            .strip_prefix("# TYPE ")
+            .and_then(|rest| rest.trim_end().strip_suffix(" gauge"));
+        match name {
+            Some(name) if crate::kinds::fraction_counter(name) => {
+                out.push_str("# TYPE ");
+                out.push_str(name);
+                out.push_str(" counter\n");
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
 /// Which metrics recorder the sinks need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecorderKind {
     Prometheus,
     Otel,
     Fanout,
+}
+
+/// The Prometheus recorder of the debug port.
+///
+/// Every histogram irsync records is a time in seconds or a size in bytes,
+/// and gets the buckets the OTLP export uses. One with another unit would
+/// come out as a summary.
+fn prometheus_recorder() -> metrics_exporter_prometheus::PrometheusRecorder {
+    use metrics_exporter_prometheus::Matcher;
+    PrometheusBuilder::new()
+        .set_buckets_for_metric(Matcher::Suffix("_seconds".to_owned()), &buckets::SECONDS)
+        .and_then(|b| {
+            b.set_buckets_for_metric(Matcher::Suffix("_bytes".to_owned()), &buckets::bytes())
+        })
+        .expect("the bucket lists are not empty")
+        .build_recorder()
 }
 
 /// The recorder for `cfg`: none without a metric sink (the `-vv` summary
@@ -205,7 +245,7 @@ where
 
     let kind = recorder_kind(&cfg);
     let prometheus = matches!(kind, Some(RecorderKind::Prometheus | RecorderKind::Fanout))
-        .then(|| PrometheusBuilder::new().build_recorder());
+        .then(prometheus_recorder);
     let handle = prometheus.as_ref().map(|r| r.handle());
     let installed = match (kind, prometheus) {
         (Some(RecorderKind::Prometheus), Some(r)) => metrics::set_global_recorder(r).is_ok(),
@@ -272,6 +312,15 @@ fn warn_without_otel(cfg: &mut TelemetryConfig) {
     }
 }
 
+/// This binary's build, for `irsync_build_info`.
+const BUILD: publish::Build = publish::Build {
+    version: build::VERSION,
+    commit: match build::SHORT_COMMIT_ID {
+        Some(id) => id,
+        None => "unknown",
+    },
+};
+
 impl Telemetry {
     /// Starts the background work the sinks need: publishing the meters
     /// and the debug server. Returns the debug server's bound address, or
@@ -280,6 +329,7 @@ impl Telemetry {
         if self.recording {
             self.tasks.push(publish::spawn(
                 self.cfg.side,
+                BUILD,
                 irsync_engine::net::frame::piece_pool_use,
             ));
         }
@@ -303,7 +353,11 @@ impl Telemetry {
     /// Publishes the meters now, so the debug port shows the final values.
     pub fn flush(&self) {
         if self.recording {
-            publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
+            publish::once(
+                self.cfg.side,
+                BUILD,
+                irsync_engine::net::frame::piece_pool_use,
+            );
         }
     }
 
@@ -319,7 +373,11 @@ impl Telemetry {
                 t.abort();
             }
             if self.recording {
-                publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
+                publish::once(
+                    self.cfg.side,
+                    BUILD,
+                    irsync_engine::net::frame::piece_pool_use,
+                );
             }
             #[cfg(feature = "otel")]
             if let Some(p) = self.otel {
@@ -364,6 +422,54 @@ mod tests {
             assert!(tracing::enabled!(target: "irsync_telemetry_sinks::init", Level::DEBUG));
             assert!(!tracing::enabled!(target: "other_crate", Level::DEBUG));
         });
+    }
+
+    #[test]
+    fn the_debug_port_serves_histograms_with_buckets() {
+        let recorder = prometheus_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::histogram!("irsync_fsync_duration_seconds").record(0.002);
+            metrics::histogram!("irsync_file_size_bytes").record(2000.0);
+        });
+        let text = recorder.handle().render();
+        // Histograms, which add up across sessions and machines; without
+        // buckets the exporter writes summaries, which do not.
+        assert!(
+            text.contains("# TYPE irsync_fsync_duration_seconds histogram"),
+            "{text}"
+        );
+        assert!(
+            text.contains("irsync_fsync_duration_seconds_bucket{le=\"0.0025\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# TYPE irsync_file_size_bytes histogram"),
+            "{text}"
+        );
+        assert!(
+            text.contains("irsync_file_size_bytes_bucket{le=\"4096\"} 1"),
+            "{text}"
+        );
+        assert!(!text.contains("quantile"), "{text}");
+    }
+
+    #[test]
+    fn the_debug_port_types_a_gauge_named_total_as_a_counter() {
+        let recorder = prometheus_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::gauge!("process_cpu_seconds_total").set(1.5);
+            metrics::gauge!("irsync_streams_open").set(3.0);
+        });
+        let text = render(&recorder.handle());
+        assert!(
+            text.contains("# TYPE process_cpu_seconds_total counter\n"),
+            "{text}"
+        );
+        assert!(text.contains("process_cpu_seconds_total 1.5\n"), "{text}");
+        assert!(
+            text.contains("# TYPE irsync_streams_open gauge\n"),
+            "{text}"
+        );
     }
 
     #[test]

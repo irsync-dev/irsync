@@ -2,7 +2,9 @@
 
 - **Status:** Accepted. Since
   [#1139](https://github.com/irsync-dev/irsync/issues/1139) these runners keep
-  Rust's folders on their own disks and use no `rust-cache`.
+  Rust's folders on their own disks and use no `rust-cache`. Amended by
+  [ADR-0069-dedicated-arm64-runners](ADR-0069-dedicated-arm64-runners.md): the
+  arm64 Linux, Mac and FreeBSD jobs move to dedicated runners too.
 - **Date:** 2026-12-23
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
@@ -169,6 +171,11 @@ GitHub's VM whatever the rule says:
   pull request (`refs/pull/N/head`), and the runner's user has `sudo`. To
   build a branch on the dedicated runner, start the run on that branch
   (`gh workflow run freebsd.yml --ref BRANCH`) and leave `ref` empty.
+
+In those two cases `runners` does not run at all. When it runs and fails,
+for a hiccup at GitHub or a failed download of uv, the build still runs, in
+GitHub's VM: the build job asks only that the book was built
+([#1143](https://github.com/irsync-dev/irsync/issues/1143)).
 
 On a dedicated FreeBSD runner the build job does not start a VM. It runs
 `.github/scripts/freebsd-vm.sh --here` on the runner itself: the build runs

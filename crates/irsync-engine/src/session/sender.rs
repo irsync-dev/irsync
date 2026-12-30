@@ -46,7 +46,7 @@ use super::Outcome;
 type Events = super::engine::Events<In>;
 /// What the sender's main loop takes the receiver's frames from.
 type PeerEvents = super::engine::PeerEvents<In>;
-use crate::data_stream::{SendProgress, Sender, DEFAULT_SPLIT_THRESHOLD};
+use crate::data_stream::{SendProgress, Sender, StreamEnd, DEFAULT_SPLIT_THRESHOLD};
 use crate::delta::Basis;
 use crate::filter::{FilterSet, Verdict as FilterVerdict};
 use crate::fs::paths::RelPath;
@@ -373,6 +373,7 @@ impl SenderRole {
                 single: self.ctx.single.clone(),
                 families: self.ctx.families,
                 source: true,
+                hash_listing: self.ctx.opts.hash_listing,
                 #[cfg(feature = "test-hooks")]
                 inject: self.ctx.hooks.inject_listing.clone(),
                 #[cfg(feature = "test-hooks")]
@@ -1097,6 +1098,29 @@ impl SenderRole {
             self.events.clone(),
             f.cloned.clone(),
         );
+        // Each stream ends with the mark that the source is unchanged, so
+        // the receiver need not ask with `MayPlace`; not from a clone or
+        // with `--paranoid`, whose checks before placing hash again.
+        #[cfg(feature = "test-hooks")]
+        let compare_stat = !self.ctx.hooks.skip_place_stat && !self.ctx.hooks.no_change_checks();
+        #[cfg(not(feature = "test-hooks"))]
+        let compare_stat = !self.ctx.hooks.no_change_checks();
+        #[cfg(feature = "test-hooks")]
+        let marks = !self.ctx.hooks.no_stream_marks;
+        #[cfg(not(feature = "test-hooks"))]
+        let marks = true;
+        let end = match f.hash_stat {
+            Some(hashed) if marks && clone.is_none() && !self.ctx.opts.paranoid => {
+                Some(StreamEnd {
+                    list: f.m.lists_sent(),
+                    hashed: compare_stat.then_some(hashed),
+                })
+            }
+            _ => None,
+        };
+        if let Some(e) = end {
+            f.m.step(FileEvent::Marked { list: e.list });
+        }
         #[cfg(feature = "test-hooks")]
         let (path, hooks_ctx) = (f.path.clone(), self.ctx.clone());
         f.streams += 1;
@@ -1123,6 +1147,7 @@ impl SenderRole {
                                 &held,
                                 &sent,
                                 clone.clone(),
+                                end,
                             )
                             .await
                         {
@@ -1138,6 +1163,7 @@ impl SenderRole {
                                         &held,
                                         &sent,
                                         clone,
+                                        end,
                                     )
                                     .await
                                     .map(|m| n + m)
@@ -1148,14 +1174,16 @@ impl SenderRole {
                     _ => {
                         sender
                             .send_chunks_counted(
-                                file_id, &key, &digest, &idxs, bases, &held, &sent, clone,
+                                file_id, &key, &digest, &idxs, bases, &held, &sent, clone, end,
                             )
                             .await
                     }
                 };
                 #[cfg(not(feature = "test-hooks"))]
                 let result = sender
-                    .send_chunks_counted(file_id, &key, &digest, &idxs, bases, &held, &sent, clone)
+                    .send_chunks_counted(
+                        file_id, &key, &digest, &idxs, bases, &held, &sent, clone, end,
+                    )
                     .await;
                 let _ = events.send(Ev::Send(Done::Sent {
                     file_id,
@@ -1440,11 +1468,24 @@ impl SenderRole {
                 self.ctx.meter.add(Counter::BytesMatched, a.matched);
                 if let Some(f) = self.remove_file(file_id) {
                     let size = f.digest.as_ref().map_or(0, |d| d.size);
-                    super::record_file(&self.ctx.meter, f.started, size);
-                    self.placed_size += size;
-                    self.ctx.bus.emit(super::Event::FileDone(f.path, size));
+                    // A file left in place is not a transfer: the receiver
+                    // leaves it out of these too.
+                    if a.in_place {
+                        self.ctx.bus.emit(super::Event::FileInPlace(f.path));
+                    } else {
+                        super::record_file(&self.ctx.meter, f.started, size);
+                        self.placed_size += size;
+                        self.ctx.bus.emit(super::Event::FileDone(f.path, size));
+                    }
                 }
                 self.files_placed += 1;
+                // `SessionDone` leaves such a file out of its count too.
+                if !a.in_place {
+                    self.ctx
+                        .tally
+                        .files_placed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.persist.done(file_id);
                 #[cfg(feature = "test-hooks")]
                 if let Some(f) = &self.ctx.fault {
@@ -2201,6 +2242,10 @@ pub(super) async fn run(
     #[cfg(feature = "test-hooks")]
     if let Some(h) = ctx.hooks.before_stream_reset.clone() {
         sender.set_before_reset(h);
+    }
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = ctx.hooks.before_stream_mark.clone() {
+        sender.set_before_mark(h);
     }
     let clones = clones_for(&ctx);
     // However the session ends, its clones go with it.
@@ -2963,6 +3008,62 @@ mod tests {
         assert!(s.files[&1].verdicting.is_none(), "a repeat started checks");
         assert_eq!(s.files[&1].m.gen(), 0, "a repeat started a retry");
         assert!(placing(&s, 1));
+    }
+
+    /// A file the receiver left in place is acknowledged `DONE` but is not a
+    /// transfer: it stays out of the count a failed session adds to the
+    /// metrics, as `SessionDone` leaves it out of its own (#1202), and out
+    /// of the transferred size and the file histograms (#1213).
+    #[tokio::test]
+    async fn a_file_left_in_place_is_not_counted_as_transferred() {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let (mut s, _t, mut done) = role_with_events().await;
+        for (id, name, in_place) in [(1, "a", false), (2, "b", true)] {
+            let mut f = listed(&s, name);
+            f.started = Some(std::time::Instant::now());
+            f.digest = Some(Arc::new(FileDigest {
+                size: 7,
+                ..empty_digest()
+            }));
+            plan(&mut s, id, f);
+            s.on_may_place(MayPlace {
+                file_id: id,
+                gen: 1,
+            })
+            .unwrap();
+            settle(&mut s, &mut done).await;
+            assert!(placing(&s, id));
+            let ack = FileAck {
+                file_id: id,
+                status: Status::Done as i32,
+                in_place,
+                ..FileAck::default()
+            };
+            metrics::with_local_recorder(&recorder, || s.on_ack(ack)).unwrap();
+        }
+        assert_eq!(s.files_placed, 2, "both are acknowledged");
+        let counted = &s.ctx.tally.files_placed;
+        assert_eq!(counted.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(s.placed_size, 7, "the size of the transferred file alone");
+        let mut samples: Vec<(String, usize)> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(k, _, _, v)| match v {
+                DebugValue::Histogram(h) => Some((k.key().name().to_owned(), h.len())),
+                _ => None,
+            })
+            .collect();
+        samples.sort();
+        assert_eq!(
+            samples,
+            [
+                ("irsync_file_size_bytes".to_owned(), 1),
+                ("irsync_file_transfer_duration_seconds".to_owned(), 1),
+            ]
+        );
     }
 
     /// The digest of an empty file.

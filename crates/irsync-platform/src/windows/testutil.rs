@@ -105,6 +105,30 @@ pub fn symlinks_available() -> bool {
     })
 }
 
+/// Gives `entry` the 8.3 short name `short` with `fsutil file
+/// setshortname`, which takes any short name, with no `~` too. False,
+/// with a line that starts `skipping:`, when it cannot: it needs admin
+/// rights and a volume that keeps short names. With `CI` set, not being
+/// able to is a failure: a skip shows as a pass, and CI must run these
+/// tests (#1289).
+pub fn set_short_name(entry: &Path, short: &str) -> bool {
+    let out = std::process::Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(entry)
+        .arg(short)
+        .output();
+    if out.as_ref().is_ok_and(|o| o.status.success()) {
+        return true;
+    }
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "CI is set, but fsutil cannot set a short name here \
+         (no admin rights, or a volume without short names): {out:?}"
+    );
+    eprintln!("skipping: cannot set a short name here (needs admin rights)");
+    false
+}
+
 /// Makes `link` a junction to the directory `target`: a new directory
 /// carrying a mount-point reparse point. Needs no privilege.
 pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
@@ -112,6 +136,32 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
     let made = make_junction(target, link);
     if made.is_err() {
         let _ = std::fs::remove_dir(link);
+    }
+    made
+}
+
+/// Makes `dir` a new directory carrying a reparse point that is no link:
+/// a tag of our own, as a cloud folder or a ProjFS folder carries its
+/// filter's. std calls it a directory ([`std::fs::FileType::is_dir`]), and
+/// with no filter for the tag nothing opens through it. Needs no privilege.
+pub fn foreign_reparse_dir(dir: &Path) -> io::Result<()> {
+    // `REPARSE_GUID_DATA_BUFFER`, the form of a tag that is not
+    // Microsoft's (its top bit is clear, and so is the name-surrogate
+    // bit): the tag, the data's length, a reserved word, the GUID that
+    // owns the tag, the data.
+    const TAG: u32 = 0x0000_1240;
+    const GUID: [u8; 16] = *b"irsync-test-tag!";
+    const DATA: [u8; 4] = *b"data";
+    let mut buffer = Vec::new();
+    buffer.extend_from_slice(&TAG.to_le_bytes());
+    buffer.extend_from_slice(&(DATA.len() as u16).to_le_bytes());
+    buffer.extend_from_slice(&0u16.to_le_bytes());
+    buffer.extend_from_slice(&GUID);
+    buffer.extend_from_slice(&DATA);
+    std::fs::create_dir(dir)?;
+    let made = set_reparse_at(dir, &buffer);
+    if made.is_err() {
+        let _ = std::fs::remove_dir(dir);
     }
     made
 }

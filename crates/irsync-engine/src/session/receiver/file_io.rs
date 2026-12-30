@@ -78,6 +78,27 @@ pub(super) struct Route {
     pub idx_base: u32,
     /// The number of the chunk list `digest` is (`NeedChunks.list`).
     pub list: u32,
+    /// The data streams routed here, and those of them that ended with the
+    /// mark that the source is unchanged, for `list`.
+    pub marks: Arc<Marks>,
+}
+
+/// Counts a route's data streams and their marks (`DataChunk.unchanged_list`).
+#[derive(Default)]
+pub(super) struct Marks {
+    streams: AtomicUsize,
+    marked: AtomicUsize,
+}
+
+impl Marks {
+    /// Every data stream so far ended with the mark, and there was one: the
+    /// sender found its source unchanged after reading each, so the file
+    /// may be placed without `MayPlace`. Asked once every chunk is in, so
+    /// every stream that delivered one has been counted.
+    pub(super) fn all(&self) -> bool {
+        let streams = self.streams.load(Ordering::SeqCst);
+        streams > 0 && self.marked.load(Ordering::SeqCst) == streams
+    }
 }
 
 /// The sender's index of our chunk `idx` (see [`Route::idx_base`]).
@@ -1166,6 +1187,7 @@ async fn finish_unit(
                 file_id,
                 gen: route.gen,
                 writer: Box::new(writer),
+                marked: route.marks.all(),
             }));
         }
     } else if drained {
@@ -1393,6 +1415,7 @@ async fn read_range(
     tap: &StreamTap,
 ) -> usize {
     let file_id = header.file_id;
+    route.marks.streams.fetch_add(1, Ordering::SeqCst);
     let first = header.first_chunk_idx as usize + route.idx_base as usize;
     let Some((n, skip)) = range_len(&route.digest.chunks, first, header.offset, header.length)
     else {
@@ -1602,6 +1625,19 @@ async fn read_range(
         let _recv = ctx.meter.start(Activity::Recv);
         match read_msg_tapped::<DataChunk, _>(s, tap).await {
             Ok(None) => {}
+            Ok(Some(c)) if is_mark(&c) => match read_msg_tapped::<DataChunk, _>(s, tap).await {
+                Ok(None) => {
+                    // A mark for an older list leaves the stream unmarked.
+                    if c.unchanged_list == Some(route.list) {
+                        route.marks.marked.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+                Ok(Some(_)) => {
+                    tracing::warn!(file_id, "data stream goes on after its mark");
+                    stop(s, 1);
+                }
+                Err(e) => tracing::debug!(file_id, error = %e, "data stream end"),
+            },
             Ok(Some(_)) => {
                 tracing::warn!(file_id, "data stream carries more chunks than its header");
                 stop(s, 1);
@@ -1610,6 +1646,12 @@ async fn read_range(
         }
     }
     n
+}
+
+/// The frame that ends a stream with the mark that the source is unchanged
+/// (`DataChunk.unchanged_list`): nothing else in it.
+fn is_mark(c: &DataChunk) -> bool {
+    c.unchanged_list.is_some() && c.data.is_empty() && c.ops.is_empty() && c.compression.is_none()
 }
 
 /// A compressed piece's bytes (`DataChunk.compression`), at most `room`:
@@ -1735,6 +1777,7 @@ mod tests {
             gate: None,
             idx_base: 0,
             list: 1,
+            marks: Arc::default(),
         };
         let specs = (0..4).map(|i| (i, u64::from(i * LEN), LEN)).collect();
         let budget = Arc::new(ByteBudget::new(1 << 20));
@@ -1800,6 +1843,7 @@ mod tests {
             gate: None,
             idx_base: 0,
             list: 1,
+            marks: Arc::default(),
         };
         let whole = |n: u32| {
             let mut ops = vec![Op::Literal(vec![9; (LEN - n) as usize])];

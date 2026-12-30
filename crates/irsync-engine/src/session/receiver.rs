@@ -47,6 +47,7 @@ use super::engine::{blocking, Ctx, PeerError, TransferPhase, TransportError};
 type Events = super::engine::Events<In>;
 /// What the receiver's main loop takes the sender's frames from.
 type PeerEvents = super::engine::PeerEvents<In>;
+use super::counts::Counts;
 use super::limits::{
     basis_budget, list_budget, need_piece, need_pieces, ByteBudget, LISTING_QUEUE,
 };
@@ -126,6 +127,9 @@ pub(super) enum Done {
         file_id: u64,
         gen: u32,
         writer: Box<FileWriter>,
+        /// Every data stream ended with the mark that the source is
+        /// unchanged (`Marks::all`).
+        marked: bool,
     },
     /// The file's `.part` is verified (or failed to be).
     Verified {
@@ -195,6 +199,9 @@ struct RFile {
     hashed: Option<SourceStat>,
     /// In [`St::Confirming`]: what to place on the sender's verdict.
     held: Option<Held>,
+    /// From `Done::Ready` to the end of verifying: every data stream ended
+    /// with the sender's mark that the source is unchanged.
+    marked: bool,
     /// The current chunk list as native records (set once opened).
     digest: Option<Arc<FileDigest>>,
     /// The planner's in-flight slot (none for a resumed plan), released
@@ -527,7 +534,7 @@ impl Receiver {
         self.persist.complete(
             dirs,
             errors,
-            report.skipped,
+            (report.skipped, report.skipped_before),
             self.peer_listing_incomplete,
             &report.listed,
             report.created,
@@ -595,6 +602,7 @@ impl Receiver {
                 assembly: None,
                 hashed: None,
                 held: None,
+                marked: false,
                 digest: None,
                 _slot: slot,
                 span,
@@ -694,6 +702,7 @@ impl Receiver {
             status: status as i32,
             message,
             matched: 0,
+            in_place: false,
         }));
     }
 
@@ -1066,6 +1075,7 @@ impl Receiver {
                 file_id,
                 gen,
                 writer,
+                marked,
             } => {
                 let Some(f) = self.files.get_mut(&file_id) else {
                     return;
@@ -1073,6 +1083,7 @@ impl Receiver {
                 if !matches!(f.m.step(FileEvent::Ready { gen }), FileStep::Verify) {
                     return;
                 }
+                f.marked = marked;
                 f.recv = None;
                 self.routes
                     .lock()
@@ -1235,6 +1246,7 @@ impl Receiver {
             gate,
             idx_base,
             list: f.m.list(),
+            marks: Arc::default(),
         };
         // Routed before the request goes out, so no data stream can miss it.
         self.routes
@@ -1346,12 +1358,30 @@ impl Receiver {
             Err(FinalizeError::HashMismatch { .. }) => VerifyEnd::HashMismatch,
             Err(_) => VerifyEnd::Failed,
         };
+        // Set by this writer's `Done::Ready` only: a writer verified without
+        // one (it adopted every chunk from an earlier `.part`) received no
+        // marked stream.
+        let marked = std::mem::take(&mut f.marked);
         match (f.m.step(FileEvent::Verified { gen, end }), result) {
             // The sender has started a newer list meanwhile (it retried
             // the file): this one is stale, not worth asking about.
             (FileStep::Discard { then }, Ok(v)) => {
                 self.drop_held(file_id, Some(Held::Writer(v, received)), then)
                     .await;
+            }
+            // Every stream ended with the sender's word that the source is
+            // unchanged: placed without asking. Not after a re-request, whose
+            // streams may cover only part of the file.
+            (FileStep::Confirm, Ok(v)) if marked && !f.m.rerequested() => {
+                f.held = Some(Held::Writer(v, received));
+                self.ctx.hooks.event("marked", &f.path);
+                let list = f.m.list();
+                self.on_verdict(PlaceVerdict {
+                    file_id,
+                    changed: false,
+                    gen: list,
+                })
+                .await;
             }
             (FileStep::Confirm, Ok(v)) => self.confirm(file_id, Held::Writer(v, received)),
             // The same for a mismatch: nothing is held, and the `.part`
@@ -1448,6 +1478,8 @@ impl Receiver {
                     self.placed_size += size;
                     self.ctx.bus.emit(super::Event::FileDone(path, size));
                     self.files_placed += 1;
+                    self.ctx.tally.files_placed.fetch_add(1, Ordering::Relaxed);
+                    self.persist.transferred();
                 }
                 // What this session did not take from the sender: local
                 // copies, earlier sessions' progress, or all of a file
@@ -1473,6 +1505,7 @@ impl Receiver {
                     status: Status::Done as i32,
                     message: String::new(),
                     matched,
+                    in_place: placed.as_ref().is_some_and(|f| f.identical),
                 }));
                 drop(placed);
             }
@@ -1612,12 +1645,18 @@ impl Receiver {
                     .files
                     .get(&file_id)
                     .filter(|f| f.m.at(gen, St::Placing))
-                    .map(|f| (f.path.clone(), f.entry.nlink, f.hashed));
-                if let Some((path, nlink, hashed)) = placed {
+                    .map(|f| (f.path.clone(), f.entry.nlink, f.hashed, f.identical));
+                if let Some((path, nlink, hashed, identical)) = placed {
                     // As in `on_finalized`: the next connection does not
-                    // place it again, so its link check needs the stat now.
+                    // place it again, so its link check needs the stat now,
+                    // and the metrics must count it now (#1267).
                     self.note_placed(path, nlink, hashed);
                     self.persist.done(file_id);
+                    if !identical {
+                        self.files_placed += 1;
+                        self.ctx.tally.files_placed.fetch_add(1, Ordering::Relaxed);
+                        self.persist.transferred();
+                    }
                 }
             }
         }
@@ -1728,7 +1767,8 @@ pub(super) async fn run(
     peer_listing: mpsc::Receiver<Listed>,
 ) -> anyhow::Result<Outcome> {
     let hashed_before = ctx.files_hashed();
-    let persist = Persister::start(&ctx).await;
+    let mut persist = Persister::start(&ctx).await;
+    persist.report_created(ctx.busy.clone());
     // Link targets placed by earlier connections of this session.
     let placed_from = persist
         .placed_stats()
@@ -1858,6 +1898,7 @@ pub(super) async fn run(
                     single: ctx.single.clone(),
                     families: ctx.families,
                     source: false,
+                    hash_listing: ctx.opts.hash_listing,
                     #[cfg(feature = "test-hooks")]
                     inject: ctx.hooks.inject_listing.clone(),
                     #[cfg(feature = "test-hooks")]
@@ -1984,6 +2025,13 @@ pub(super) async fn run(
     let mut errors = std::mem::take(&mut r.walk_errors);
     errors.append(&mut report.errors);
     errors.append(&mut r.errors);
+    // The session's counts for the metrics, as this side's outcome has
+    // them: a dry run creates nothing, yet counts what it would create.
+    ctx.busy.counts.raise(&Counts::new(
+        &report.listed,
+        report.skipped.saturating_sub(report.skipped_before),
+        report.created,
+    ));
     // The final skipped and deletion counts, even for a session shorter
     // than one heartbeat interval.
     out.send(Msg::Heartbeat(ctx.busy.heartbeat()));

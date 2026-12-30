@@ -150,7 +150,7 @@ underline or a thicker rule, never as a lift or a glow. The one shadow in
 the system belongs to the version menu, which really does float above the
 page. The landing page and the book share one set of tokens
 (`site/tokens.json`), and so does the page at dist.irsync.org
-(`site/dist/`), built with the same parts and stylesheet as irsync.org's
+(`site/dist.irsync.org/`), built with the same templates and stylesheet as irsync.org's
 pages. So the manual
 looks the same from its cover to its last reference page. Light and dark
 follow the reader's system setting on the landing page and dist.irsync.org,
@@ -232,7 +232,7 @@ for what you type. All three ship as web fonts, Latin only.
 
 ### Hierarchy
 - **Display** (Barlow 600, clamp(2rem, 4vw, 3rem), 1.05, -0.01em): the
-  headline of the landing page, the 404 page and dist.irsync.org only.
+  one headline of each page of irsync.org and dist.irsync.org. Not in the book.
 - **Headline** (Barlow 600, 1.75rem, 1.15): section headings; the book's
   page titles.
 - **Title** (Barlow Semi Condensed 600, 1rem): the step headings on the
@@ -330,7 +330,7 @@ button that copies the install command of its channel.
 
 ### Navigation
 Every page of the site has the same header and footer, written once in
-`site/parts/` (see "The pages and their parts" in
+`site/theme/templates/parts/` (see "The pages" in
 `book/src/contributing/website.md`). The header: the logo mark in aqua and "irsync" in Barlow 600 at the
 headline size, then Barlow labels in ink with no underline, underlined on
 hover. The version switcher sits in parentheses after "Documentation", in
@@ -344,18 +344,39 @@ In the book, text that holds on one platform only (`<div class="unix">`,
 name ("Unix", "Windows") in Barlow Semi Condensed 600 at the small size,
 muted. No fill and no colour: the name says which platform, not a hue.
 
+### Blog
+One column of 46em, like every page written in Markdown.
+- **The list:** each post is its title as a link at the headline size, then a
+  small muted line with the date and the authors, then its description. No
+  pictures, cards or tags.
+- **A post:** the title at the display size, the same small muted line, then
+  the text. "Updated" joins that line after a correction. A post written for
+  an older irsync says so in a small note with a 2px hairline on the left. It
+  is not yellow: yellow is for the beta.
+- **The "Try irsync" box:** a raised ground with a hairline border, 4px corners
+  and 20px padding. It holds the two install commands on terminal strips, where
+  to go next and where to report back, and the beta note. Once in a post
+  is enough.
+
+### Code in pages
+A code block in a page written in Markdown stands on the terminal strip, dark in both
+themes, without a Copy button. A long line scrolls. Few colours, taken from
+the tokens' dark values: `aqua-ink` for programs and keywords, `warn-ink` for strings and
+numbers, `danger-ink` for deleted lines, `term-muted` for comments,
+`term-ink` for the rest. The book has its own code blocks, on `raised`.
+
 ### Links in text
 Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 
 ### Diagrams
-Book only. A diagram earns its place when a mechanism is hard to follow
+In the book, and in pages written in Markdown. A diagram earns its place when a mechanism is hard to follow
 in words alone: who talks to whom, what moves where, in what order. It is
 never decoration, and the words next to it make the same point, so a reader
 who cannot see it, or reads the man page, loses nothing.
 
-Diagrams are ```d2 blocks that mdbook-d2 draws into the page at build
-time, and `book/theme/irsync.css` repaints them from the tokens, so they
-follow the book's theme like the rest of the page:
+Diagrams are ```d2 blocks that are drawn into the page at build time, and
+`book/theme/drawings.css` repaints them from the tokens, so they follow
+light and dark like the rest of the page:
 - Boxes are `raised` with a `muted` outline at 4px corners; a box that
   holds others is a well in `ground`. Lines and arrowheads are `muted`:
   a graphic someone has to read keeps 3:1 against its ground, which
@@ -372,6 +393,23 @@ follow the book's theme like the rest of the page:
   and square bends; not a grid (`grid-rows`, `grid-columns`), which ELK
   puts side by side.
 
+### Charts
+A chart shows measured numbers that a reader wants to compare, more easily
+than a table does. The words next to it give the same numbers, or the finding,
+and say when and how they were measured. No made-up data.
+
+Charts are ```vega-lite blocks, drawn at build time like diagrams.
+`site/theme/charts.json` gives every chart its look from the tokens:
+- The first series is `aqua`, for irsync or whatever the page is about; the
+  second is `ink`. `muted` is no series colour: in the dark theme it is too
+  close to `aqua`. With more than two series, draw small charts side by
+  side, or label each bar.
+- Labels are Barlow in `ink`, axis titles `muted`, grid lines `rule`. Text
+  never takes the colour of a series.
+- Name the bars and lines in the chart, and write the value at the end of a
+  bar, rather than leave the reader with a legend and an axis.
+- One scale per axis, and bars start at zero.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -387,7 +425,8 @@ follow the book's theme like the rest of the page:
 
 ### Don't:
 - **Don't** use signal yellow for anything but the beta badge and note, or
-  as text.
+  as text. (In highlighted code, `warn-ink` has the same value in the dark; it
+  is a token of its own.)
 - **Don't** add shadows, gradients, glows or lift-on-hover to flat surfaces.
 - **Don't** round corners past 4px, or use pill shapes.
 - **Don't** set running text in Barlow or headings in Atkinson Hyperlegible

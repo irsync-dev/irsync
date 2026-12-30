@@ -683,4 +683,29 @@ mod tests {
         assert!(create_dir_all_beneath(d.path(), &rel("s/new"), 0o777).is_err());
         assert!(!out.path().join("new").exists());
     }
+
+    /// A directory whose path below the root is longer than one call takes
+    /// (4096 bytes on Linux, 1024 on macOS) is still made and opened: the
+    /// one-call open gives way to the walk, which has no limit on the
+    /// whole path. The one-call open stays in use for the paths that fit.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_longer_than_one_call_takes_is_walked() {
+        let d = tempfile::tempdir().unwrap();
+        let name = "d".repeat(200);
+        let deep = rel(&vec![name.as_str(); 25].join("/"));
+        assert!(deep.as_bytes().len() > 4096);
+        create_dir_all_beneath(d.path(), &deep, 0o777).unwrap();
+        // Once more, now that all of it is there.
+        create_dir_all_beneath(d.path(), &deep, 0o777).unwrap();
+        let dir = open_dir_beneath(d.path(), &deep).unwrap();
+        dir.create_dir(b"last", 0o777).unwrap();
+        let (parent, last) = open_parent_beneath(d.path(), &deep.join(b"last").unwrap()).unwrap();
+        assert_eq!(last, b"last");
+        assert_eq!(parent.stat(b"last").unwrap().kind, platform::Kind::Dir);
+        if platform::opens_beneath_in_one_call() {
+            let root = Dir::open_root(d.path()).unwrap();
+            assert!(matches!(root.open_beneath(name.as_bytes()), Some(Ok(_))));
+        }
+    }
 }

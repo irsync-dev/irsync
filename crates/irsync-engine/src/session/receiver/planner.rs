@@ -156,6 +156,9 @@ pub(in crate::session) struct DirEntry {
 #[derive(Default)]
 pub(in crate::session) struct PlannerReport {
     pub skipped: u64,
+    /// Of `skipped`, the files an earlier connection of this session
+    /// placed: the metrics count those as transferred (#1203).
+    pub skipped_before: u64,
     /// Source entries by kind (`--stats`).
     pub listed: crate::scan::ListStats,
     /// Items planned that did not exist at the destination.
@@ -279,7 +282,8 @@ pub(super) fn place_via_temp(
 /// system would read as a network or device path
 /// ([`link_target_refused`]), one that is no name here, and one relative
 /// to a drive (`C:x`), which Windows would read from that drive's current
-/// directory, the process's, not anything of the link's. A relative
+/// directory, the process's, not anything of the link's; so is a relative
+/// one with a drive in the middle (`a\C:\b`). A relative
 /// target's `..` takes the name before it away, as Windows reads a link;
 /// one rooted without a drive (`\x`) is read on the volume of the session
 /// root, where the link is. On Windows `/` is read as `\`, as the link is
@@ -288,6 +292,9 @@ pub(super) fn place_via_temp(
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     use std::path::Component;
+    let has_prefix = |n: &std::ffi::OsStr| {
+        matches!(Path::new(n).components().next(), Some(Component::Prefix(_)))
+    };
     let not_looked_at = (LinkKind::File, false);
     if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
         return not_looked_at;
@@ -323,6 +330,11 @@ pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
                 match c {
                     Component::ParentDir => {
                         named.pop();
+                    }
+                    // A drive in the middle (`a\C:\b`) is no name:
+                    // pushed, it would take the place of all before it.
+                    Component::Normal(n) if Path::new(n).has_root() || has_prefix(n) => {
+                        return not_looked_at
                     }
                     Component::Normal(n) => named.push(n),
                     // `.` reads from here.
@@ -488,86 +500,212 @@ fn views(
         })
 }
 
-/// On a system whose directories fold case ([`Platform::folds_case`]): the
-/// names in each directory this pass creates a name in. A directory is
-/// listed once, the first time a new name is to be made in it, and its
-/// names are kept up to date with what the pass itself makes (a name is
-/// added once it is made, or, for a file or hard link the receiver places
-/// later, once it is requested) and deletes. Keyed by the directory's path
-/// below the base (the index key's parent), as the names are made there;
-/// within a directory by [`case_key`], so a check is one lookup.
+/// Where directories take different names for one ([`Folding`]): the names
+/// in each directory this pass creates a name in. A directory is asked how
+/// it folds, and listed if it does, the first time a new name is to be made
+/// in it, and its names are kept up to date with what the pass itself makes
+/// (a name is added once it is made, or, for a file or hard link the
+/// receiver places later, once it is requested) and deletes. Keyed by the
+/// directory's path below the base (the index key's parent), as the names
+/// are made there; within a directory by [`name_key`], so a check is one
+/// lookup.
 ///
-/// [`Platform::folds_case`]: crate::platform::Platform::folds_case
-/// [`case_key`]: crate::fs::names::case_key
+/// [`Folding`]: crate::platform::Folding
+/// [`name_key`]: crate::fs::names::name_key
 #[derive(Default)]
-struct CaseNames {
-    dirs: HashMap<RelPath, HashMap<Vec<u8>, Vec<Vec<u8>>>>,
+struct FoldedNames {
+    dirs: HashMap<RelPath, DirNames>,
+    /// On a volume that may list a name in another form than it was made
+    /// with ([`Volume::rewrites_forms`]): the paths below the base that are
+    /// the source's in this pass. Of the names already there only those not
+    /// ASCII are noted: no other has a second form.
+    ///
+    /// [`Volume::rewrites_forms`]: crate::platform::Volume::rewrites_forms
+    sources: HashSet<RelPath>,
+    /// How many names [`FoldedNames::clashes`] compared, for its test.
+    #[cfg(test)]
+    compared: std::sync::atomic::AtomicUsize,
 }
 
-impl CaseNames {
-    /// Whether the names of `dir` are known.
-    fn listed(&self, dir: &RelPath) -> bool {
-        self.dirs.contains_key(dir)
+/// What [`FoldedNames`] knows of one directory.
+struct DirNames {
+    folding: crate::platform::Folding,
+    /// Empty where nothing folds.
+    by_key: HashMap<Vec<u8>, Vec<Vec<u8>>>,
+}
+
+impl FoldedNames {
+    /// How `dir` folds names, if it is known.
+    fn folding(&self, dir: &RelPath) -> Option<crate::platform::Folding> {
+        self.dirs.get(dir).map(|d| d.folding)
     }
 
-    /// Takes `names` as what `dir` holds.
-    fn insert_listing(&mut self, dir: RelPath, names: Vec<Vec<u8>>) {
+    /// Takes `names` as what `dir`, which folds as `folding` says, holds.
+    fn insert_listing(
+        &mut self,
+        dir: RelPath,
+        folding: crate::platform::Folding,
+        names: Vec<Vec<u8>>,
+    ) {
         let mut by_key: HashMap<Vec<u8>, Vec<Vec<u8>>> = HashMap::with_capacity(names.len());
         for n in names {
             by_key
-                .entry(crate::fs::names::case_key(&n))
+                .entry(crate::fs::names::name_key(&n, folding))
                 .or_default()
                 .push(n);
         }
-        self.dirs.insert(dir, by_key);
+        self.dirs.insert(dir, DirNames { folding, by_key });
     }
 
-    /// A name in `dir` that differs from `name` only by case, if any.
-    fn clash(&self, dir: &RelPath, name: &[u8]) -> Option<&[u8]> {
+    /// The other names in `dir` that it takes for `name`.
+    fn clashes<'a>(&'a self, dir: &RelPath, name: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
         self.dirs
-            .get(dir)?
-            .get(&crate::fs::names::case_key(name))?
-            .iter()
-            .find(|n| *n != name && crate::fs::names::same_ignoring_case(n, name))
-            .map(Vec::as_slice)
+            .get(dir)
+            .filter(|d| d.folding.any())
+            .and_then(|d| {
+                let same = d.by_key.get(&crate::fs::names::name_key(name, d.folding))?;
+                Some((d.folding, same))
+            })
+            .into_iter()
+            .flat_map(move |(folding, same)| {
+                same.iter().map(Vec::as_slice).filter(move |n| {
+                    #[cfg(test)]
+                    self.compared
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    *n != name && crate::fs::names::same_name(n, name, folding)
+                })
+            })
     }
 
-    /// Notes `name` as made in `dir` (a listed directory).
+    /// Whether `dir`'s kept names hold `name` in this very spelling.
+    fn holds(&self, dir: &RelPath, name: &[u8]) -> bool {
+        self.dirs.get(dir).is_some_and(|d| {
+            d.by_key
+                .get(&crate::fs::names::name_key(name, d.folding))
+                .is_some_and(|same| same.iter().any(|n| n == name))
+        })
+    }
+
+    /// Notes `name` as made in `dir` (a directory already asked).
     fn made(&mut self, dir: &RelPath, name: &[u8]) {
-        if let Some(by_key) = self.dirs.get_mut(dir) {
-            let spellings = by_key.entry(crate::fs::names::case_key(name)).or_default();
+        if let Some(d) = self.dirs.get_mut(dir).filter(|d| d.folding.any()) {
+            let key = crate::fs::names::name_key(name, d.folding);
+            let spellings = d.by_key.entry(key).or_default();
             if !spellings.iter().any(|n| n == name) {
                 spellings.push(name.to_vec());
             }
         }
     }
 
+    /// Notes the directory `name` as made in `dir`: where `dir` folds
+    /// nothing, neither does a new directory in it, so it is not asked.
+    fn made_dir(&mut self, dir: &RelPath, name: &[u8]) {
+        if self.folding(dir).is_some_and(|f| !f.any()) {
+            if let Ok(new) = dir.join(name) {
+                self.insert_listing(new, crate::platform::Folding::default(), Vec::new());
+            }
+        }
+    }
+
+    /// The source's own name, handled earlier in this pass, that the
+    /// directory takes for the one at `key` (below the base). Only for a
+    /// directory already asked: before that no new name was made in it, nor
+    /// one found there in another form.
+    fn taken(&self, key: &RelPath) -> Option<Vec<u8>> {
+        let (dir, name) = crate::fs::safe::split_last(key).ok()?;
+        let other = self.clashes(&dir, &name).find(|other| {
+            dir.join(other)
+                .is_ok_and(|other| self.sources.contains(&other))
+        });
+        other.map(<[u8]>::to_vec)
+    }
+
     /// Forgets the name at `key` (below the base): this session deleted it.
     fn deleted(&mut self, key: &RelPath) {
         if let Ok((dir, name)) = crate::fs::safe::split_last(key) {
-            if let Some(spellings) = self
-                .dirs
-                .get_mut(&dir)
-                .and_then(|by_key| by_key.get_mut(&crate::fs::names::case_key(&name)))
-            {
-                spellings.retain(|n| *n != name);
+            if let Some(d) = self.dirs.get_mut(&dir).filter(|d| d.folding.any()) {
+                let key = crate::fs::names::name_key(&name, d.folding);
+                if let Some(spellings) = d.by_key.get_mut(&key) {
+                    spellings.retain(|n| *n != name);
+                }
             }
         }
     }
 }
 
-/// A new name the planner checked against the case of its directory:
+/// A new name the planner checked against the names in its directory:
 /// noted as made once it is ([`Planner::made`]).
 struct NewName {
     dir: RelPath,
     name: Vec<u8>,
 }
 
-/// Why a new name is refused where case folds: the message, and the
+/// Why a new name is refused where names fold: the message, and the
 /// existing name (a session path) it clashes with, if that is the reason.
-struct CaseRefusal {
+struct NameRefusal {
     msg: String,
     existing: Option<RelPath>,
+}
+
+/// The refusal of `path`, a name its directory does not list but answers
+/// to: a second name of `other` there (on Windows its 8.3 short name), or
+/// of an entry that could not be told.
+fn refused_alias(path: &RelPath, other: Option<&[u8]>) -> NameRefusal {
+    let existing = other.and_then(|o| parent_of(path).join(o).ok());
+    let shown = match (&existing, other) {
+        (Some(p), _) => crate::fs::paths::escape_path(p.as_bytes()),
+        (None, Some(o)) => crate::fs::paths::escape_path(o),
+        (None, None) => "an entry already there".into(),
+    };
+    NameRefusal {
+        msg: format!("is another name of {shown}"),
+        existing,
+    }
+}
+
+/// The entry in `at`'s directory that answers to `at`'s name without
+/// being listed under it: `None` when nothing answers, or the name is
+/// listed as it is. Else the listed name of that entry, if one is found.
+fn alias_of(at: &crate::fs::safe::Beneath) -> io::Result<Option<Option<Vec<u8>>>> {
+    let (d, name) = match at.parent() {
+        Ok(p) => p,
+        Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let st = match d.stat(&name) {
+        Ok(st) => st,
+        Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let listed = d.list()?;
+    if listed.contains(&name) {
+        return Ok(None);
+    }
+    let other = listed.into_iter().find(|n| {
+        d.stat(n)
+            .is_ok_and(|o| (o.dev, o.ino, o.kind) == (st.dev, st.ino, st.kind))
+    });
+    Ok(Some(other))
+}
+
+/// The refusal of `path`, whose directory takes its name for `other`.
+fn refused_for(path: &RelPath, other: &[u8]) -> NameRefusal {
+    let existing = parent_of(path).join(other).ok();
+    let shown = existing
+        .as_ref()
+        .map(|p| crate::fs::paths::escape_path(p.as_bytes()))
+        .unwrap_or_else(|| crate::fs::paths::escape_path(other));
+    let b = path.as_bytes();
+    let name = &b[b.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..];
+    let what = if crate::fs::names::same_but_form(other, name) {
+        "Unicode form"
+    } else {
+        "case"
+    };
+    NameRefusal {
+        msg: format!("differs only by {what} from {shown}"),
+        existing,
+    }
 }
 
 struct Planner {
@@ -596,8 +734,8 @@ struct Planner {
     regular_ok: HashSet<RelPath>,
     /// Slots for files in flight (see [`MAX_INFLIGHT`]).
     inflight: Arc<Semaphore>,
-    /// The names of the directories new names go into, where case folds.
-    case: CaseNames,
+    /// The names of the directories new names go into, where names fold.
+    names: FoldedNames,
     /// `Done::Planned` events still on their way (test hook, see
     /// `SideHooks::delay_planned`); all arrive before `PlannerFinished`.
     #[cfg(feature = "test-hooks")]
@@ -653,8 +791,10 @@ impl Planner {
     fn note_skipped(&mut self, path: &RelPath, size: u64) {
         self.report.skipped += 1;
         if matches!(self.prior.by_path.get(path), Some(&(_, true))) {
+            self.report.skipped_before += 1;
             return;
         }
+        self.ctx.busy.counts.skip();
         self.ctx
             .bus
             .emit(crate::session::Event::Skipped(path.clone(), size));
@@ -687,7 +827,7 @@ impl Planner {
         }
     }
 
-    async fn one(&mut self, path: RelPath, src: PathView, dst: Option<PathView>) {
+    async fn one(&mut self, path: RelPath, src: PathView, mut dst: Option<PathView>) {
         #[cfg(feature = "test-hooks")]
         if let Some(d) = self.ctx.hooks.slow_plan {
             tokio::time::sleep(d).await;
@@ -695,6 +835,7 @@ impl Planner {
         let meter = self.ctx.meter.clone();
         let planning = meter.start(Activity::Plan);
         self.report.listed.count(&src.entry);
+        self.ctx.busy.counts.list(&src.entry);
         let is_dir = src.entry.kind() == Kind::Directory;
         if is_own_temp(&path) {
             // Never a sender's real entry (listings leave them out): a peer
@@ -709,9 +850,11 @@ impl Planner {
             return;
         }
         // A name this system cannot hold fails its entry, before any join
-        // or conversion (`a:b`, `a\b` on Windows). On Unix `refused_path`
-        // is `None` for every path.
+        // or conversion: `a:b`, `a\b` on Windows; on macOS bytes that are
+        // not UTF-8, in the name it gets here (a single file may get
+        // another than it is sent under). Elsewhere every name passes.
         if let Some(why) = crate::fs::names::refused_path(&path, crate::platform::Platform::CURRENT)
+            .or_else(|| crate::fs::names::not_text_here(&self.ctx.key(&path)))
         {
             self.error(&path, why);
             if is_dir {
@@ -803,6 +946,24 @@ impl Planner {
             }
             return;
         }
+        // Listed here under another Unicode form: compared like any other.
+        let mut other_form = false;
+        if self.ctx.families.volume.rewrites_forms && !path.as_bytes().is_ascii() {
+            if dst.is_none() {
+                dst = self.there_in_another_form(&path).await;
+                other_form = dst.is_some();
+            } else {
+                let key = self.ctx.key(&path);
+                if let Some(other) = self.names.taken(&key) {
+                    // The source's other form of this name came first, and
+                    // what is listed here is that one.
+                    let refusal = refused_for(&path, &other);
+                    self.refuse(path, is_dir, refusal);
+                    return;
+                }
+                self.names.sources.insert(key);
+            }
+        }
         let mut decision = decide(Some(&src), dst.as_ref(), &self.popts);
         if decision == Decision::Skip
             && src.entry.kind() == Kind::Symlink
@@ -841,30 +1002,22 @@ impl Planner {
             }
         }
         let mut new_name = None;
-        if decision != Decision::Skip
-            && dst.is_none()
-            && !path.as_bytes().is_empty()
-            && crate::platform::Platform::CURRENT.folds_case()
+        if other_form
+            || (decision != Decision::Skip && dst.is_none() && !path.as_bytes().is_empty())
         {
-            // A new name in a directory that folds case: one that differs
-            // from it only by case would be written over instead.
-            match self.case_clash(&path).await {
+            // A new name, where the directory may take one already in it for
+            // the same: that one would be written over instead.
+            match self.name_clash(&path).await {
                 Ok(n) => new_name = Some(n),
                 Err(refusal) => {
-                    // The name there is kept whole this run, whatever the
-                    // delete mode: it is all the destination holds of the
-                    // entry the source has under another case.
-                    if let (Some(existing), Some(pass)) = (&refusal.existing, self.deletes.as_mut())
-                    {
-                        pass.protect_tree(existing);
-                    }
-                    self.error(&path, refusal.msg);
-                    if is_dir {
-                        self.fail_dir(path);
-                    }
+                    self.refuse(path, is_dir, refusal);
                     return;
                 }
             }
+        }
+        if other_form {
+            // There already, whatever is decided for it.
+            self.made(&new_name);
         }
         if src.entry.kind() == Kind::Regular {
             // Withdrawn again if applying its metadata fails below.
@@ -1009,6 +1162,9 @@ impl Planner {
                 match res {
                     Ok(()) => {
                         self.made(&new_name);
+                        if let Some(n) = &new_name {
+                            self.names.made_dir(&n.dir, &n.name);
+                        }
                         if creates {
                             let _ = self.events.send(Ev::Recv(Done::Created));
                         }
@@ -1172,47 +1328,119 @@ impl Planner {
         .unwrap_or(false)
     }
 
-    /// Notes a checked new name as made (see [`CaseNames`]).
-    fn made(&mut self, new: &Option<NewName>) {
-        if let Some(n) = new {
-            self.case.made(&n.dir, &n.name);
+    /// What is at `path`, which this side's listing does not have: on a
+    /// volume that may list a name in another Unicode form than it was made
+    /// with, it may still be there, listed in that form (or below a
+    /// directory that is). The volume finds it by either.
+    async fn there_in_another_form(&self, path: &RelPath) -> Option<PathView> {
+        let (base, key, rel) = (self.ctx.base.clone(), self.ctx.key(path), path.clone());
+        // From the base, with no symlink followed on the way. What cannot
+        // be asked is planned as new, and fails there if it has to.
+        let (mut entry, _) = blocking(move || crate::fs::meta::lstat_beneath(&base, &key))
+            .await
+            .ok()?;
+        entry.path = rel.as_bytes().to_vec();
+        Some(PathView {
+            entry,
+            digest: None,
+        })
+    }
+
+    /// Fails the entry `path` for its name. The name there is kept whole
+    /// this run, whatever the delete mode: it is all the destination holds
+    /// of the entry the source has under another spelling.
+    fn refuse(&mut self, path: RelPath, is_dir: bool, refusal: NameRefusal) {
+        if let (Some(existing), Some(pass)) = (&refusal.existing, self.deletes.as_mut()) {
+            pass.protect_tree(existing);
+        }
+        self.error(&path, refusal.msg);
+        if is_dir {
+            self.fail_dir(path);
         }
     }
 
-    /// Where directories fold case: refuses the new name `path` when it
-    /// differs only by case from a name in its directory (there before, or
-    /// made by this pass), with the message and that name; else the name to
-    /// note once it is made. The directory is listed the first time, off
-    /// the async threads (see [`CaseNames`]).
-    async fn case_clash(&mut self, path: &RelPath) -> Result<NewName, CaseRefusal> {
-        let refused = |msg: String| CaseRefusal {
+    /// Notes a checked new name as made (see [`FoldedNames`]).
+    fn made(&mut self, new: &Option<NewName>) {
+        if let Some(n) = new {
+            self.names.made(&n.dir, &n.name);
+            if self.ctx.families.volume.rewrites_forms {
+                if let Ok(key) = n.dir.join(&n.name) {
+                    self.names.sources.insert(key);
+                }
+            }
+        }
+    }
+
+    /// Where a directory takes different names for one: refuses the new
+    /// name `path` when its directory takes it for another in it (there
+    /// before, or made by this pass), with the message and that name; else
+    /// the name to note once it is made. The directory is asked and listed
+    /// the first time, off the async threads (see [`FoldedNames`]).
+    ///
+    /// On a volume that may list a name in another Unicode form than it was
+    /// made with, a name there that differs only in form and is not itself
+    /// the source's is no clash: it is this name, from an earlier run.
+    async fn name_clash(&mut self, path: &RelPath) -> Result<NewName, NameRefusal> {
+        let refused = |msg: String| NameRefusal {
             msg,
             existing: None,
         };
         let at = self.ctx.place(path);
         let (dir, name) =
             crate::fs::safe::split_last(&at.rel).map_err(|e| refused(e.to_string()))?;
-        if !self.case.listed(&dir) {
-            let listed = blocking(move || match at.parent() {
-                Ok((d, _)) => d.list(),
-                // Not made yet (a dry run): nothing in it to clash with.
-                Err(e) if cause(&e) == Cause::NotThere => Ok(Vec::new()),
+        if self.names.folding(&dir).is_none() {
+            // For a directory not made yet (a dry run): nothing in it to
+            // clash with, and it will fold as the one it is made in.
+            let unmade = crate::fs::safe::split_last(&dir)
+                .ok()
+                .and_then(|(above, _)| self.names.folding(&above))
+                .unwrap_or(crate::platform::Folding::USUAL);
+            #[cfg(feature = "test-hooks")]
+            let hooked = self.ctx.hooks.folding;
+            #[cfg(not(feature = "test-hooks"))]
+            let hooked = None;
+            let (folding, listed) = blocking(move || match at.parent() {
+                Ok((d, _)) => {
+                    let folding = hooked.unwrap_or_else(|| d.folding());
+                    let names = if folding.any() { d.list()? } else { Vec::new() };
+                    Ok((folding, names))
+                }
+                Err(e) if cause(&e) == Cause::NotThere => {
+                    Ok((hooked.unwrap_or(unmade), Vec::new()))
+                }
                 Err(e) => Err(e),
             })
             .await
             .map_err(|e| refused(format!("listing its directory: {e}")))?;
-            self.case.insert_listing(dir.clone(), listed);
+            self.names.insert_listing(dir.clone(), folding, listed);
         }
-        if let Some(other) = self.case.clash(&dir, &name) {
-            let existing = parent_of(path).join(other).ok();
-            let shown = existing
-                .as_ref()
-                .map(|p| crate::fs::paths::escape_path(p.as_bytes()))
-                .unwrap_or_else(|| crate::fs::paths::escape_path(other));
-            return Err(CaseRefusal {
-                msg: format!("differs only by case from {shown}"),
-                existing,
-            });
+        let rewrites = self.ctx.families.volume.rewrites_forms;
+        let mut there_in_another_form = false;
+        for other in self.names.clashes(&dir, &name) {
+            let form_only = crate::fs::names::same_but_form(other, &name);
+            let sources = dir
+                .join(other)
+                .is_ok_and(|key| self.names.sources.contains(&key));
+            if rewrites && form_only && !sources {
+                there_in_another_form = true;
+                continue;
+            }
+            return Err(refused_for(path, other));
+        }
+        // Where a directory may answer to a name it does not list (on
+        // Windows an 8.3 short name): such a name is another entry's, and
+        // would be written through into it.
+        if crate::platform::Platform::CURRENT.names_may_alias()
+            && !there_in_another_form
+            && !self.names.holds(&dir, &name)
+        {
+            let at = self.ctx.place(path);
+            let alias = blocking(move || alias_of(&at))
+                .await
+                .map_err(|e| refused(format!("looking its name up: {e}")))?;
+            if let Some(other) = alias {
+                return Err(refused_alias(path, other.as_deref()));
+            }
         }
         Ok(NewName { dir, name })
     }
@@ -1286,6 +1514,9 @@ impl Planner {
             .or(src)
             .is_some_and(|s| s.entry.kind() == Kind::Directory);
         let excluded = self.excluded(path, is_dir);
+        if let (Some(_), None, Some(pass)) = (src, dst, self.deletes.as_mut()) {
+            pass.claim(path);
+        }
         if let (None, Some(d)) = (src, dst) {
             self.extraneous(path.clone(), d, excluded);
         }
@@ -1320,6 +1551,8 @@ impl Planner {
         };
         let first_gap = gap.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let incomplete = match (first_gap, ready.last_candidate()) {
+            // Another form of a name sorts elsewhere: any gap may hide it.
+            (Some(_), _) if ready.waited_for_forms() => true,
             (Some(g), Some(last)) => g <= *last,
             _ => false,
         };
@@ -1332,10 +1565,8 @@ impl Planner {
         if let Ok(deleted) = rx.await {
             for p in &deleted {
                 self.touch_parent(p);
-                if crate::platform::Platform::CURRENT.folds_case() {
-                    let key = self.ctx.key(p);
-                    self.case.deleted(&key);
-                }
+                let key = self.ctx.key(p);
+                self.names.deleted(&key);
             }
         }
     }
@@ -1354,10 +1585,8 @@ impl Planner {
         if let Ok(deleted) = rx.await {
             for p in &deleted {
                 self.touch_parent(p);
-                if crate::platform::Platform::CURRENT.folds_case() {
-                    let key = self.ctx.key(p);
-                    self.case.deleted(&key);
-                }
+                let key = self.ctx.key(p);
+                self.names.deleted(&key);
             }
         }
     }
@@ -1509,6 +1738,9 @@ async fn plan_listings(
         if ctx.families.volume.side_files && !o.delete_system_files {
             pass.keep_side_files();
         }
+        if ctx.families.volume.rewrites_forms {
+            pass.match_forms();
+        }
         pass
     });
     let popts = PlanOpts {
@@ -1536,7 +1768,7 @@ async fn plan_listings(
         kept_inodes: HashMap::new(),
         regular_ok: HashSet::new(),
         inflight,
-        case: CaseNames::default(),
+        names: FoldedNames::default(),
         #[cfg(feature = "test-hooks")]
         delayed: Vec::new(),
     };
@@ -1611,29 +1843,42 @@ mod tests {
     use crate::fs::meta::ApplyOpts;
     use crate::platform::testutil::symlink;
 
-    /// The case names of one directory: each check is one lookup, so
-    /// 20 000 new names (and a case variant of each) take a moment, not
-    /// the quadratic time a scan of every name per check would.
+    /// The folded names of one directory: each check is one lookup, so it
+    /// compares a new name with at most the one that has its key, not with
+    /// every name there, which would take quadratic time. Counted, not
+    /// timed: a time limit fails on a busy machine (#1222).
     #[test]
-    fn twenty_thousand_new_names_in_one_directory_are_checked_quickly() {
-        let mut case = CaseNames::default();
-        let dir = RelPath::new(b"d").unwrap();
-        case.insert_listing(dir.clone(), vec![b"Existing".to_vec()]);
-        let started = std::time::Instant::now();
-        for i in 0..20_000 {
-            let name = format!("File{i:05}");
-            assert!(case.clash(&dir, name.as_bytes()).is_none());
-            case.made(&dir, name.as_bytes());
-            let other = name.to_lowercase();
-            assert_eq!(case.clash(&dir, other.as_bytes()), Some(name.as_bytes()));
-            // The exact spelling is no clash.
-            assert!(case.clash(&dir, name.as_bytes()).is_none());
+    fn a_new_name_is_compared_only_with_the_names_of_its_key() {
+        for forms in [false, true] {
+            compared_only_by_key(crate::platform::Folding { case: true, forms });
         }
-        assert_eq!(case.clash(&dir, b"EXISTING"), Some(&b"Existing"[..]));
-        case.deleted(&RelPath::new(b"d/Existing").unwrap());
-        assert!(case.clash(&dir, b"EXISTING").is_none());
-        let took = started.elapsed();
-        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    fn compared_only_by_key(folding: crate::platform::Folding) {
+        let mut names = FoldedNames::default();
+        let dir = RelPath::new(b"d").unwrap();
+        names.insert_listing(dir.clone(), folding, vec![b"Existing".to_vec()]);
+        let clash = |names: &FoldedNames, name: &str| {
+            let other = names.clashes(&dir, name.as_bytes()).next();
+            other.map(|n| String::from_utf8(n.to_vec()).unwrap())
+        };
+        const NEW: usize = 1000;
+        for i in 0..NEW {
+            let name = format!("File{i:05}");
+            assert_eq!(clash(&names, &name), None);
+            names.made(&dir, name.as_bytes());
+            let other = name.to_lowercase();
+            assert_eq!(clash(&names, &other), Some(name.clone()));
+            // The exact spelling is no clash.
+            assert_eq!(clash(&names, &name), None);
+        }
+        assert_eq!(clash(&names, "EXISTING"), Some("Existing".into()));
+        names.deleted(&RelPath::new(b"d/Existing").unwrap());
+        assert_eq!(clash(&names, "EXISTING"), None);
+        // Of the three checks per name, the first finds nothing to compare
+        // with; so does the last check of "EXISTING".
+        let compared = names.compared.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(compared, 2 * NEW + 1);
     }
 
     /// What a link's target names from its directory decides its kind; a
@@ -1659,6 +1904,18 @@ mod tests {
                 (LinkKind::File, false)
             );
             assert_eq!(link_kind(&at, b"C:sub"), (LinkKind::File, false));
+            // A drive in the middle is no name either. It must not be read
+            // from that drive's current directory: `src` is a directory
+            // in this process's.
+            let cwd = std::env::current_dir().unwrap();
+            assert!(cwd.join("src").is_dir(), "{cwd:?}");
+            let Some(std::path::Component::Prefix(drive)) = cwd.components().next() else {
+                panic!("{cwd:?}");
+            };
+            let mut middle = b"d\\".to_vec();
+            middle.extend_from_slice(&crate::platform::os_to_bytes(drive.as_os_str()));
+            middle.extend_from_slice(b"\\src");
+            assert_eq!(link_kind(&at, &middle), (LinkKind::File, false));
             // `\Users\...\sub`, on the drive the root is on.
             let full = t.path().join("sub");
             let rooted: std::path::PathBuf = full

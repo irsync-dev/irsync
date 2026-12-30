@@ -740,6 +740,7 @@ impl FakeReceiver {
             status: status as i32,
             message: message.into(),
             matched: 0,
+            in_place: false,
         }))
         .await;
     }
@@ -967,6 +968,30 @@ impl FakeReceiver {
         within("the role's end", role)
             .await
             .expect("the role panicked")
+    }
+
+    /// Waits for the role to end on its own, then reads the rest of the
+    /// sender's control stream to its end: the role's result and the frames
+    /// it sent last, heartbeats left out.
+    pub async fn role_end_and_rest(
+        mut self,
+        rig: &mut Rig,
+    ) -> (anyhow::Result<Outcome>, Vec<sender_frame::Msg>) {
+        let role = rig.role.take().expect("the role");
+        let outcome = within("the role's end", role)
+            .await
+            .expect("the role panicked");
+        let rest = within("the end of the sender's control stream", async {
+            let mut rest = Vec::new();
+            while let Some(Some(m)) = self.frames.recv().await {
+                if !matches!(m, sender_frame::Msg::Heartbeat(_)) {
+                    rest.push(m);
+                }
+            }
+            rest
+        })
+        .await;
+        (outcome, rest)
     }
 
     /// Ends the session as the receiver does: every file still in flight
@@ -1531,6 +1556,30 @@ impl FakeSender {
         within("the role's end", role)
             .await
             .expect("the role panicked")
+    }
+
+    /// Waits for the role to end on its own, then reads the rest of the
+    /// receiver's control stream to its end: the role's result and the frames
+    /// it sent last, heartbeats left out.
+    pub async fn role_end_and_rest(
+        mut self,
+        rig: &mut Rig,
+    ) -> (anyhow::Result<Outcome>, Vec<receiver_frame::Msg>) {
+        let role = rig.role.take().expect("the role");
+        let outcome = within("the role's end", role)
+            .await
+            .expect("the role panicked");
+        let rest = within("the end of the receiver's control stream", async {
+            let mut rest = Vec::new();
+            while let Some(Some(m)) = self.frames.recv().await {
+                if !matches!(m, receiver_frame::Msg::Heartbeat(_)) {
+                    rest.push(m);
+                }
+            }
+            rest
+        })
+        .await;
+        (outcome, rest)
     }
 
     /// Takes the receiver's `SessionDone`, ends this side of the control

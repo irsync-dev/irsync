@@ -89,6 +89,12 @@ pub(super) enum Event {
         gen: u32,
         end: SendEnd,
     },
+    /// Chunks of chunk list `list` go out on streams that end with the
+    /// mark that the source is unchanged: the receiver may place the file
+    /// on those marks, without `MayPlace`.
+    Marked {
+        list: u32,
+    },
     Ack(AckEnd),
 }
 
@@ -134,8 +140,8 @@ pub(super) enum Step {
     Unsent,
     /// Protocol error: a second `MayPlace` for the same list.
     Repeated,
-    /// Protocol error: `FileAck` `DONE` before `PlaceVerdict` said to
-    /// place the file.
+    /// Protocol error: `FileAck` `DONE` before `PlaceVerdict` or the
+    /// streams' marks said to place the file.
     Unplaced,
 }
 
@@ -154,6 +160,8 @@ pub(super) struct SendFile {
     listed_gen: Option<u32>,
     /// The last chunk list whose `MayPlace` was taken up for checks.
     answered: Option<u32>,
+    /// The last chunk list whose chunks went out on marked streams.
+    marked: Option<u32>,
 }
 
 impl SendFile {
@@ -167,6 +175,7 @@ impl SendFile {
             lists_sent: 0,
             listed_gen: None,
             answered: None,
+            marked: None,
         }
     }
 
@@ -251,7 +260,20 @@ impl SendFile {
                 SendEnd::Changed => Step::Retry(self.retry()),
                 SendEnd::Failed => self.give_up(),
             },
-            // The receiver places only on our word (#823).
+            Event::Marked { list } => {
+                if self.st == St::Listed && self.current(list) {
+                    self.marked = Some(list);
+                }
+                Step::Nothing
+            }
+            // The receiver places only on our word (#823): our verdict, or
+            // the marks at the end of the latest list's streams.
+            Event::Ack(AckEnd::Done)
+                if self.st == St::Listed && self.marked.is_some_and(|l| self.current(l)) =>
+            {
+                self.st = St::Placed;
+                Step::Placed
+            }
             Event::Ack(AckEnd::Done) if self.st != St::Placing => Step::Unplaced,
             Event::Ack(AckEnd::Done) => {
                 self.st = St::Placed;

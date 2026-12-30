@@ -1,4 +1,4 @@
-//! The web admin's server: HTTPS (or plain HTTP on loopback), the
+//! The panel's server: HTTPS (or plain HTTP on loopback), the
 //! one-time setup code, the password login and the sessions, and the
 //! calls the page makes, and the page itself (`page`).
 
@@ -32,12 +32,12 @@ use crate::{cert, page, password};
 
 mod calls;
 
-/// How `irsync web-admin` was started.
+/// How `irsync panel` was started.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// `--config`.
     pub config: Option<PathBuf>,
-    /// `--listen`: instead of `[web_admin] listen`.
+    /// `--listen`: instead of `[panel] listen`.
     pub listen: Option<SocketAddr>,
 }
 
@@ -160,29 +160,29 @@ fn page_url(local: SocketAddr, tls: bool) -> String {
     format!("{scheme}://{host}:{}/", local.port())
 }
 
-/// Runs the web admin until it is told to stop.
+/// Runs the panel until it is told to stop.
 pub async fn run(opts: Options) -> anyhow::Result<()> {
     let paths = Paths::resolve(opts.config.as_deref());
     let settings = Config::load(&paths)?.settings;
-    let w = &settings.web_admin;
+    let w = &settings.panel;
     let listen = opts.listen.unwrap_or(w.listen);
     if !w.tls && !listen.ip().is_loopback() {
         bail!(
-            "plain HTTP (tls = false in [web_admin]) only on a loopback address, \
+            "plain HTTP (tls = false in [panel]) only on a loopback address, \
              such as 127.0.0.1:{}; {listen} is not one",
             listen.port()
         );
     }
     if w.identity.symlink_metadata().is_err() {
         bail!(
-            "no web admin key at {}: `irsync setup --web-admin=yes` sets the web admin up",
+            "no panel key at {}: `irsync setup --panel=yes` sets the panel up",
             w.identity.display()
         );
     }
     let tls = if w.tls {
         if w.cert.symlink_metadata().is_err() {
             bail!(
-                "no certificate at {}: `irsync setup --web-admin=yes` makes one",
+                "no certificate at {}: `irsync setup --panel=yes` makes one",
                 w.cert.display()
             );
         }
@@ -219,7 +219,7 @@ pub async fn run(opts: Options) -> anyhow::Result<()> {
         setup_file::remove(&state);
         None
     };
-    eprintln!("irsync web-admin: serving {url}");
+    eprintln!("irsync panel: serving {url}");
     let secure = tls.is_some();
     let app = Arc::new(App {
         config: paths.config.clone(),
@@ -370,7 +370,7 @@ async fn setup(
         .is_some_and(|c| c.matches(&body.code));
     if !right {
         app.failed(peer);
-        tracing::warn!(%peer, "web admin: wrong setup code");
+        tracing::warn!(%peer, "panel: wrong setup code");
         return error(StatusCode::UNAUTHORIZED, "wrong code");
     }
     if let Some(p) = password::problem(&body.password) {
@@ -395,7 +395,7 @@ async fn setup(
         inner.code = None;
     }
     setup_file::remove(&app.settings.state_dir);
-    tracing::warn!(%peer, "web admin: password set");
+    tracing::warn!(%peer, "panel: password set");
     app.open_session(peer)
 }
 
@@ -419,10 +419,10 @@ async fn login(
         .unwrap_or(false);
     if !right {
         app.failed(peer);
-        tracing::warn!(%peer, "web admin: wrong password");
+        tracing::warn!(%peer, "panel: wrong password");
         return error(StatusCode::UNAUTHORIZED, "wrong password");
     }
-    tracing::info!(%peer, "web admin: logged in");
+    tracing::info!(%peer, "panel: logged in");
     app.open_session(peer)
 }
 

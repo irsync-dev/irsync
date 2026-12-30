@@ -38,7 +38,7 @@ pub struct DialFlags {
 /// built-in default of each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dial {
-    /// Data streams a push keeps open at once.
+    /// Data streams a push sends on at once.
     pub parallel: u32,
     /// How long to keep redialling after a dropped connection.
     pub reconnect: Duration,

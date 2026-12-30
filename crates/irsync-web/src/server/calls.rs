@@ -1,5 +1,5 @@
 //! The calls of the logged-in page: each reads from, or changes, the
-//! daemon through its admin service, with the web admin's own key. A
+//! daemon through its admin service, with the panel's own key. A
 //! change is one transaction. The daemon's refusal of a change comes back
 //! as 409 with its reason, which the page shows next to the form that
 //! made it; a daemon that cannot be reached, as 502.
@@ -100,9 +100,9 @@ fn access_text(a: Option<api::Access>) -> &'static str {
     }
 }
 
-/// The web admin's own id, as `irsync id` prints it.
+/// The panel's own id, as `irsync id` prints it.
 fn own_id(app: &App) -> Option<String> {
-    irsync_engine::identity::read_public(&app.settings.web_admin.identity, "")
+    irsync_engine::identity::read_public(&app.settings.panel.identity, "")
         .ok()
         .map(|p| p.id.to_string())
 }
@@ -130,7 +130,7 @@ fn view_reply(v: View, own: Option<&str>) -> api::ViewReply {
                 let id = id_text(&c.id);
                 let right = |k: &str| c.rights.get(k).and_then(|s| access(s));
                 api::Device {
-                    this_web_admin: own == Some(id.as_str()),
+                    this_panel: own == Some(id.as_str()),
                     rights: api::Rights {
                         admin: right("admin"),
                         all_exports: right("all_exports"),
@@ -256,10 +256,10 @@ async fn folder_access(
     change(&app, &headers, vec![op]).await
 }
 
-/// Whether device `name` is the web admin itself, from a fresh view.
-async fn is_this_web_admin(app: &App, headers: &HeaderMap, name: &str) -> Result<bool, Response> {
+/// Whether device `name` is the panel itself, from a fresh view.
+async fn is_this_panel(app: &App, headers: &HeaderMap, name: &str) -> Result<bool, Response> {
     let v = read_view(app, headers).await?;
-    Ok(v.devices.iter().any(|d| d.name == name && d.this_web_admin))
+    Ok(v.devices.iter().any(|d| d.name == name && d.this_panel))
 }
 
 async fn device_set(
@@ -268,11 +268,11 @@ async fn device_set(
     Json(b): Json<api::DeviceSet>,
 ) -> Response {
     if b.rights.admin != Some(api::Access::Rw) {
-        match is_this_web_admin(&app, &headers, &b.name).await {
+        match is_this_panel(&app, &headers, &b.name).await {
             Ok(true) => {
                 return error(
                     StatusCode::CONFLICT,
-                    "this is the web admin itself: without the admin right rw, this page could \
+                    "this is the panel itself: without the admin right rw, this panel could \
                      no longer change anything",
                 )
             }
@@ -310,11 +310,11 @@ async fn device_remove(
     headers: HeaderMap,
     Json(b): Json<api::Named>,
 ) -> Response {
-    match is_this_web_admin(&app, &headers, &b.name).await {
+    match is_this_panel(&app, &headers, &b.name).await {
         Ok(true) => {
             return error(
                 StatusCode::CONFLICT,
-                "this is the web admin itself: removing it would lock this page out",
+                "this is the panel itself: removing it would lock this panel out",
             )
         }
         Ok(false) => {}
@@ -449,7 +449,7 @@ mod tests {
     use irsync_proto::v1::{ClientView, ExportView};
 
     #[test]
-    fn a_view_names_the_web_admin_and_reads_rights() {
+    fn a_view_names_the_panel_and_reads_rights() {
         let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
         let v = View {
             daemon_id: key.as_bytes().to_vec(),
@@ -462,7 +462,7 @@ mod tests {
                 ..ExportView::default()
             }],
             clients: vec![ClientView {
-                name: "web-admin".to_string(),
+                name: "panel".to_string(),
                 id: key.as_bytes().to_vec(),
                 rights: [("admin".to_string(), "rw".to_string())].into(),
             }],
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(r.folders[0].rw, ["laptop"]);
         assert!(r.folders[0].read_only);
         let d = &r.devices[0];
-        assert!(d.this_web_admin);
+        assert!(d.this_panel);
         assert_eq!(d.rights.admin, Some(api::Access::Rw));
         assert_eq!(d.rights.all_exports, None);
     }

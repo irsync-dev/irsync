@@ -49,7 +49,7 @@ fn count(events: &[String], prefix: &str) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn index_root_hashes_every_regular_file_once() {
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     write(root.path(), "a.bin", &data(100 * KIB, 1));
     write(root.path(), "sub/b.bin", &data(300 * KIB, 2));
@@ -89,7 +89,7 @@ async fn index_root_hashes_every_regular_file_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn index_root_dry_run_counts_but_reads_nothing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     write(root.path(), "a.bin", &data(100 * KIB, 4));
     write(root.path(), "b.bin", &data(50 * KIB, 5));
@@ -312,7 +312,7 @@ async fn progress_matches_the_report() {
         eprintln!("skipping: running as root, mode 0o000 does not stop reads");
         return;
     }
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     write(root.path(), "a.bin", &data(10 * KIB, 1));
     write(root.path(), "b.bin", &data(20 * KIB, 2));

@@ -102,7 +102,12 @@ impl Receiver {
         let Ok(path) = RelPath::new(&name) else {
             anyhow::bail!("protocol error: LinkChanged with an invalid path");
         };
-        // Only names this side asked about, each once.
+        // Only names this side asked about, each once. A name that failed
+        // stays in `links`, for the link pass to report: `unlinked` is
+        // what tells it has been answered.
+        if self.unlinked.contains(&path) {
+            anyhow::bail!("protocol error: a second LinkChanged for one name");
+        }
         let Some(at) = self.links.iter().position(|l| l.path == path) else {
             anyhow::bail!("protocol error: LinkChanged for a name not being linked");
         };
@@ -110,7 +115,8 @@ impl Receiver {
             Some(entry) if entry.kind() == Kind::Regular => {
                 let l = self.links.swap_remove(at);
                 // Cannot be planned again already: a second LinkChanged for
-                // this name stops above, as it is no longer in `links`, and
+                // this name stops above, as it is no longer in `links` (or
+                // is in `unlinked`), and
                 // the final re-check plans only paths that were regular
                 // files, never a link.
                 let fresh = self.replanned.insert(path.clone());
@@ -123,9 +129,7 @@ impl Receiver {
             }
             Some(_) => anyhow::bail!("protocol error: LinkChanged with an entry of another kind"),
             None => {
-                if !self.unlinked.insert(path) {
-                    anyhow::bail!("protocol error: a second LinkChanged for one name");
-                }
+                self.unlinked.insert(path);
             }
         }
         Ok(())

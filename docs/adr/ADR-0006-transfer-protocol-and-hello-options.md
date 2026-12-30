@@ -344,7 +344,7 @@ without an index record (`adopt_recorded` and `adopt_unrecorded` in
 of contiguous requested chunks, cut at 64 MiB), BBR with Cubic as a
 choice, and the 64 MiB and 8 MiB windows
 (`crates/irsync-engine/src/net/endpoint.rs`). `--parallel` now defaults
-to 128 (`DEFAULT_PARALLEL`; config key `parallel`), and `irsync gc
+to 256 (`DEFAULT_PARALLEL`; config key `parallel`), and `irsync gc
 --dry-run` exists as designed.
 
 ### No other client options cross the wire (was R10)

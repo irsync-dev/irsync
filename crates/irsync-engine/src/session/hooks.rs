@@ -305,6 +305,11 @@ pub struct SideHooks {
     /// connection lost just as the session ended.
     #[cfg(feature = "test-hooks")]
     pub drop_at_done: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Daemon: receives a line for each finished session whose record it
+    /// kept, saying why (how the connection ended, or that removing the
+    /// record failed), for a test to show when it expected none.
+    #[cfg(feature = "test-hooks")]
+    pub kept: Option<Arc<std::sync::Mutex<Vec<String>>>>,
     /// Receiver: the planner panics as it starts (a bug in it).
     #[cfg(feature = "test-hooks")]
     pub panic_planner: bool,
@@ -352,6 +357,15 @@ pub struct SideHooks {
     /// change).
     #[cfg(feature = "test-hooks")]
     pub skip_place_stat: bool,
+    /// Sender: end data streams without the mark that the source is
+    /// unchanged, so the receiver asks with `MayPlace` as it did before
+    /// the marks (protocol 16).
+    #[cfg(feature = "test-hooks")]
+    pub no_stream_marks: bool,
+    /// Sender: runs once a data stream's chunks are written, before the
+    /// source's stat is taken for its mark (a test changes the file there).
+    #[cfg(feature = "test-hooks")]
+    pub before_stream_mark: Option<PathHook>,
     /// Sender, `--paranoid`: make clone folders no higher than this folder
     /// (see [`crate::platform::clone::Clones::within`]). Unset, a test build makes
     /// no clones, so no test leaves a folder outside its own.
@@ -433,6 +447,10 @@ pub struct SideHooks {
     /// as the one it runs on. Product code never sets it.
     #[cfg(feature = "test-hooks")]
     pub local_family: Option<crate::platform::Platform>,
+    /// Receiver: every directory folds names as this says, not as it does
+    /// (see `Dir::folding`).
+    #[cfg(feature = "test-hooks")]
+    pub folding: Option<crate::platform::Folding>,
     /// Receiver: counts the metadata applications asked to set a mode, an
     /// owner or a group (see `Ctx::apply_opts`).
     #[cfg(feature = "test-hooks")]
@@ -666,6 +684,16 @@ impl SideHooks {
                 "{what}:{}",
                 String::from_utf8_lossy(path.as_bytes())
             ));
+        }
+    }
+
+    /// Records why the daemon kept a finished session's record (test hook;
+    /// a no-op otherwise).
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
+    pub(crate) fn kept(&self, why: impl FnOnce() -> String) {
+        #[cfg(feature = "test-hooks")]
+        if let Some(log) = &self.kept {
+            log.lock().unwrap_or_else(|e| e.into_inner()).push(why());
         }
     }
 }

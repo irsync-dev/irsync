@@ -189,26 +189,29 @@ pub fn is_mismatch(entry: &Entry) -> bool {
     entry.mismatch.is_some() || !entry.adds_up()
 }
 
-/// Where a packet sits in the file, for its first line.
+/// Where a packet or message sits in the file, for its first line.
 pub struct Place<'p> {
     /// From 1.
     pub number: u64,
-    /// Since the first packet of the file.
-    pub micros: i128,
-    pub packet: &'p pbcap::Packet,
+    /// A capture's packet, and its time since the first one of the file.
+    /// `None` when the file is not a capture.
+    pub packet: Option<(i128, &'p pbcap::Packet)>,
 }
 
-/// The packet's number, time, addresses and port: `#6 0.012345 a → b port 1`.
+/// The packet's number, time, addresses and port: `#6 0.012345 a → b port 1`;
+/// the number alone when the file is not a capture.
 fn place_text(place: &Place) -> String {
-    let sign = if place.micros < 0 { "-" } else { "" };
-    let abs = place.micros.unsigned_abs();
+    let Some((micros, p)) = place.packet else {
+        return format!("#{}", place.number);
+    };
+    let sign = if micros < 0 { "-" } else { "" };
+    let abs = micros.unsigned_abs();
     let mut s = format!(
         "#{} {sign}{}.{:06}",
         place.number,
         abs / 1_000_000,
         abs % 1_000_000
     );
-    let p = place.packet;
     if let (Some(src), Some(dst)) = (p.src(), p.dst()) {
         let _ = write!(s, " {src} → {dst}");
     }
@@ -235,7 +238,7 @@ pub fn entry(
     let Listing { full, hex } = listing;
     let size = match entry.kind {
         Kind::Event => "event".to_owned(),
-        Kind::Message if entry.prefix > 0 => format!(
+        Kind::Message | Kind::Raw if entry.prefix > 0 => format!(
             "{} B + {} B prefix",
             grouped(entry.wire_len),
             grouped(entry.prefix)

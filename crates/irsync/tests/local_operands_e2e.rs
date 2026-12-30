@@ -24,13 +24,14 @@ fn ok(home: &Path, args: &[&str]) -> String {
 /// A server with the rw export `photos` (holding `b.jpg`) granted to the
 /// client, and a work directory for the client's files.
 struct Setup {
-    _dir: tempfile::TempDir,
     _daemon: common::BinaryDaemon,
     client: PathBuf,
     photos: PathBuf,
     work: PathBuf,
     daemon_id: String,
     address: String,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 fn setup() -> Setup {
@@ -145,4 +146,82 @@ fn a_destination_typed_with_a_trailing_dot_is_the_directory_windows_names() {
     let verbatim = PathBuf::from(format!(r"\\?\{}", s.work.display()));
     assert_eq!(names(&verbatim), ["dst"]);
     assert_eq!(fs::read(s.work.join("dst/b.jpg")).unwrap(), b"b");
+}
+
+/// The `-i` lines of `irsync --address ADDR -a -n -i ARGS...` run in
+/// `cwd`, which must succeed: (code, path) for each.
+fn itemized(s: &Setup, cwd: &Path, args: &[&str]) -> Vec<(String, String)> {
+    let mut all = vec!["--address", &s.address, "-a", "-n", "-i"];
+    all.extend_from_slice(args);
+    let o = irsync_bin_in(&s.client, Some(cwd), &all);
+    assert!(o.status.success(), "{args:?}: {}", stderr(&o));
+    String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(c, p)| (c.to_string(), p.to_string()))
+        .collect()
+}
+
+/// The paths of those lines, sorted.
+fn paths(lines: &[(String, String)]) -> Vec<&str> {
+    let mut v: Vec<&str> = lines.iter().map(|(_, p)| p.as_str()).collect();
+    v.sort();
+    v
+}
+
+/// Without a trailing slash the source directory is copied itself, and
+/// its lines start with its name, as rsync's do: `lisbon/` for the
+/// directory, `lisbon/a.jpg` for a file in it (#1301). With the slash only
+/// the contents are copied, and the lines name the files alone; so do they
+/// for a single file.
+#[test]
+fn lines_name_a_source_directory_copied_itself() {
+    let s = setup();
+    let lisbon = s.work.join("lisbon");
+    fs::create_dir_all(lisbon.join("day1")).unwrap();
+    fs::write(lisbon.join("a.jpg"), b"a").unwrap();
+    fs::write(lisbon.join("day1/c.jpg"), b"c").unwrap();
+    fs::create_dir_all(s.photos.join("lisbon/day1")).unwrap();
+    fs::write(s.photos.join("lisbon/a.jpg"), b"a").unwrap();
+    fs::write(s.photos.join("lisbon/day1/c.jpg"), b"c").unwrap();
+    let pulled = s.work.join("pulled");
+    fs::create_dir_all(&pulled).unwrap();
+
+    // A directory ends in a slash, as in rsync's `-i` (#1306).
+    let named = [
+        "lisbon/",
+        "lisbon/a.jpg",
+        "lisbon/day1/",
+        "lisbon/day1/c.jpg",
+    ];
+    let contents = ["./", "a.jpg", "day1/", "day1/c.jpg"];
+    let push_to = s.remote("photos/new");
+    let pulled_to = format!("{}/", pulled.display());
+    // Not there yet, as the push's `new`: its root is itemized as made.
+    let contents_to = format!("{}/", s.work.join("contents").display());
+    for (args, want) in [
+        (["lisbon", push_to.as_str()], named),
+        (["lisbon/", push_to.as_str()], contents),
+        ([&s.remote("photos/lisbon"), pulled_to.as_str()], named),
+        (
+            [&s.remote("photos/lisbon/"), contents_to.as_str()],
+            contents,
+        ),
+    ] {
+        let lines = itemized(&s, &s.work, &args);
+        assert_eq!(paths(&lines), want, "{args:?}: {lines:?}");
+    }
+    // A single file: the source's name, also when it is copied to a new
+    // one (#1310), both ways.
+    let new_here = s.work.join("new").display().to_string();
+    for args in [
+        ["lisbon/a.jpg", &s.remote("photos/")],
+        ["lisbon/a.jpg", &s.remote("photos/new")],
+        [&s.remote("photos/lisbon/a.jpg"), pulled_to.as_str()],
+        [&s.remote("photos/lisbon/a.jpg"), new_here.as_str()],
+    ] {
+        let lines = itemized(&s, &s.work, &args);
+        assert_eq!(paths(&lines), ["a.jpg"], "{args:?}: {lines:?}");
+    }
 }

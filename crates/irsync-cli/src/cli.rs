@@ -187,6 +187,13 @@ Examples:
   irsync pair me@myserver --export photos=rw
   irsync pair myserver --no-service";
 
+    pub const UPDATE: &str = "\
+Examples:
+  irsync update                           # this machine
+  irsync update myserver                  # a server, over ssh
+  irsync update --yes myserver            # without a question
+  irsync update --beta                    # from a stable release to a beta";
+
     pub const REMOTE: &str = "\
 Examples:
   irsync remote nas export list
@@ -381,6 +388,11 @@ impl Args {
             c
         };
         c.mut_subcommands(apply)
+    }
+
+    /// The commands and flags that are not hidden, for completion.
+    pub(crate) fn visible_tree() -> clap::Command {
+        without_hidden(&Args::command_tree())
     }
 
     /// Like `Parser::try_parse_from`, but also records the command-line order
@@ -823,13 +835,27 @@ pub enum Command {
     /// stderr at warning level (-vv: info, -vvv: debug, -vvvv: trace, -q:
     /// errors only; RUST_LOG overrides).
     Daemon(DaemonArgs),
-    /// Run the web admin: serve the page for managing this machine's
+    /// The daemon as a Windows service: what the service `irsync setup`
+    /// installs runs (ADR-0071). Started by Windows' service manager, never
+    /// by hand; it stops when the service manager asks, not on console
+    /// events. Takes the options of `daemon`. Windows only.
+    #[command(hide = true)]
+    ServiceDaemon(ServiceDaemonArgs),
+    /// Run the panel: serve the page for managing this machine's
     /// daemon, until interrupted.
     ///
-    /// `irsync setup --web-admin=yes` sets it up and runs it as a user
+    /// `irsync setup --panel=yes` sets it up and runs it as a user
     /// service. While no password is set it prints the page's address, a
     /// one-time setup code and its certificate's fingerprint.
-    WebAdmin(WebAdminArgs),
+    Panel(PanelArgs),
+    /// Run the daemon and the panel together, until interrupted: for a
+    /// container, where no service manager runs them.
+    ///
+    /// Starts `irsync daemon` and `irsync panel` as two child
+    /// processes and starts either again when it stops. Their output goes
+    /// to this command's, each line marked `daemon:` or `panel:`.
+    /// SIGTERM or Ctrl-C stops both. -v, -vv and -q pass on to both.
+    Serve(ServeArgs),
     /// Garbage-collect resume state.
     ///
     /// Removes abandoned partial files and dormant sessions older than 7
@@ -880,6 +906,12 @@ pub enum Command {
     /// an upgrade: it keeps the roles and restarts the daemon on the new
     /// build.
     Setup(SetupArgs),
+    /// Update irsync on this machine, or on a server over ssh, to the
+    /// newest release on this irsync's channel (stable, beta or alpha), or
+    /// to its own version when that is newer. Asks first, keeps the machine's roles and restarts its
+    /// daemon on the new build.
+    #[command(after_help = examples::UPDATE)]
+    Update(UpdateArgs),
     /// Show the config files, identities, servers, clients and exports.
     Show(ShowArgs),
     /// Show the manual: irsync(1), or the page named, irsync.toml(5) or
@@ -1142,7 +1174,7 @@ pub struct IdArgs {
 #[derive(Debug, Subcommand)]
 pub enum IdCmd {
     /// List the identities this machine has, one line each: `client`,
-    /// `daemon` or `web-admin`, then its EndpointId. Makes none. -v adds the id in
+    /// `daemon` or `panel`, then its EndpointId. Makes none. -v adds the id in
     /// z-base-32, as the daemon's DNS record spells it.
     #[command(visible_alias = "ls")]
     List,
@@ -1150,7 +1182,7 @@ pub enum IdCmd {
     /// beside it. Prints its line as `list` does. Refuses to replace an
     /// identity that exists unless --force is given.
     Add {
-        /// `client` (the default), `daemon` or `web-admin`.
+        /// `client` (the default), `daemon` or `panel`.
         #[arg(value_enum, default_value_t = IdName::Client)]
         name: IdName,
         /// Replace an existing key. The old key is gone for good: every
@@ -1162,7 +1194,7 @@ pub enum IdCmd {
     /// the one there: to move an identity from another machine or a
     /// backup. The file is copied as it is, encrypted or not.
     Set {
-        /// `client`, `daemon` or `web-admin`.
+        /// `client`, `daemon` or `panel`.
         #[arg(value_enum)]
         name: IdName,
         /// The OpenSSH Ed25519 private key to copy.
@@ -1173,7 +1205,7 @@ pub enum IdCmd {
     /// --force, as the key is gone for good.
     #[command(visible_alias = "rm")]
     Remove {
-        /// `client`, `daemon` or `web-admin`.
+        /// `client`, `daemon` or `panel`.
         #[arg(value_enum)]
         name: IdName,
         /// Delete it: every grant made for it stops working.
@@ -1219,9 +1251,9 @@ pub enum IdName {
     Client,
     /// The key this machine's daemon serves with.
     Daemon,
-    /// The key the web admin manages this machine's daemon with
-    /// (`irsync setup --web-admin=yes` makes it).
-    WebAdmin,
+    /// The key the panel manages this machine's daemon with
+    /// (`irsync setup --panel=yes` makes it).
+    Panel,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1388,8 +1420,9 @@ pub struct ServerAddArgs {
     /// This server's relay: `connect` (n0's relays set up the connection;
     /// a sync runs only over a direct path), `transfer` (n0's relays may
     /// carry the sync too), `disabled` (direct connections only; the
-    /// lookups stay on) or the URL of a relay of your own (default:
-    /// `[defaults]`'s, else `connect`).
+    /// lookups stay on) or the URL of a relay of your own, where the client
+    /// also looks for the daemon: with the same relay on both sides, no
+    /// lookup is needed (default: `[defaults]`'s, else `connect`).
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
     pub relay: Option<irsync_engine::config::settings::Relay>,
     /// Dial the server at this `ip:port`, `[ipv6]:port` or `host:port`
@@ -1397,8 +1430,8 @@ pub struct ServerAddArgs {
     /// stored list).
     #[arg(long, value_name = "ADDR")]
     pub address: Vec<HostPort>,
-    /// Data streams a push to this server keeps open at once (default:
-    /// `[defaults]`'s, else 128).
+    /// Data streams a push to this server sends on at once (default:
+    /// `[defaults]`'s, else 256).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub parallel: Option<u32>,
     /// How long a sync with this server keeps redialling after a dropped
@@ -1514,7 +1547,7 @@ impl LogArgs {
 
 /// The files every command reads. Global: accepted before or after the
 /// command.
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct FilesArgs {
     /// The config file (default: irsync.toml in the config directory).
     #[arg(long, global = true, value_name = "PATH")]
@@ -1541,7 +1574,7 @@ pub struct PairArgs {
     pub host: Option<String>,
     /// Pair with an invite's code instead of over ssh: the code an admin
     /// of the server made (`irsync remote SERVER invite add`, or the web
-    /// admin). It works once. Needs a client key (`irsync setup
+    /// admin panel). It works once. Needs a client key (`irsync setup
     /// --client=yes`).
     #[arg(
         long,
@@ -1591,6 +1624,35 @@ pub struct PairArgs {
     /// How the check at the end reaches the daemon, as for a sync.
     #[command(flatten)]
     pub conn: ConnArgs,
+}
+
+/// `irsync update`.
+#[derive(Debug, clap::Args)]
+pub struct UpdateArgs {
+    /// The server to update: a server name, or an ssh destination
+    /// (`[user@]host`). Without it, this machine.
+    #[arg(value_name = "HOST")]
+    pub host: Option<String>,
+    /// The remote shell (default: IRSYNC_RSH, else `ssh`); split on
+    /// whitespace like rsync's `-e`.
+    #[arg(long, value_name = "CMD", requires = "host")]
+    pub rsh: Option<String>,
+    /// Take the newest beta or stable release. Default: the channel of
+    /// this irsync, so a beta follows betas without it.
+    #[arg(long)]
+    pub beta: bool,
+    /// Take the newest release of any kind, alphas included.
+    #[arg(long, conflicts_with = "beta")]
+    pub alpha: bool,
+    /// Update without asking. Without a terminal, and without --yes,
+    /// update stops and changes nothing.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+    /// Install even when irsync is up to date there, or newer (a
+    /// downgrade), or when this irsync did not come from the install
+    /// script. Still asks.
+    #[arg(long, short = 'f')]
+    pub force: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1645,7 +1707,7 @@ pub struct IndexArgs {
     pub exports: Vec<String>,
 }
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct DaemonArgs {
     /// Bind this socket (`ip:port`, `[ipv6]:port` or `host:port`; port 0 =
     /// pick one) instead of the config's `listen` list. Repeatable, at most
@@ -1669,13 +1731,38 @@ pub struct DaemonArgs {
     pub log_size: Option<u64>,
 }
 
-/// `irsync web-admin`.
+/// `irsync service-daemon`: the options of `daemon`, and the user's own
+/// folders, which a service's account does not have (ADR-0074).
+#[derive(Debug, Clone, clap::Args)]
+pub struct ServiceDaemonArgs {
+    #[command(flatten)]
+    pub daemon: DaemonArgs,
+    /// The user's APPDATA: where the daemon's key is by default.
+    #[arg(long, value_name = "DIR")]
+    pub appdata: Option<PathBuf>,
+    /// The user's LOCALAPPDATA: where the daemon's state is by default.
+    #[arg(long, value_name = "DIR")]
+    pub local_appdata: Option<PathBuf>,
+}
+
+/// `irsync panel`.
 #[derive(Debug, clap::Args)]
-pub struct WebAdminArgs {
+pub struct PanelArgs {
     /// Serve the page on this address (`ip:port`, or a port on every
-    /// address; port 0 = pick one) instead of `[web_admin] listen`.
+    /// address; port 0 = pick one) instead of `[panel] listen`.
     #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
     pub listen: Option<std::net::SocketAddr>,
+}
+
+/// `irsync serve`.
+#[derive(Debug, clap::Args)]
+pub struct ServeArgs {
+    /// First set up the daemon and the panel where they are not yet,
+    /// as `irsync setup --daemon=yes --panel=yes` does, but start
+    /// neither: this command runs them. Makes their keys on the first
+    /// run; does nothing on the next.
+    #[arg(long)]
+    pub setup: bool,
 }
 
 /// `irsync setup`.
@@ -1690,17 +1777,17 @@ pub struct SetupArgs {
     /// service irsync wrote; the keys stay. Asked when not given.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
     pub daemon: Option<bool>,
-    /// Set up the web admin of this machine's daemon: make its key and let
-    /// it manage the daemon (`[clients.web-admin]`, `admin = "rw"`).
+    /// Set up the panel of this machine's daemon: make its key and let
+    /// it manage the daemon (`[clients.panel]`, `admin = "rw"`).
     /// Needs the daemon here. `no` removes that entry and the key. Never
     /// asked; a machine that has it keeps it.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
-    pub web_admin: Option<bool>,
-    /// Forget the web admin's password: its next start prints a new
-    /// one-time code, and the page asks for a new password. A running web
-    /// admin is restarted.
+    pub panel: Option<bool>,
+    /// Forget the panel's password: its next start prints a new
+    /// one-time code, and the panel asks for a new password. A running
+    /// panel is restarted.
     #[arg(long)]
-    pub reset_web_password: bool,
+    pub reset_panel_password: bool,
     /// Ask nothing: the defaults for what the flags leave (a client, no
     /// daemon).
     #[arg(long)]
@@ -1908,8 +1995,8 @@ pub struct SyncArgs {
     /// Print rsync's per-file change summary (the itemize codes).
     #[arg(short = 'i', long)]
     pub itemize_changes: bool,
-    /// Data streams a push keeps open at once (default: `parallel` from the
-    /// server entry or `[defaults]`, else 128).
+    /// Data streams a push sends on at once (default: `parallel` from the
+    /// server entry or `[defaults]`, else 256).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub parallel: Option<u32>,
     /// How long to keep redialling after a dropped connection:
@@ -1989,8 +2076,10 @@ pub struct ConnArgs {
     /// The relay for this run: `connect` (n0's relays set up the
     /// connection; the sync runs only over a direct path), `transfer` (n0's
     /// relays may carry the sync too), `disabled` (direct connections only;
-    /// the lookups stay on) or the URL of a relay of your own. Default:
-    /// `relay` from the server entry, else `[defaults]`, else `connect`.
+    /// the lookups stay on) or the URL of a relay of your own, where the
+    /// client also looks for the daemon: with the same relay on both sides,
+    /// no lookup is needed. Default: `relay` from the server entry, else
+    /// `[defaults]`, else `connect`.
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
     pub relay: Option<irsync_engine::config::settings::Relay>,
     /// `require`: refuse a daemon that does not offer the post-quantum
@@ -2241,18 +2330,14 @@ pub enum CompletionShell {
 }
 
 impl CompletionShell {
-    /// The completion script for irsync's whole command line.
-    pub fn script(self) -> Vec<u8> {
-        let shell = match self {
-            CompletionShell::Bash => clap_complete::Shell::Bash,
-            CompletionShell::Zsh => clap_complete::Shell::Zsh,
-            CompletionShell::Fish => clap_complete::Shell::Fish,
-            CompletionShell::PowerShell => clap_complete::Shell::PowerShell,
-        };
-        let mut out = Vec::new();
-        let mut cmd = without_hidden(&Args::command_tree());
-        clap_complete::generate(shell, &mut cmd, "irsync", &mut out);
-        out
+    /// The completion script: it asks `irsync --tab-complete` on each Tab.
+    pub fn script(self) -> &'static str {
+        match self {
+            CompletionShell::Bash => include_str!("completions/irsync.bash"),
+            CompletionShell::Zsh => include_str!("completions/irsync.zsh"),
+            CompletionShell::Fish => include_str!("completions/irsync.fish"),
+            CompletionShell::PowerShell => include_str!("completions/irsync.ps1"),
+        }
     }
 }
 

@@ -5,6 +5,7 @@ pub mod bin;
 pub use bin::{irsync_command, StateHome};
 pub mod fixture;
 pub mod limit;
+pub mod relay;
 #[allow(unused_imports)] // used by most test files, not all
 pub use limit::within30;
 
@@ -165,6 +166,7 @@ pub fn offline_opts() -> EndpointOpts {
         mdns: false,
         publish: false,
         bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        subnet_binds: vec![],
         portmap: false,
         congestion: Default::default(),
         ciphers: Default::default(),
@@ -381,7 +383,8 @@ pub struct DaemonHandle {
     sender_parallel: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The limit on one key's dormant sessions per export; zero is none.
     pub max_dormant: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    pub _state: tempfile::TempDir,
+    /// Kept until the test ends: the daemon's task has its index open there.
+    pub _state: irsync_engine::platform::testdir::TestDir,
     /// The daemon's home, when the harness made one.
     _home: Option<tempfile::TempDir>,
 }
@@ -556,6 +559,7 @@ pub fn spawn_daemon_on_with(
     prepare: impl FnOnce(&irsync_daemon::daemon::Daemon),
 ) -> DaemonHandle {
     use irsync_engine::config::settings::Settings;
+    let state = irsync_engine::platform::testdir::until_test_ends(state);
     let settings = Settings {
         state_dir: state.path().to_path_buf(),
         daemon,
@@ -646,7 +650,8 @@ pub struct Harness {
     pub client: Endpoint,
     pub export: tempfile::TempDir,
     pub local: tempfile::TempDir,
-    pub client_state: tempfile::TempDir,
+    /// Kept until the test ends, as the daemon's.
+    pub client_state: irsync_engine::platform::testdir::TestDir,
 }
 
 impl Harness {
@@ -792,7 +797,9 @@ impl Harness {
             client,
             export,
             local: tmp(),
-            client_state: tempfile::tempdir().unwrap(),
+            client_state: irsync_engine::platform::testdir::until_test_ends(
+                tempfile::tempdir().unwrap(),
+            ),
         };
         (h, guest)
     }
@@ -1116,18 +1123,28 @@ pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     (short.file_name() != dir.file_name()).then_some(short)
 }
 
+/// Says that a test returns early because its volume makes no 8.3 short
+/// names (Windows turns them off by default on every volume but the
+/// system's). With `CI` set that is a failure instead: a skip shows as a
+/// pass, and CI must run these tests (#1253).
+#[cfg(windows)]
+pub fn skip_without_short_names() {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "CI is set, but the volume of the temporary directory makes no 8.3 \
+         short names (fsutil 8dot3name query)"
+    );
+    eprintln!("skipping: this volume makes no 8.3 short names");
+}
+
 /// Gives `entry` the 8.3 short name `short` with `fsutil file
-/// setshortname`, which takes any short name, with no `~` too. False
-/// when it cannot: it needs admin rights and a volume that keeps short
-/// names.
+/// setshortname`, which takes any short name, with no `~` too. False,
+/// with a line that starts `skipping:`, when it cannot: it needs admin
+/// rights and a volume that keeps short names. With `CI` set, not being
+/// able to is a failure.
 #[cfg(windows)]
 pub fn set_short_name(entry: &std::path::Path, short: &str) -> bool {
-    std::process::Command::new("fsutil")
-        .args(["file", "setshortname"])
-        .arg(entry)
-        .arg(short)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    irsync_engine::platform::testutil::set_short_name(entry, short)
 }
 
 /// Sets the modification time of `p`, a file or a directory, a final link
@@ -1369,21 +1386,31 @@ pub fn spawn_daemon_binary_env(
     })
 }
 
+/// The config [`spawn_daemon_binary`] gives its daemon: no relay, no
+/// port mapper, no lookups.
+pub const DAEMON_BINARY_CONFIG: &str = "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
+     dht = false\ndns = false\nmdns = false\n";
+
 /// [`spawn_daemon_binary`] with `configure` applied to the command last.
 pub fn spawn_daemon_binary_with(
     server_home: &std::path::Path,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> BinaryDaemon {
+    spawn_daemon_binary_config(server_home, DAEMON_BINARY_CONFIG, configure)
+}
+
+/// [`spawn_daemon_binary_with`] with `config` as the daemon's
+/// `irsync.toml` instead of [`DAEMON_BINARY_CONFIG`].
+pub fn spawn_daemon_binary_config(
+    server_home: &std::path::Path,
+    config: &str,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> BinaryDaemon {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     let cfg = server_home.join(".config/irsync");
     std::fs::create_dir_all(&cfg).unwrap();
-    irsync_engine::fs::private::write(
-        cfg.join("irsync.toml"),
-        "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
-         dht = false\ndns = false\nmdns = false\n",
-    )
-    .unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), config).unwrap();
     // The daemon never makes its own key.
     let key = cfg.join("daemon_ed25519");
     if key.symlink_metadata().is_err() {

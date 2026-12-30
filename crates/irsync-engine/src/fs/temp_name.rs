@@ -19,7 +19,7 @@ const TEMP_HASH_HEX: usize = 16;
 
 /// irsync's temporary name for `name`: `.irsync.<name><suffix>`. When that
 /// would exceed [`NAME_MAX`], `<name>` is cut (on a character boundary if it
-/// is UTF-8) and `~` plus the first 16 hex digits of its BLAKE3 hash are put
+/// is UTF-8, or WTF-8 as a Windows name with a lone surrogate is) and `~` plus the first 16 hex digits of its BLAKE3 hash are put
 /// before the suffix, so the result fits and two long names that share a
 /// prefix still get distinct temporaries. Every temporary irsync makes
 /// (`.part` and `.tmp`) comes from here, so the mapping is one place.
@@ -36,7 +36,14 @@ pub fn temp_name(name: &[u8], suffix: &[u8]) -> Vec<u8> {
                 .rev()
                 .find(|&i| s.is_char_boundary(i))
                 .unwrap_or(0),
-            Err(_) => keep,
+            // Not UTF-8. A Windows name with a lone surrogate is WTF-8,
+            // whose characters start like UTF-8's: step back off the
+            // bytes that continue one. Any other name loses at most three
+            // bytes more.
+            Err(_) => (keep.saturating_sub(3)..=keep)
+                .rev()
+                .find(|&i| name[i] & 0xC0 != 0x80)
+                .unwrap_or(keep),
         };
         out.extend_from_slice(&name[..keep]);
         out.push(b'~');

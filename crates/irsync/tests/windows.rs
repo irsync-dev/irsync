@@ -4,6 +4,8 @@
 #![cfg(windows)]
 
 mod common;
+#[path = "common/signing.rs"]
+mod signing;
 
 use irsync_cli::cli::FromArgs;
 use std::fs;
@@ -147,6 +149,57 @@ fn owned(v: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect();
     v.sort();
     v
+}
+
+/// A name from the peer that is the 8.3 short name of another entry in
+/// the destination fails by itself: the entry it would have been written
+/// through is unchanged, and nothing lands in the directory behind such a
+/// name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_name_of_another_entry_fails_that_entry() {
+    let h = Harness::new().await;
+    put(
+        h.export.path(),
+        &[
+            ("longfilename.txt", "old"),
+            ("longdirectoryname/keep", "keep"),
+        ],
+    );
+    if !h.export.path().join("LONGFI~1.TXT").exists() || !h.export.path().join("LONGDI~1").exists()
+    {
+        common::skip_without_short_names();
+        return;
+    }
+    put(
+        h.local.path(),
+        &[
+            ("LONGFI~1.TXT", "new"),
+            ("LONGDI~1/x", "x"),
+            ("other", "other"),
+        ],
+    );
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(
+        has_error(&out, "LONGFI~1.TXT", "is another name of longfilename.txt"),
+        "{:?}",
+        out.errors
+    );
+    assert!(
+        has_error(&out, "LONGDI~1", "is another name of longdirectoryname"),
+        "{:?}",
+        out.errors
+    );
+    assert_eq!(
+        tree_of(h.export.path()),
+        owned(&[
+            ("longdirectoryname/", ""),
+            ("longdirectoryname/keep", "keep"),
+            ("longfilename.txt", "old"),
+            ("other", "other"),
+        ])
+    );
 }
 
 /// One push of `src` onto `dst` with `mode`; the outcome and what the
@@ -683,6 +736,35 @@ async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
     assert_eq!(names(h.export.path()), ["f"]);
 }
 
+/// A directory with a reparse point that is no link (a cloud folder, a
+/// ProjFS folder) is a directory to std, so the walk would go down into
+/// it. It is skipped and counted like a junction: no gap in the listing,
+/// no error, and `--delete` still runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_with_a_reparse_point_that_is_no_link_is_skipped_in_a_source() {
+    use irsync_engine::platform::testutil::foreign_reparse_dir;
+    let h = Harness::new().await;
+    fs::write(h.local.path().join("f"), b"f").unwrap();
+    fs::write(h.export.path().join("stale"), b"s").unwrap();
+    foreign_reparse_dir(&h.local.path().join("cloud")).unwrap();
+    assert!(
+        fs::symlink_metadata(h.local.path().join("cloud"))
+            .unwrap()
+            .is_dir(),
+        "std must call it a directory, or the walk never tries to enter it"
+    );
+    let mut opts = archive_opts();
+    opts.delete = irsync_engine::options::DeleteMode::During;
+    let out = within60(h.run(&opts, Flow::Push)).await.expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 link of a kind irsync does not copy"]
+    );
+    assert_eq!(names(h.export.path()), ["f"]);
+}
+
 /// The same junction in a daemon's export, pulled: the daemon's walk
 /// leaves it out, and its count reaches the client's outcome.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -903,7 +985,7 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
     assert_eq!(common::bin::locations(&home).identity, Some(key));
 }
 
-/// `irsync pair` and `irsync ssh-setup` stop at once with a usage error
+/// `irsync pair`, `irsync update HOST` and `irsync ssh-setup` stop at once with a usage error
 /// (exit 2) that says so, before they read or write anything.
 #[test]
 fn ssh_commands_are_refused() {
@@ -913,6 +995,7 @@ fn ssh_commands_are_refused() {
     for (args, what) in [
         (vec!["pair", "box"], "ssh onboarding"),
         (vec!["pair", "me@box.example"], "ssh onboarding"),
+        (vec!["update", "box"], "updating a server over ssh"),
         (
             vec!["ssh-setup", "--client", &client, "--client-name-hex", "6c"],
             "ssh setup",
@@ -1112,19 +1195,75 @@ fn the_daemon_does_not_reload() {
     }
 }
 
-/// `irsync setup` sets up the client role; there is no daemon role on
-/// Windows yet, so asking for one is refused and makes nothing.
+/// `irsync setup` sets up the client role. The web admin panel cannot be
+/// set up on Windows yet: asking for it is refused and makes nothing. (The
+/// daemon as a Windows service: `tests/windows_service.rs`.)
 #[test]
-fn setup_makes_the_client_key_and_refuses_a_daemon() {
+fn setup_makes_the_client_key_and_refuses_the_panel() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     fs::create_dir_all(&home).unwrap();
-    let o = common::irsync_bin(&home, &["setup", "--daemon=yes"]);
+    let o = common::irsync_bin(&home, &["setup", "--daemon=yes", "--panel=yes"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
-    assert!(err.contains("as a service on Windows yet"), "{err}");
+    assert!(
+        err.contains("the panel cannot be set up on Windows yet"),
+        "{err}"
+    );
     assert!(!home.join(".irsync").join("id_ed25519").exists());
     let out = bin_ok(&home, &["setup", "--yes"]);
     assert!(home.join(".irsync").join("id_ed25519").is_file());
     assert!(out.starts_with("client "), "{out}");
+}
+
+/// `irsync update` runs the release's own PowerShell installer, once its
+/// signature is checked, and hands it `--yes` as `-Yes`.
+#[test]
+fn update_runs_the_signed_powershell_installer() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let rel = d.path().join("rel");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&rel).unwrap();
+    let marker = d.path().join("ran.txt");
+    let script = rel.join("irsync-installer.ps1");
+    fs::write(
+        &script,
+        "[CmdletBinding()]\nparam([switch]$Yes)\n\
+         [IO.File]::WriteAllText($env:UPDATE_MARKER, \"yes=$Yes\")\n\
+         if ($env:UPDATE_FAILS) { throw 'stopped' }\n",
+    )
+    .unwrap();
+    let url = |p: &Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
+    let list = rel.join("releases.json");
+    fs::write(&list, r#"[{"tag_name": "v99.0.0"}]"#).unwrap();
+    let sig = rel.join("irsync-installer.ps1.minisig");
+    let update = |key: &str, fails: bool| {
+        signing::sign(&script, &sig, key, "irsync v99.0.0");
+        let _ = fs::remove_file(&marker);
+        let mut cmd = common::irsync_command(&home);
+        // This irsync is not where the installer puts one, hence --force.
+        cmd.args(["update", "--yes", "--force"])
+            .env("IRSYNC_TEST_RELEASES_URL", url(&list))
+            .env("IRSYNC_TEST_RELEASE_URL", url(&rel))
+            .env("IRSYNC_TEST_RELEASE_KEYS", signing::keys_file(&rel))
+            .env("UPDATE_MARKER", &marker);
+        if fails {
+            cmd.env("UPDATE_FAILS", "1");
+        }
+        let o = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), err)
+    };
+    let (code, err) = update("a", false);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "yes=True", "{err}");
+    assert!(err.contains("updated irsync here to 99.0.0"), "{err}");
+    let (code, err) = update("a", true);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(marker.exists() && !err.contains("updated irsync"), "{err}");
+    let (code, err) = update("b", false);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("signature check"), "{err}");
+    assert!(!marker.exists(), "an unsigned installer ran");
 }

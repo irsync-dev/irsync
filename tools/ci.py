@@ -42,7 +42,9 @@ local run and CI run the same commands.
   release-build  the release build for this machine's Linux musl target,
                  dist's global build, and our installer run on the result;
                  on Windows, the zip for this machine's Windows target
-  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only
+  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only. When
+                 IRSYNC_TEST_FAT32 names a folder on a FAT32 volume, first
+                 the platform crate's tests on it
   freebsd-cross  the arm64 FreeBSD tarball, cross-built on Linux with clang
                  and lld against FreeBSD's own base system; its binary
                  never runs here; only when named
@@ -56,7 +58,7 @@ local run and CI run the same commands.
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
                  does not compile there before CI does; only when named
-  web-app        the web admin's page (web/, ADR-0059): formatting, clippy
+  web-app        the web admin panel (web/, ADR-0059): formatting, clippy
                  (also for WebAssembly), its tests, cargo deny on its
                  dependencies, and tools/build-web-app.sh --check, which
                  builds it and compares it with crates/irsync-web/app;
@@ -783,6 +785,53 @@ def remove_unpacked_crates(target):
         shutil.rmtree(unpacked)
 
 
+def remove_tree(path):
+    """Removes a folder with what tests may leave in it: folders without
+    access, and on Windows read-only files. What still does not go stays."""
+    def allow_and_retry(function, name, _):
+        try:
+            os.chmod(os.path.dirname(name), 0o700)
+            os.chmod(name, 0o700)
+            if function in (os.unlink, os.rmdir):
+                function(name)
+            else:
+                shutil.rmtree(name, ignore_errors=True)
+        except OSError:
+            pass
+    shutil.rmtree(path, onexc=allow_and_retry)
+
+
+def tests_temp_dir():
+    """An empty folder for the temporary files of the tests, always the same
+    one for a checkout and a target folder: a run that failed or was killed
+    leaves its files there to look at, and the next run removes them. The
+    name is short, as a Unix socket's path may not be long."""
+    key = f"{ROOT}\n{os.path.abspath(os.environ.get('CARGO_TARGET_DIR') or 'target')}"
+    path = os.path.join(tempfile.gettempdir(),
+                        "irsync-" + hashlib.sha256(key.encode()).hexdigest()[:8])
+    remove_tree(path)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def refuse_leftovers(path):
+    """Fails when the tests, which passed, left temporary folders in path
+    (.tmp*, as the tempfile crate names them): they once filled a drive
+    (#1288). Removes path otherwise."""
+    left = sorted(n for n in os.listdir(path) if n.startswith(".tmp"))
+    if not left:
+        remove_tree(path)
+        return
+    err(f"ci.sh: the tests passed but left {len(left)} temporary folders in {path}:")
+    for name in left[:20]:
+        files = [os.path.relpath(os.path.join(d, f), path)
+                 for d, _, names in os.walk(os.path.join(path, name)) for f in names]
+        err(f"  {name}: {', '.join(sorted(files)[:3]) or 'no files'}")
+    err("Something still used them when the test removed them, or a folder in them has no access:"
+        " see crates/irsync-platform/src/testdir.rs")
+    raise Failed(1)
+
+
 def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -863,9 +912,14 @@ def job_check():
     netsim_bins = os.path.abspath(os.path.dirname(built_path("irsync")))
     # nextest runs each test in its own process, tests from all files side
     # by side, and kills a hung test (see .config/nextest.toml).
-    # --run-ignored all adds the slow netstress tests.
+    # --run-ignored all adds the slow netstress tests. The port locks stay in
+    # the folder every checkout shares, so runs side by side keep apart.
+    temp = tests_temp_dir()
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
-         "--run-ignored", "all", *target_args], env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins))
+         "--run-ignored", "all", *target_args],
+        env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins, TMPDIR=temp, TEMP=temp, TMP=temp,
+                 IRSYNC_TEST_PORTS_DIR=os.path.join(tempfile.gettempdir(), "irsync-test-ports")))
+    refuse_leftovers(temp)
     show_free_space()
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
@@ -967,14 +1021,14 @@ def first_line(path):
 
 
 def job_shell_scripts():
-    """Every tracked shell script: the ones named *.sh, and any other file
+    """Every tracked shell script: the ones named *.sh or *.bash, and any other file
     whose first line starts sh, bash or dash (the git hooks, test fixtures,
     the installer template). A deliberate exception is turned off on its own
     line, with the reason next to it."""
     listed = subprocess.run(["git", "ls-files", "-z"], stdout=subprocess.PIPE).stdout
     files = []
     for name in (os.fsdecode(n) for n in listed.split(b"\0") if n):
-        if name.endswith(".sh"):
+        if name.endswith((".sh", ".bash")):
             files.append(name)
         elif os.path.isfile(name) and not os.path.islink(name) and SHEBANG.search(first_line(name)):
             files.append(name)
@@ -1007,7 +1061,7 @@ def fuzz_target_triple():
 
 
 def job_web_app():
-    """The web admin's page, a workspace of its own in web/: formatting,
+    """The web admin panel, a workspace of its own in web/: formatting,
     clippy for the host (the tests) and for WebAssembly (the page), its
     tests, its dependencies against deny.toml (duplicate versions aside:
     Dioxus brings its own, and none of them reach the irsync binary), and
@@ -1440,6 +1494,9 @@ def windows_target():
 # archive holds in doc/book/ (ADR-0051).
 HTML_PAGES = ["doc/book/index.html", "doc/book/man/irsync.1.html",
               "doc/book/man/fileset.1.html", "doc/book/man/irsync.toml.5.html"]
+# Named in dist-workspace.toml, as dist's auto-includes is off. CHANGELOG.md
+# stays out: the release notes are written after the build (ADR-0075).
+DOC_FILES = ["README.md", "LICENSE"]
 
 
 def job_release_build_windows(target):
@@ -1457,10 +1514,13 @@ def job_release_build_windows(target):
         err(f"ci.sh: cannot read {path}: {e}")
         raise Failed(1)
     print("\n".join(sorted(names)), flush=True)
-    for name in ["irsync.exe", "fileset.exe", *HTML_PAGES]:
+    for name in ["irsync.exe", "fileset.exe", *DOC_FILES, *HTML_PAGES]:
         if name not in names:
             err(f"ci.sh: {name} is not in {path}")
             raise Failed(1)
+    if "CHANGELOG.md" in names:
+        err(f"ci.sh: {path} holds CHANGELOG.md, which is no part of the build")
+        raise Failed(1)
     # Windows has no man; the winget manifest links to the online book. dist
     # includes man/ in every archive, so it is there, but empty.
     pages = sorted(n for n in names if n.startswith("man/") and n != "man/")
@@ -1542,10 +1602,13 @@ def job_release_build():
     print("\n== the tarball holds both binaries, the man pages and the book", flush=True)
     contents = tar_list(target)
     man = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
-    for name in ["irsync", "fileset", *man, *HTML_PAGES]:
+    for name in ["irsync", "fileset", *DOC_FILES, *man, *HTML_PAGES]:
         if f"irsync-{target}/{name}" not in contents:
             err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
             raise Failed(1)
+    if f"irsync-{target}/CHANGELOG.md" in contents:
+        err("ci.sh: the tarball holds CHANGELOG.md, which is no part of the build")
+        raise Failed(1)
 
     # The pages as this runner's pandoc built them: its version differs
     # from runner to runner, and tools/ci.sh check does not run on all of
@@ -1683,12 +1746,25 @@ def job_release_build():
 FREEBSD_TARGETS = {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"}
 
 
+# The tests freebsd-build runs on a FAT32 volume, as a filter for cargo test:
+# the module crates/irsync-platform/src/dir_tests/fat.rs.
+FREEBSD_FAT_TESTS = "dir_tests::fat::"
+
+
 def job_freebsd_build():
     """The FreeBSD tarball, for this machine's CPU. dist cannot build on
     FreeBSD yet, so this runs the release build script itself and packs its
     two binaries the way dist would. GitHub runs it in freebsd.yml, which
-    prerelease-extra.yml calls (Tier 3, ADR-0043)."""
+    prerelease-extra.yml calls (Tier 3, ADR-0043).
+
+    FreeBSD is built, not tested, with one exception (#1304): what its
+    msdosfs driver answers, which irsync-platform has to know and no other
+    system can show. Where IRSYNC_TEST_FAT32 names a folder on a FAT32
+    volume, as freebsd-vm.sh sets it in the VM, the tests in
+    FREEBSD_FAT_TESTS run on it first, and a wrong answer stops the build."""
     target = FREEBSD_TARGETS[uname("-m")]
+    if os.environ.get("IRSYNC_TEST_FAT32"):
+        run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS])
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
     check_tarball(target)

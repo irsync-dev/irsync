@@ -3,7 +3,7 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Builds the web admin's page (ADR-0059) from web/ into
+"""Builds the web admin panel (ADR-0059) from web/ into
 crates/irsync-web/app/, which is checked in and compiled into irsync, so
 that a build of irsync needs neither dx nor Node.
 
@@ -166,7 +166,7 @@ def npm_tool(name):
 
 def stylesheet(out):
     """Compiles the stylesheet into out/assets, named by its contents so the
-    web admin may let browsers keep it, and links it from out/index.html."""
+    panel may let browsers keep it, and links it from out/index.html."""
     stamp = os.path.join(SITE, "node_modules", ".package-lock.json")
     lock = os.path.join(SITE, "package-lock.json")
     if not os.path.isfile(stamp) or os.path.getmtime(lock) > os.path.getmtime(stamp):

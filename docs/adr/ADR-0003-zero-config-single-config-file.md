@@ -623,7 +623,7 @@ described above matches the file of today.
   irsync had fallen back to `./irsync.toml` in the current directory. Now
   it runs on its defaults, and the commands that write the config refuse
   and ask for `--config PATH`.
-- Some defaults moved since the specs: `parallel` was 32 and is 128;
+- Some defaults moved since the specs: `parallel` was 32 and is 256;
   `reconnect` was written `24h` and is `1d`. The values are owned by
   [ADR-0024](ADR-0024-performance-and-durability-defaults.md) and
   [ADR-0012](ADR-0012-resume-reconnect-and-watchdogs.md).

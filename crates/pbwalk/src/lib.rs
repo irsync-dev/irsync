@@ -6,6 +6,7 @@
 pub const VERSION: &str = esh_version::git_version!();
 
 pub mod account;
+pub mod input;
 pub mod program;
 pub mod render;
 pub mod schema;
@@ -17,38 +18,44 @@ use std::io::{self, Write};
 use anyhow::{bail, Context as _};
 use prost_reflect::MessageDescriptor;
 
-pub use account::{raw, unwrap_envelope, Entry, Kind, Prefix};
+pub use account::{plain, raw, unwrap_envelope, Entry, Kind, Prefix};
 pub use clap::Parser;
+pub use input::Input;
 pub use schema::Schema;
 pub use walk::{own_bytes, walk, Field, Sizes, Value, MAX_DEPTH};
 
+use input::{Item, PlainReader, Stop};
 use render::Place;
 use totals::Totals;
+
+/// The type of a capture's packets when `--type` is not given.
+const CAPTURE_TYPE: &str = "irsync.capture.v1.Record";
 
 #[derive(clap::Parser, Debug, Clone)]
 #[command(
     name = "pbwalk",
     version = VERSION,
-    about = "List every field of a protobuf capture with its size"
+    about = "List every field of protobuf messages with its size"
 )]
 pub struct Args {
-    /// The capture file (pcapng, exported PDUs).
+    /// The file to read; --input says what it holds.
     pub file: std::path::PathBuf,
+    /// What the file holds.
+    #[arg(long, value_enum, default_value = "capture")]
+    pub input: Input,
     /// The directory with the .proto files that define the messages: every
     /// .proto under DIR is loaded. Required; may be given more than once.
     #[arg(long = "proto-path", value_name = "DIR")]
     pub proto_path: Vec<std::path::PathBuf>,
-    /// The type of each packet.
-    #[arg(
-        long = "type",
-        value_name = "NAME",
-        default_value = "irsync.capture.v1.Record"
-    )]
-    pub type_name: String,
+    /// The full name of the message type, such as my.package.Order. For a
+    /// capture, the type of each packet: irsync.capture.v1.Record when not
+    /// given.
+    #[arg(long = "type", value_name = "NAME")]
+    pub type_name: Option<String>,
     /// Show each packet as it is in the file, wrapper included.
     #[arg(long)]
     pub no_unwrap: bool,
-    /// How a message is framed on the wire.
+    /// How a message in a capture is framed on the wire.
     #[arg(long, value_enum, default_value = "varint")]
     pub prefix: Prefix,
     /// Only records whose wrapper field F prints as V; may be given more
@@ -87,7 +94,7 @@ pub struct Args {
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Summary {
-    /// Packets read from the file.
+    /// Packets read from the file; messages when it is not a capture.
     pub packets: u64,
     /// Wire messages (or, with `--no-unwrap`, packets) that were picked:
     /// that passed `--where`, `--message` and `--message-type`.
@@ -105,10 +112,10 @@ pub struct Summary {
     pub stopped: Option<String>,
 }
 
-/// Reads the capture from `input`, with the message definitions under
-/// `--proto-path`, and writes the listing and totals to `out`. Err for anything that stops the run before a packet is read (bad
-/// arguments, bad protos, not a capture). A closed `out` ends the run
-/// quietly with Ok.
+/// Reads the file from `input`, with the message definitions under
+/// `--proto-path`, and writes the listing and totals to `out`. Err for
+/// anything that stops the run before a message is read (bad arguments, bad
+/// protos, not a capture). A closed `out` ends the run quietly with Ok.
 pub fn run(
     args: &Args,
     input: impl std::io::Read,
@@ -117,7 +124,7 @@ pub fn run(
     if args.proto_path.is_empty() {
         bail!(
             "no message definitions: pass --proto-path DIR, the directory with \
-             the .proto files of the messages in the capture"
+             the .proto files of the messages"
         );
     }
     run_with(&Schema::from_dirs(&args.proto_path)?, args, input, out)
@@ -131,7 +138,10 @@ pub fn run_with(
     input: impl std::io::Read,
     out: &mut impl std::io::Write,
 ) -> anyhow::Result<Summary> {
-    let wrapper = schema.message(&args.type_name)?;
+    if args.input != Input::Capture {
+        return run_plain(schema, args, input, out);
+    }
+    let wrapper = schema.message(args.type_name.as_deref().unwrap_or(CAPTURE_TYPE))?;
     if args.no_unwrap
         && !(args.filters.is_empty() && args.group_by.is_empty() && args.message_types.is_empty())
     {
@@ -159,22 +169,53 @@ pub fn run_with(
     let reader = match pbcap::Reader::new(input) {
         Ok(reader) => reader,
         Err(pbcap::Error::Truncated) => {
-            bail!("not a capture: the file ends before its first interface block")
+            bail!("not a capture: the file ends before its first interface block; {PASS_INPUT}")
         }
+        Err(e @ pbcap::Error::Malformed(_)) => bail!("{e}; {PASS_INPUT}"),
         Err(e) => return Err(e.into()),
     };
 
-    let mut summary = Summary::default();
     let pass = Pass {
         args,
         wrapper: &wrapper,
         filters: &filters,
     };
-    match pass.run(reader, out, &mut summary) {
-        Ok(()) => Ok(summary),
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(summary),
-        Err(e) => Err(anyhow::Error::new(e).context("cannot write the output")),
+    pass.finish(input::packets(reader), out)
+}
+
+/// What to do about a file that is not a capture.
+const PASS_INPUT: &str = "for plain protobuf data, pass --input message or --input stream";
+
+/// [`run_with`] for a file that is not a capture.
+fn run_plain(
+    schema: &Schema,
+    args: &Args,
+    input: impl std::io::Read,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<Summary> {
+    for (given, option) in [
+        (!args.filters.is_empty(), "--where"),
+        (!args.group_by.is_empty(), "--group-by"),
+        (!args.message_types.is_empty(), "--message-type"),
+        (args.no_unwrap, "--no-unwrap"),
+    ] {
+        if given {
+            bail!("{option} works on captures only; drop it, or pass --input capture");
+        }
     }
+    let prefixed = args.input == Input::Stream;
+    if prefixed && args.prefix == Prefix::None {
+        bail!("--input stream needs the length prefixes; drop --prefix none");
+    }
+    let Some(name) = &args.type_name else {
+        bail!("no message type: pass --type NAME, such as my.package.Order");
+    };
+    let pass = Pass {
+        args,
+        wrapper: &schema.message(name)?,
+        filters: &[],
+    };
+    pass.finish(PlainReader::new(input, prefixed), out)
 }
 
 /// Fails unless `name` is a wrapper field the header lists, naming those
@@ -241,17 +282,33 @@ fn matches(printed: &str, want: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('(') && rest.ends_with(')'))
 }
 
-/// One pass over the capture.
+/// One pass over the file.
 struct Pass<'a> {
     args: &'a Args,
+    /// The type of each packet; of each message when the file is not a
+    /// capture.
     wrapper: &'a MessageDescriptor,
     filters: &'a [(&'a str, &'a str)],
 }
 
 impl Pass<'_> {
-    fn run<R: io::Read>(
+    /// The whole pass. A closed `out` is not an error.
+    fn finish(
         &self,
-        reader: pbcap::Reader<R>,
+        items: impl Iterator<Item = Result<Item, Stop>>,
+        out: &mut impl Write,
+    ) -> anyhow::Result<Summary> {
+        let mut summary = Summary::default();
+        match self.run(items, out, &mut summary) {
+            Ok(()) => Ok(summary),
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(summary),
+            Err(e) => Err(anyhow::Error::new(e).context("cannot write the output")),
+        }
+    }
+
+    fn run(
+        &self,
+        items: impl Iterator<Item = Result<Item, Stop>>,
         out: &mut impl Write,
         summary: &mut Summary,
     ) -> io::Result<()> {
@@ -260,33 +317,48 @@ impl Pass<'_> {
             .args
             .top
             .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-        let mut totals = Totals::new(&self.args.group_by, self.wrapper, top);
+        let capture = self.args.input == Input::Capture;
+        let mut totals = if capture {
+            Totals::new(&self.args.group_by, self.wrapper, top)
+        } else {
+            Totals::plain(top)
+        };
         let mut first_ts = None;
         // Whether anything came before the totals.
         let mut listed = false;
-        for packet in reader {
-            let packet = match packet {
-                Ok(packet) => packet,
-                Err(e) => {
-                    match e {
-                        pbcap::Error::Truncated => summary.truncated = true,
-                        _ => summary.stopped = Some(e.to_string()),
+        for item in items {
+            let item = match item {
+                Ok(item) => item,
+                Err(Stop { truncated, why }) => {
+                    let read = if capture {
+                        format!("{} packets", render::grouped(summary.packets))
+                    } else {
+                        render::plural(summary.packets, "message", "messages")
+                    };
+                    let text = format!("! stopped reading after {read}: {why}");
+                    if truncated {
+                        summary.truncated = true;
+                    } else {
+                        summary.stopped = Some(why);
                     }
-                    let text = format!(
-                        "! stopped reading after {} packets: {e}",
-                        render::grouped(summary.packets)
-                    );
                     render::line(out, self.args.canonical_hex_dump, &[], &text)?;
                     listed = true;
                     break;
                 }
             };
             summary.packets += 1;
-            let first = *first_ts.get_or_insert(packet.ts_micros);
-            let entry = if self.args.no_unwrap {
-                raw(self.wrapper, &packet.body)
-            } else {
-                unwrap_envelope(self.wrapper, &packet.body, self.args.prefix)
+            let (entry, packet) = match &item {
+                Item::Plain { prefix, body } => (plain(self.wrapper, body, *prefix), None),
+                Item::Packet(packet) => {
+                    let first = *first_ts.get_or_insert(packet.ts_micros);
+                    let micros = i128::from(packet.ts_micros) - i128::from(first);
+                    let entry = if self.args.no_unwrap {
+                        raw(self.wrapper, &packet.body)
+                    } else {
+                        unwrap_envelope(self.wrapper, &packet.body, self.args.prefix)
+                    };
+                    (entry, Some((micros, packet)))
+                }
             };
             if !self.passes(&entry, summary.packets) {
                 continue;
@@ -302,8 +374,7 @@ impl Pass<'_> {
             if !self.args.totals_only {
                 let place = Place {
                     number: summary.packets,
-                    micros: i128::from(packet.ts_micros) - i128::from(first),
-                    packet: &packet,
+                    packet,
                 };
                 let listing = render::Listing {
                     full: self.args.full,

@@ -67,13 +67,13 @@ fn session(id: u8, path: &str, age_days: i64) -> SessionRow {
 }
 
 struct Fixture {
-    _state: tempfile::TempDir,
     root: tempfile::TempDir,
     ix: irsync_engine::index::IndexHandle,
+    _state: irsync_engine::platform::testdir::TestDir,
 }
 
 fn fixture() -> Fixture {
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     let ix = Index::open(state.path(), root.path())
         .unwrap()
@@ -302,7 +302,7 @@ async fn gc_continues_after_one_removal_failure() {
 #[tokio::test]
 async fn gc_keeps_part_referenced_by_export_relative_plan() {
     for (plan_path, kept) in [("b/x", true), ("c/x", false)] {
-        let state = tempfile::tempdir().unwrap();
+        let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let root = tempfile::tempdir().unwrap();
         let ix = Index::open(state.path(), root.path())
             .unwrap()
@@ -553,7 +553,7 @@ async fn gc_prunes_entries_of_files_gone_or_replaced() {
 async fn gc_keeps_entries_when_the_root_holds_no_files() {
     // An empty root may be a mount point whose filesystem is not mounted:
     // its files are not gone, so the index keeps them.
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     let r = root.path();
     let ix = Index::open(state.path(), r).unwrap().into_handle();
@@ -699,6 +699,30 @@ fn irsync_gc_exits_23_after_an_error() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(23), "{err}");
     assert!(err.contains(".irsync.stuck.part"), "{err}");
+}
+
+/// A nested root written another way than the tree lists it is still
+/// found, under the names the GC's walk meets: in another case on
+/// Windows, through a symlink on Unix.
+#[test]
+fn a_nested_root_is_found_whatever_its_spelling() {
+    use irsync_engine::gc::nested_roots;
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    std::fs::create_dir_all(r.join("Photos/Sub")).unwrap();
+    #[cfg(windows)]
+    let other = {
+        let upper = r.to_str().unwrap().to_uppercase();
+        assert_ne!(upper, r.to_str().unwrap());
+        std::path::PathBuf::from(upper).join("photos").join("SUB")
+    };
+    #[cfg(unix)]
+    let other = {
+        symlink(&r.join("Photos"), &r.join("link")).unwrap();
+        r.join("link/Sub")
+    };
+    let skip = nested_roots(r, [other.as_path()]);
+    assert!(skip.contains(&rel("Photos/Sub")), "{skip:?}");
 }
 
 /// An export whose tree holds another export's root (the home, exported

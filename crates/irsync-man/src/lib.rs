@@ -15,6 +15,8 @@
 //! `explorer.exe`, `xdg-open`, `open`) and makes no system call of its
 //! own.
 
+#![deny(unsafe_code)]
+
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};

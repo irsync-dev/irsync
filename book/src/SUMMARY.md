@@ -9,13 +9,16 @@
 # How-to guides
 
 - [Troubleshoot a first sync](how-to/troubleshooting.md)
+- [Send a shoot home from the road](how-to/send-a-shoot-home.md)
 - [Run the daemon](how-to/run-the-daemon.md)
 - [Run the daemon in a container](how-to/run-in-a-container.md)
 - [Pair with a server over ssh](how-to/pair.md)
 - [Pair a new device with a code](how-to/pair-with-a-code.md)
 - [Change exports and settings](how-to/change-exports.md)
 - [Manage a server from your client](how-to/remote-admin.md)
+- [Manage a server with the web admin panel](how-to/web-admin-panel.md)
 - [Connect directly or through a relay](how-to/direct-and-relay.md)
+- [Run your own relay](how-to/run-your-own-relay.md)
 - [Seed the index](how-to/seed-the-index.md)
 - [Clean up state](how-to/clean-up.md)
 - [Watch a transfer with telemetry](how-to/telemetry.md)
@@ -34,12 +37,15 @@
 
 # Explanation
 
+- [irsync or rsync?](explanation/irsync-or-rsync.md)
 - [How we verify irsync's correctness](explanation/correctness.md)
+- [How irsync is built](explanation/how-irsync-is-built.md)
 - [Sessions and resume](explanation/sessions-and-resume.md)
 - [Security](explanation/security.md)
 - [Identity and trust](explanation/identity-and-trust.md)
 - [Threat model](explanation/threat-model.md)
 - [Connections](explanation/connections.md)
+- [Which outside servers irsync contacts](explanation/outside-servers.md)
 - [Networking](explanation/networking.md)
 - [How a transfer moves through its states](explanation/state-machines.md)
 - [The transfer algorithm](explanation/transfer-algorithm.md)

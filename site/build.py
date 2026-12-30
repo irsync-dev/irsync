@@ -3,8 +3,8 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Build the site: the pages (/, /fileset/, /filegen/ and the 404 page), and
-the book once per release channel: /book/ (the main version), /stable/,
+"""Build the site: its own pages (site/irsync.org/, built with Zola), and the
+book once per release channel: /book/ (the main version), /stable/,
 /beta/, /alpha/ and /dev/ (this working tree). See "The books" in
 book/src/contributing/website.md. The page of dist.irsync.org goes next to
 it, into OUT-dist/CHANNEL/; with --dist, the build makes only that.
@@ -14,9 +14,11 @@ OUT defaults to target/site and must be under target/: it is emptied first.
 The version switcher links each book on the site that serves it: Dev on
 dev.irsync.org, the others on irsync.org (site/tools/switcher.py). With
 --local, for site/serve.sh, it links inside the build instead;
-site/tools/check.py refuses such a build, so do not deploy one.
+site/tools/check.py refuses such a build, so do not deploy one. With --drafts,
+unfinished posts and pages show too, and that build cannot be deployed either.
 """
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -28,7 +30,10 @@ SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
 sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
-import parts  # noqa: E402
+import draw_blocks  # noqa: E402
+import pages  # noqa: E402
+import posts  # noqa: E402
+import versions  # noqa: E402
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
 # and the release versions, Atkinson Hyperlegible Next for running text,
@@ -106,6 +111,13 @@ def stylesheet(out):
 def fonts(out):
     """OUT/fonts/: the web fonts and their licences."""
     fontsource = os.path.join(SITE, "node_modules", "@fontsource")
+    # The charts' labels are measured in copies of these fonts.
+    with open(os.path.join(SITE, "chart-fonts", "SOURCES"), encoding="utf-8") as f:
+        for want, src in (line.split() for line in f):
+            with open(os.path.join(fontsource, src), "rb") as font:
+                if hashlib.sha256(font.read()).hexdigest() != want:
+                    raise Fail(f"site/build.sh: site/chart-fonts/ was made from another version of {src}; "
+                               "run site/tools/chart-fonts.sh and commit what it writes")
     os.makedirs(os.path.join(out, "fonts"))
     for font in FONTS:
         shutil.copy(os.path.join(fontsource, font), os.path.join(out, "fonts"))
@@ -127,11 +139,12 @@ def tokens():
 
 def build_dist(out):
     """The page of dist.irsync.org into OUT/CHANNEL/, once per channel, each
-    with its stylesheet, fonts and icon (site/tools/dist_page.py). No books:
-    the release builds this alone, without mdbook."""
+    with its stylesheet, fonts and icon (site/tools/pages.py). No books: the
+    release builds this alone, without mdbook, d2 or the git history."""
+    zola = book_tools.check_zola(ROOT)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    tool("dist_page.py", os.path.join(SITE, "dist"), os.path.join(SITE, "parts"), out)
+    pages.build_dist(ROOT, zola, out)
     shared = os.path.join(out, ".shared")
     os.makedirs(shared)
     stylesheet(shared)
@@ -145,12 +158,12 @@ def build_dist(out):
     shutil.rmtree(shared)
 
 
-def build(out, local):
-    try:
-        mdbook = book_tools.check_mdbook(ROOT)
-        book_tools.check_d2(ROOT)
-    except book_tools.ToolError as e:
-        raise Fail(f"site/build.sh: {e}") from None
+def build(out, local, drafts=False):
+    zola = book_tools.check_zola(ROOT)
+    mdbook = book_tools.check_mdbook(ROOT)
+    d2 = book_tools.check_d2(ROOT)
+    vl_convert = book_tools.check_vl_convert(ROOT)
+    charts = draw_blocks.Drawer(ROOT, vl_convert)
 
     tokens()
 
@@ -164,11 +177,11 @@ def build(out, local):
     # theme, and the pages of its version's commit (of this working tree for
     # VERSION -), which label_book.py labels with the version. Nothing under
     # book/ is changed.
-    versions = os.path.join(out, "VERSIONS")
-    with open(versions, "w") as f:
+    listed = os.path.join(out, "VERSIONS")
+    with open(listed, "w") as f:
         tool("versions.py", "books", ROOT, stdout=f)
     books = os.path.join(ROOT, "target", "site-books")
-    with open(versions) as f:
+    with open(listed) as f:
         lines = [line.split() for line in f if line.strip()]
     for path, version, commit, state in lines:
         work = os.path.join(books, path)
@@ -195,6 +208,11 @@ def build(out, local):
         # Each diagram at its natural width, not stretched to the text's,
         # and without the fonts d2 put in it, which the book never uses.
         tool("tidy_diagrams.py", os.path.join(out, path))
+        # The charts. mdbook-d2 has drawn the diagrams.
+        try:
+            draw_blocks.draw_pages(os.path.join(out, path), charts)
+        except draw_blocks.DrawError as e:
+            raise Fail(f"site/build.sh: {path}/{e}") from None
 
     # The files served next to the pages, and install.sh. Everything else in
     # site/ (the tools, the sources, the scripts, the deploy settings) stays
@@ -202,15 +220,9 @@ def build(out, local):
     for name in ("robots.txt", "_headers", "_redirects", "install.sh", "install.ps1",
                  "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
-    # The pages: each of site/pages/ with the shared parts of site/parts/ put
-    # in (parts.py), then the release versions from git written in, the
-    # regions each page has (PAGES in versions.py).
-    tool("parts.py", os.path.join(SITE, "pages"), os.path.join(SITE, "parts"), "/", out)
-    for name in sorted(os.listdir(os.path.join(SITE, "pages"))):
-        if not name.endswith(".html"):
-            continue
-        page = os.path.join(out, parts.out_path(name))
-        tool("versions.py", "render", "--page", name, ROOT, page, page)
+    # The site's own pages, with the release versions from git.
+    pages.build_site(ROOT, zola, versions.pick(versions.from_git(ROOT)), out,
+                     draw_blocks.Drawer(ROOT, vl_convert, d2), drafts)
 
     # The version switcher in every book's top bar and in the header of the
     # site's own pages.
@@ -236,6 +248,8 @@ def main(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--local", action="store_true",
                    help="link the version switcher inside the build (for site/serve.sh)")
+    p.add_argument("--drafts", action="store_true",
+                   help="show unfinished posts and pages too (for site/serve.sh)")
     p.add_argument("--dist", action="store_true",
                    help="build only the page of dist.irsync.org, once per channel "
                         "(OUT defaults to target/site-dist)")
@@ -243,11 +257,13 @@ def main(argv):
     a = p.parse_args(argv)
     try:
         if a.dist:
+            book_tools.check_zola(ROOT)
             tokens()
             build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
         else:
-            build(out_dir(a.out), a.local)
-    except (Fail, OSError) as e:
+            build(out_dir(a.out), a.local, a.drafts)
+    except (Fail, OSError, book_tools.ToolError, pages.PagesError, versions.VersionsError,
+            draw_blocks.DrawError, posts.PostError) as e:
         print(e if isinstance(e, Fail) else f"site/build.sh: {e}", file=sys.stderr)
         return 1
     return 0

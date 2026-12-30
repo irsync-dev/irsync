@@ -44,8 +44,8 @@ browse_roots = ["~/shares", "~/more"]
 otlp_endpoint = "http://collector.lan:4317/"
 otlp_protocol = "http"
 
-[web_admin]
-identity = "~/keys/web_admin"
+[panel]
+identity = "~/keys/panel"
 listen = "127.0.0.1:9443"
 tls = false
 cert = "~/keys/web.pem"

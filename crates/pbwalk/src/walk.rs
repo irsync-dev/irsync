@@ -279,7 +279,7 @@ fn read_scalar(kind: &Kind, bytes: &[u8]) -> Option<(String, usize)> {
 
 /// A varint from the start of `bytes` and the bytes it takes: at most 10,
 /// and a value that fits in 64 bits.
-fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
+pub(crate) fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
     let mut value = 0u64;
     for (i, &b) in bytes.iter().take(10).enumerate() {
         if i == 9 && b > 1 {
@@ -404,6 +404,8 @@ mod tests {
                     peak: 96,
                     dropped: Some(0),
                 }),
+                deleted_here: 4,
+                counts: None,
             }),
             sender_frame::Msg::ChunkListStart(v1::ChunkListStart {
                 file_id: 4,
@@ -473,6 +475,7 @@ mod tests {
                 status: 2,
                 message: "bad".into(),
                 matched: 10,
+                in_place: true,
             }),
             receiver_frame::Msg::Done(v1::SessionDone {
                 files_placed: 1,
@@ -508,6 +511,17 @@ mod tests {
                     percent: 12,
                     peak: 96,
                     dropped: Some(0),
+                }),
+                deleted_here: 4,
+                counts: Some(v1::SessionCounts {
+                    listed: Some(v1::ListTotals {
+                        reg: 6,
+                        dir: 1,
+                        ..Default::default()
+                    }),
+                    skipped: 2,
+                    created: 3,
+                    transferred: 4,
                 }),
             }),
             receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
@@ -700,6 +714,7 @@ mod tests {
                             })),
                         },
                     ],
+                    unchanged_list: None,
                 }
                 .encode_to_vec(),
             ),

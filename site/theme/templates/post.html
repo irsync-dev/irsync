@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{# A post of the blog. site/tools/posts.py holds each to its settings. #}
+{% block feed %}{% include "parts/feed-link.html" %}{% endblock %}
+{% block main %}<main class="max-w-[46em] pt-4 pb-10 sm:pt-6">
+      <article>
+        <h1 id="headline" class="text-display">{{ page.title }}</h1>
+        <p class="mt-3 text-small text-muted"><time datetime="{{ page.date | date(format="%Y-%m-%d") }}">{{ page.date | date(format="%-d %b %Y") }}</time> · {% for author in page.authors %}{% if not loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{{ author }}{% endfor %}{% if page.updated %} · Updated <time datetime="{{ page.updated | date(format="%Y-%m-%d") }}">{{ page.updated | date(format="%-d %b %Y") }}</time>{% endif %}{% if page.draft %} · draft{% endif %}</p>
+        {% if page.extra.written_for is defined %}<p class="mt-5 border-l-2 border-base-300 py-1 pl-4 text-small" role="note">
+          Written for irsync {{ page.extra.written_for }}. Some of its commands
+          have changed since: see
+          <a href="/book/reference/command-line">Command line</a>.
+        </p>
+        {% endif %}<div class="text">{{ page.content | safe }}</div>
+      </article>
+      <p class="mt-10"><a href="{{ config.extra.root }}blog/">All posts</a></p>
+    </main>{% endblock %}
+{% block scripts %}{% include "parts/switcher-script.html" %}
+
+    {% include "parts/copy-script.html" %}{% endblock %}

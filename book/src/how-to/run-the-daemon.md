@@ -62,8 +62,9 @@ binary and of the server's config file, so the service finds the same
 config as `setup` did. On macOS it adds `--log-file`; see
 [Read its logs](#read-its-logs).
 
-After an upgrade, run `irsync setup` again: it keeps the daemon and restarts
-it on the new build. `irsync setup --daemon=no` stops the daemon and removes
+`irsync update` and the install script restart the daemon on the new build.
+After an upgrade by other means, run `irsync setup` again: it keeps the
+daemon and restarts it. `irsync setup --daemon=no` stops the daemon and removes
 the file; the keys stay.
 
 irsync never changes a service file it did not write. If such a file starts

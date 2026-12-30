@@ -79,7 +79,7 @@ use irsync_engine::fs::paths::RelPath;
 use irsync_engine::options::DeleteMode;
 use irsync_engine::plan::DELETING;
 use irsync_engine::session::reconnect::ConnState;
-use irsync_engine::session::{Event, Outcome, Party};
+use irsync_engine::session::{Event, Outcome, Party, Shown};
 use render::{render, Geometry};
 use screen::{Screen, WriterTerm};
 use state::Live;
@@ -111,6 +111,9 @@ pub struct Reporter {
     /// is printed by its path alone, a directory with a trailing `/`, and
     /// the transfer trailer is left out.
     listing: bool,
+    /// The name this session's paths are shown under (`Event::Named`):
+    /// empty for none.
+    named: Shown,
     /// Events lost because this reporter lagged.
     lagged: u64,
     last_draw: Option<Instant>,
@@ -150,6 +153,12 @@ pub(super) fn commas(n: u64) -> String {
 }
 
 pub use irsync_engine::fs::paths::{escape_path, escape_text};
+
+/// Whether an itemize code is a directory's: `d` as its second letter, as
+/// in `cd+++++++++`, but not rsync's `*deleting`, which names no kind.
+fn is_dir_code(code: &str) -> bool {
+    !code.starts_with('*') && code.as_bytes().get(1) == Some(&b'd')
+}
 
 /// A path as shown in a line: `./` for the session root.
 pub(super) fn shown(p: &RelPath) -> String {
@@ -224,10 +233,31 @@ impl Reporter {
             itemize,
             dry_run,
             listing: false,
+            named: Shown::AsTheyAre,
             lagged: 0,
             last_draw: None,
             server_name: "the server".to_string(),
             warned_buffers: [false; 2],
+        }
+    }
+
+    /// `p` as a line shows it, by rsync's names (`Shown`): under the
+    /// source directory's name (`lisbon/IMG_0412.jpg`, the root as
+    /// `lisbon/`), or a single file by the source's name; except in a
+    /// listing, which shows what the listed directory holds.
+    fn path(&self, p: &RelPath) -> String {
+        match &self.named {
+            _ if self.listing => shown(p),
+            Shown::AsTheyAre => shown(p),
+            Shown::Under(name) => {
+                let mut full = name.clone();
+                full.push(b'/');
+                full.extend_from_slice(p.as_bytes());
+                escape_path(&full)
+            }
+            // The session's one path below its root is the file.
+            Shown::File(name) if !p.as_bytes().is_empty() => escape_path(name),
+            Shown::File(_) => shown(p),
         }
     }
 
@@ -351,9 +381,11 @@ impl Reporter {
         match ev {
             Event::FileDone(p, _) | Event::WouldTransfer(p) => {
                 if self.verbosity >= 1 && !self.itemize && !self.listing {
-                    self.line(&shown(&p));
+                    self.line(&self.path(&p));
                 }
             }
+            Event::SessionStart { .. } => self.named = Shown::AsTheyAre,
+            Event::Named(name) => self.named = name,
             Event::Conn(_) => self.draw(true),
             Event::SessionEnd(s) => {
                 if self.verbosity >= 2 {
@@ -365,11 +397,11 @@ impl Reporter {
             }
             Event::Deleted(p) => {
                 if self.verbosity >= 1 && !self.itemize {
-                    self.line(&format!("deleting {}", shown(&p)));
+                    self.line(&format!("deleting {}", self.path(&p)));
                 }
             }
             Event::WouldDelete(p) => {
-                let path = shown(&p);
+                let path = self.path(&p);
                 if self.itemize {
                     self.line(&format!("{DELETING} {path}"));
                 } else if self.verbosity >= 1 {
@@ -379,12 +411,12 @@ impl Reporter {
             Event::WouldLink(p, target) => {
                 // As rsync's `-n -v` and its listing show a link.
                 if self.listing || (self.verbosity >= 1 && !self.itemize) {
-                    self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
+                    self.line(&format!("{} -> {}", self.path(&p), escape_path(&target)));
                 }
             }
             Event::Linked(p, target) => {
                 if self.verbosity >= 1 && !self.itemize && !self.listing {
-                    self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
+                    self.line(&format!("{} -> {}", self.path(&p), escape_path(&target)));
                 }
             }
             Event::Itemized(p, code) => {
@@ -392,28 +424,31 @@ impl Reporter {
                     // The root is the listed directory itself; a symlink
                     // is listed with its target, by `WouldLink`.
                     if !p.as_bytes().is_empty() && code.as_bytes().get(1) != Some(&b'L') {
-                        let slash = if code.as_bytes().get(1) == Some(&b'd') {
-                            "/"
-                        } else {
-                            ""
-                        };
+                        let slash = if is_dir_code(&code) { "/" } else { "" };
                         self.line(&format!("{}{slash}", shown(&p)));
                     }
                 } else if self.itemize {
-                    // The code comes from the receiver on a push.
-                    self.line(&format!("{} {}", escape_text(&code), shown(&p)));
-                } else if self.verbosity >= 1 && code.as_bytes().get(1) == Some(&b'd') {
+                    // The code comes from the receiver on a push. A
+                    // directory ends in a slash, as in rsync's `-i`.
+                    let path = self.path(&p);
+                    let slash = if is_dir_code(&code) && !path.ends_with('/') {
+                        "/"
+                    } else {
+                        ""
+                    };
+                    self.line(&format!("{} {path}{slash}", escape_text(&code)));
+                } else if self.verbosity >= 1 && is_dir_code(&code) {
                     // As rsync's `-v`: a directory the receiver creates or
                     // whose attributes it changes, with a slash (the root
-                    // is `./`).
-                    let path = shown(&p);
+                    // is `./`, or the name it is shown under).
+                    let path = self.path(&p);
                     let slash = if path.ends_with('/') { "" } else { "/" };
                     self.line(&format!("{path}{slash}"));
                 }
             }
             Event::Hardlinked(p, target) => {
                 if self.verbosity >= 1 && !self.itemize {
-                    self.line(&format!("{} => {}", shown(&p), shown(&target)));
+                    self.line(&format!("{} => {}", self.path(&p), self.path(&target)));
                 }
             }
             Event::Bytes(_)
@@ -426,13 +461,13 @@ impl Reporter {
             | Event::FileBytes(..)
             | Event::FileMatched(..)
             | Event::FileSent(_)
+            | Event::FileInPlace(_)
             | Event::Skipped(..)
             | Event::PeerSkipped(_)
             | Event::Settled(_)
             | Event::PlacedBefore(_)
             | Event::Delete { .. }
-            | Event::UdpBuffers { .. }
-            | Event::SessionStart { .. } => {}
+            | Event::UdpBuffers { .. } => {}
             // On a terminal with the block, the block's `errors` section
             // shows it and main lists every failure once the block is gone.
             Event::Failed(p, msg) => {

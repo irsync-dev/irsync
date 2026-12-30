@@ -39,7 +39,7 @@ Every table, with the defaults except where marked:
 
     [defaults]                   # this machine as a client
     identity = "~/.config/irsync/id_ed25519"
-    parallel = 128
+    parallel = 256
     reconnect = "1d"
     dial_retries = 4
     ssh_install = true           # false: copy nothing to the server
@@ -79,12 +79,12 @@ Every table, with the defaults except where marked:
     otlp_endpoint = "http://localhost:4318"  # no default: off
     otlp_protocol = "http"       # or "grpc"
 
-    [web_admin]
-    identity = "~/.config/irsync/web_admin_ed25519"
+    [panel]
+    identity = "~/.config/irsync/panel_ed25519"
     listen = "0.0.0.0:8443"
     tls = true                   # false: plain HTTP, loopback only
-    cert = "~/.config/irsync/web_admin_cert.pem"
-    cert_key = "~/.config/irsync/web_admin_cert_key.pem"
+    cert = "~/.config/irsync/panel_cert.pem"
+    cert_key = "~/.config/irsync/panel_cert_key.pem"
 
     # One [servers.NAME] table per machine this one connects to.
     [servers.myserver]
@@ -215,7 +215,7 @@ identity
 
 parallel
 
-  Default: 128. Data streams a push keeps open at once; at least 1. Flag:
+  Default: 256. Data streams a push sends on at once; at least 1. Flag:
   --parallel.
 
 reconnect
@@ -229,8 +229,10 @@ dial_retries
   waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives
   up; 0 gives up on the first failure. reconnect applies only once the server
   has answered. A server irsync pair saved is dialled once when no
-  dial_retries is set: not here, not in its table and not by the flag. Flag:
-  --dial-retries.
+  dial_retries is set: not here, not in its table and not by the flag. Each
+  try waits at most 15 seconds for such a server, and at most 10 when the
+  client looks for the daemon only on a relay of your own (DHT and DNS lookups
+  off). Flag: --dial-retries.
 
 ssh_install
 
@@ -244,8 +246,9 @@ relay
   connect, and a sync runs only over a direct path; transfer lets syncs also
   run over n0's relays; disabled uses no relay (the lookups stay on); a URL is
   a relay of your own, and syncs may use it, but a sync that would land on
-  n0's relay is still stopped. default was renamed and is refused. Flag:
-  --relay.
+  n0's relay is still stopped. The client also looks for the daemon on that
+  relay, so with the same relay on both sides no lookup is needed. default was
+  renamed and is refused. Flag: --relay.
 
 direct_timeout
 
@@ -375,8 +378,8 @@ pq_key_exchange
 
 parallel
 
-  Default: [defaults]'s. Data streams a push to this server keeps open at
-  once; at least 1.
+  Default: [defaults]'s. Data streams a push to this server sends on at once;
+  at least 1.
 
 reconnect
 
@@ -570,10 +573,13 @@ log_size
 browse_roots
 
   Default: ["~"]. The folders that irsync remote SERVER folders, the folder
-  picker of the web admin, may look into: each absolute, or ~ and what follows
-  it, the daemon account's home. Folders under them, links followed, and
-  nothing else. An empty list turns the picker off. It never shows irsync's
-  own folders, a folder that holds them, or anything in the state directory.
+  picker of the web admin panel, may look into: each absolute, or ~ and what
+  follows it, the daemon account's home. Folders under them, links followed,
+  and nothing else. An empty list turns the picker off. It never shows
+  irsync's own folders, a folder that holds them, or anything in the state
+  directory. In a container (IRSYNC_CONTAINER=1) without this key, the picker
+  starts at the folders mounted from outside instead, and shows only folders
+  on them.
 
 Do not run it as root:
 https://irsync.org/book/how-to/run-the-daemon#do-not-run-it-as-root
@@ -601,22 +607,22 @@ of every connection. Every irsync from this version on prefers ChaCha20 to it.
 An older client gets AES-128 from a daemon set to chacha20: still secure, but
 not faster.
 
-WEB ADMIN
+WEB ADMIN PANEL
 
-[web_admin] is for the web admin of this machine's daemon, which
-irsync setup --web-admin=yes sets up.
+[panel] is for the web admin panel of this machine's daemon, which
+irsync setup --panel=yes sets up.
 
 identity
 
-  Default: ~/.config/irsync/web_admin_ed25519. The web admin's private key.
-  irsync setup --web-admin=yes or irsync id add web-admin makes it. The daemon
-  knows it as the client web-admin, with admin = "rw". Its folder is one of
-  irsync's own: no export may hold it. The password hash, web_admin_password,
-  sits beside it.
+  Default: ~/.config/irsync/panel_ed25519. The web admin panel's private key.
+  irsync setup --panel=yes or irsync id add panel makes it. The daemon knows
+  it as the client panel, with admin = "rw". Its folder is one of irsync's
+  own: no export may hold it. The password hash, panel_password, sits beside
+  it.
 
 listen
 
-  Default: 0.0.0.0:8443. Where irsync web-admin serves the page: IP:PORT, or a
+  Default: 0.0.0.0:8443. Where irsync panel serves the panel: IP:PORT, or a
   port on every address.
 
 tls
@@ -626,16 +632,16 @@ tls
 
 cert
 
-  Default: ~/.config/irsync/web_admin_cert.pem. The page's certificate, PEM,
-  the full chain. irsync setup --web-admin=yes makes a self-signed one when
-  there is none, good for 820 days, and the web admin makes it again 30 days
+  Default: ~/.config/irsync/panel_cert.pem. The panel's certificate, PEM, the
+  full chain. irsync setup --panel=yes makes a self-signed one when there is
+  none, good for 820 days, and the web admin panel makes it again 30 days
   before it runs out. Name a certificate of your own here, and irsync leaves
   it alone.
 
 cert_key
 
-  Default: ~/.config/irsync/web_admin_cert_key.pem. The certificate's private
-  key, PEM. Its folder is one of irsync's own, as the keys' folders are.
+  Default: ~/.config/irsync/panel_cert_key.pem. The certificate's private key,
+  PEM. Its folder is one of irsync's own, as the keys' folders are.
 
 TELEMETRY
 

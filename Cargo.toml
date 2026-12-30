@@ -5,7 +5,7 @@ exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-beta.11.dev"
+version = "0.1.0-beta.12.dev"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
@@ -25,23 +25,23 @@ undocumented_unsafe_blocks = "deny"
 mod_module_files = "deny"
 
 [workspace.dependencies]
-irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.11.dev" }
-irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.11.dev" }
-irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.11.dev" }
-irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.11.dev" }
-irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.11.dev" }
-irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.11.dev" }
-irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.11.dev", default-features = false }
-irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.11.dev" }
-irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.11.dev" }
-irsync-man = { path = "crates/irsync-man", version = "0.1.0-beta.11.dev" }
-pbcap = { path = "crates/pbcap", version = "0.1.0-beta.11.dev" }
-pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.11.dev" }
-fileset = { path = "crates/fileset", version = "0.1.0-beta.11.dev" }
-filegen = { path = "crates/filegen", version = "0.1.0-beta.11.dev" }
-irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.11.dev" }
-irsync-web = { path = "crates/irsync-web", version = "0.1.0-beta.11.dev" }
-irsync-web-api = { path = "crates/irsync-web-api", version = "0.1.0-beta.11.dev" }
+irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.12.dev" }
+irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.12.dev" }
+irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.12.dev" }
+irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.12.dev" }
+irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.12.dev" }
+irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.12.dev" }
+irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.12.dev", default-features = false }
+irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.12.dev" }
+irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.12.dev" }
+irsync-man = { path = "crates/irsync-man", version = "0.1.0-beta.12.dev" }
+pbcap = { path = "crates/pbcap", version = "0.1.0-beta.12.dev" }
+pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.12.dev" }
+fileset = { path = "crates/fileset", version = "0.1.0-beta.12.dev" }
+filegen = { path = "crates/filegen", version = "0.1.0-beta.12.dev" }
+irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.12.dev" }
+irsync-web = { path = "crates/irsync-web", version = "0.1.0-beta.12.dev" }
+irsync-web-api = { path = "crates/irsync-web-api", version = "0.1.0-beta.12.dev" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"
@@ -80,12 +80,12 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 tracing-opentelemetry = { version = "0.34", default-features = false, features = ["metrics"] }
 tonic = { version = "0.14", default-features = false }
 rustls = { version = "0.23", default-features = false }
-# The web admin (ADR-0059): its HTTPS server, certificate and password hash.
+# The panel (ADR-0059): its HTTPS server, certificate and password hash.
 axum = { version = "0.8", default-features = false, features = ["json"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio", "service"] }
 # Compresses the page and its assets, not the API's answers (#1036).
-tower-http = { version = "0.6", default-features = false, features = ["compression-br", "compression-gzip"] }
+tower-http = { version = "0.7", default-features = false, features = ["compression-br", "compression-gzip"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
@@ -101,7 +101,7 @@ nix = "0.32"
 # `string`: the completion scripts copy commands by name (cli.rs, without_hidden).
 clap = { version = "4", features = ["derive", "string"] }
 # `irsync completions` and `fileset completions` (ADR-0054).
-clap_complete = "4"
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
 toml = "1"
 toml_edit = "0.25"
 url = { version = "2", features = ["serde"] }
@@ -146,6 +146,7 @@ winapi-util = "0.1.11"
 # Windows only (fileset, filegen): the change time, reparse tags and hole
 # punching, which no safe wrapper does.
 windows-sys = "0.101"
+windows-service = "0.8"
 # Windows only (fileset): the CPU time of a thread.
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
@@ -160,6 +161,19 @@ cpu-time = "1"
 noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+# iroh 1.7.0 plus two fixes, from irsync-dev's fork (branch
+# 1303-closed-socket-recv). iroh dropped a packet whenever tokio's
+# cooperative budget made the socket look full, and QUIC counted it lost.
+# On a busy one-CPU daemon that was one packet in eight it sent, which kept
+# its congestion window tiny (#1111). And it kept sending on a socket whose
+# local address was gone, though another one could reach the peer; the
+# client's sockets on a Mac need that (#1106, #1303). Drop this once an iroh release
+# has both. iroh-base, iroh-dns and iroh-relay come from the same commit, because
+# iroh names them by path there.
+iroh = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14" }
+iroh-base = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14" }
+iroh-dns = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14" }
+iroh-relay = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14" }
 
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries

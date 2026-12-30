@@ -4,11 +4,16 @@
 # dependencies = []
 # ///
 """Says whether this run may use the dedicated runners
-(docs/adr/ADR-0066-dedicated-runners.md), as four lines ready for
+(docs/adr/ADR-0066-dedicated-runners.md and
+docs/adr/ADR-0069-dedicated-arm64-runners.md), as seven lines ready for
 $GITHUB_OUTPUT:
 
     dedicated=true or dedicated=false
-    large=, small=, freebsd=  the runners' labels, as JSON lists for runs-on
+    large=, small=, freebsd=, arm64=, macos=, freebsd_arm64=
+                    the runners' labels, as JSON lists for runs-on
+
+Our Mac's label is macosx-26, not macos-26: that one is GitHub's own Mac,
+and a job that asks for it could land on either.
 
 A job takes the labels when dedicated is true, else the GitHub runner it
 names itself. dedicated is true only if a core maintainer is behind all of
@@ -39,6 +44,9 @@ LABELS = {
     "large": ["self-hosted", "zrh", "debian-13", "amd64", "large"],
     "small": ["self-hosted", "zrh", "debian-13", "amd64", "small"],
     "freebsd": ["self-hosted", "zrh", "freebsd-14", "amd64", "large"],
+    "arm64": ["self-hosted", "zrh", "debian-13", "arm64", "large"],
+    "macos": ["self-hosted", "zrh", "macosx-26", "arm64", "large"],
+    "freebsd_arm64": ["self-hosted", "zrh", "freebsd-14", "arm64", "large"],
 }
 EVENTS = ("push", "pull_request", "workflow_dispatch")
 

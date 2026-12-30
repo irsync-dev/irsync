@@ -1,6 +1,6 @@
 [package]
 name = "irsync-web-api"
-description = "The JSON calls between irsync's web admin and its page: shared by the server and the app"
+description = "The JSON calls between irsync's panel and its page: shared by the server and the app"
 version.workspace = true
 rust-version.workspace = true
 edition.workspace = true

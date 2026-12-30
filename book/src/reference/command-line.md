@@ -144,8 +144,9 @@ irsync pair --code CODE [NAME]
 With `--code`, `pair` uses an invite instead of ssh: see
 [Pair with a code](#pair-with-a-code) below.
 
-`pair` sets a server up over ssh. It is the only command that uses ssh: a
-sync, push, pull or listing never does. `HOST` is an ssh destination, such as
+`pair` sets a server up over ssh. Only `pair` and
+[`irsync update HOST`](#irsync-update) use ssh: a sync, push, pull or
+listing never does. `HOST` is an ssh destination, such as
 `myserver` or `me@myserver`, or a saved server name. `pair` then:
 
 - asks the irsync on the server, if there is one, what it speaks, and uses
@@ -245,7 +246,7 @@ different meaning have a section of their own:
 | `-H`, `--hard-links` | Files linked together in the source are linked together in the destination. |
 | `-v`, `--verbose` | List each file transferred, each directory created or changed (as `dir/`, the root as `./`) and each symlink made, as `link -> target`, and end with rsync's `sent … received …` and `total size is …` lines. `-vv` adds a summary of time, CPU, memory and bytes at the end of each session, and info logs; `-vvv` debug logs, `-vvvv` trace logs, `-vvvvv` also every protocol message (see [Trace and capture the protocol](../contributing/protocol-debugging.md#the-text-trace)). |
 | `-q`, `--quiet` | Print errors only. Also turns the live progress block off. |
-| `-n`, `--dry-run` | Change nothing on either side. With `-v` or `-i`, list what would be done. |
+| `-n`, `--dry-run` | Change nothing on either side. With `-v` or `-i`, list what would be done. With `-c` too, it reads both sides and lists only the files whose content differs. |
 | `-c`, `--checksum` | Compare by content, not by size and time: every file on both sides is read, no cached hash is trusted, and the index is refreshed from what was read. |
 | `-u`, `--update` | Skip files that are newer on the destination. |
 | `-@`, `--modify-window NUM` | Take two modification times as the same when their whole seconds differ by no more than `NUM`, as rsync does. Use it for a destination that keeps coarse times irsync does not notice by itself, such as a network share, or `2` for a FAT32 or exFAT stick that moves between Windows and another system. With `-u`, a destination file counts as newer only when it is newer by more than `NUM` seconds. `0`, the default, compares times as finely as both sides keep them; a negative `NUM`, such as rsync's `-1`, is taken as `0`. |
@@ -386,11 +387,11 @@ These have no rsync counterpart.
 
 | Flag | Meaning |
 | --- | --- |
-| `--parallel N` | Data streams a push keeps open at once, across all files. Default: `parallel` from the server entry, else from `[defaults]`, else 128. A pull uses the daemon's 128. See [Files in flight and streams](../explanation/transfer-algorithm.md#files-in-flight-and-streams). |
+| `--parallel N` | Data streams a push sends on at once, across all files. Default: `parallel` from the server entry, else from `[defaults]`, else 256. A pull uses the daemon's 256. See [Files in flight and streams](../explanation/transfer-algorithm.md#files-in-flight-and-streams). |
 | `--reconnect DUR` | How long to keep redialling after a dropped connection, as `N[s\|m\|h\|d]`. `0` gives up at once, like rsync. Default: `reconnect` from the server entry, else from `[defaults]`, else 24h. This window applies only once the server has answered; before that, `--dial-retries` applies. |
 | `--idle-timeout DUR` | Drop a connection that moves no data and no control message for this long; the session then reconnects. `DUR` is written as for `--reconnect`; a bare number is seconds. `0` never drops one. Default: `idle_timeout` from `[defaults]`, else `0`. rsync's `--timeout SECS`, which ends the run instead, is not accepted. |
-| `--dial-retries N` | How often to retry a server that has not answered yet, before the run gives up. The waits grow: about 1, 2, 4, 8 seconds and so on, capped at a minute. `0` gives up on the first failure. Default: `dial_retries` from the server entry, else from `[defaults]`, else 4. For a server `irsync pair` saved (one with `ssh`), the default is 0 instead of 4; each try there waits at most 15 seconds. |
-| `--relay connect\|transfer\|disabled\|URL` | The relay for this sync: `connect` uses n0's public relays to connect and syncs only over a direct path; `transfer` lets the sync also run over n0's relays; `disabled` for direct connections only (the address lookups stay on); or the URL of a relay of your own. Default: `relay` from the server entry, else from `[defaults]`, else `connect`. Cannot be combined with `--address`. |
+| `--dial-retries N` | How often to retry a server that has not answered yet, before the run gives up. The waits grow: about 1, 2, 4, 8 seconds and so on, capped at a minute. `0` gives up on the first failure. Default: `dial_retries` from the server entry, else from `[defaults]`, else 4. For a server `irsync pair` saved (one with `ssh`), the default is 0 instead of 4; each try there waits at most 15 seconds. With a relay of your own and the DHT and DNS lookups off, each try waits at most 10 seconds. |
+| `--relay connect\|transfer\|disabled\|URL` | The relay for this sync: `connect` uses n0's public relays to connect and syncs only over a direct path; `transfer` lets the sync also run over n0's relays; `disabled` for direct connections only (the address lookups stay on); or the URL of a relay of your own, where the client also looks for the daemon, so with the same relay on both sides no lookup is needed. Default: `relay` from the server entry, else from `[defaults]`, else `connect`. Cannot be combined with `--address`. |
 | `--direct-timeout DUR` | How long to wait for a direct path before the sync stops, written as for `--reconnect`. Default: `direct_timeout` from the server entry, else from `[defaults]`, else 15s. The client waits for the daemon's first answer at least this plus 5 seconds, even with a shorter `--idle-timeout`. |
 | `--pq-key-exchange prefer\|require` | `require`: refuse a daemon that does not offer the post-quantum key exchange, such as an irsync built without it; nothing is sent to it. `prefer`: use that key exchange when the daemon offers it. Default: `pq_key_exchange` from the server entry, else from `[defaults]`, else `prefer`. See [Post-quantum key exchange](configuration.md#post-quantum-key-exchange). |
 | `--no-dht` | Do not look the daemon up in the mainline DHT for this run. |
@@ -423,9 +424,11 @@ the value can be changed back later the same way.
 | `irsync list` | List a host's exports, or the files under `HOST:PATH`. `irsync ls` is the same command. See [Operands](#operands). |
 | `irsync pair` | Set a server up over ssh and save it as a server. See [irsync pair](#irsync-pair). |
 | `irsync setup` | Set this machine up as a client, a daemon or both. See [irsync setup](#irsync-setup). |
+| `irsync update` | Update irsync on this machine, or on a server over ssh. See [irsync update](#irsync-update). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
-| `irsync web-admin` | Run the web admin of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
+| `irsync panel` | Run the web admin panel of this machine's daemon. See [irsync panel](#irsync-panel). |
+| `irsync serve` | Run the daemon and the web admin panel together, as in a container. See [irsync serve](#irsync-serve). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
@@ -440,7 +443,7 @@ no command and no path, such as `irsync lsit`, which is reported as
 `unrecognized command 'lsit'`. `irsync` with nothing after it prints the
 same short help, but exits 0, as `irsync --help` does. A path
 alone, such as `irsync ./photos`, is still a sync that lacks its
-destination. `daemon`, `web-admin`, `gc` and `show` need no more words and run.
+destination. `daemon`, `panel`, `serve`, `gc` and `show` need no more words and run.
 
 #### Pair with a code
 
@@ -546,7 +549,7 @@ and `list` too: write `irsync sync -av …`, not `irsync -av sync …`.
 
 ```text
 irsync setup [--client=yes|no] [--daemon=yes|no]
-             [--web-admin=yes|no] [--reset-web-password]
+             [--panel=yes|no] [--reset-panel-password]
              [--yes] [--no-service] [--config PATH]
              [--identity FILE] [--passphrase-file PATH] [-q]
 ```
@@ -562,16 +565,16 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   the background, until the machine reboots. On a CPU without AES
   instructions it also sets [`ciphers = "chacha20"`](configuration.md#ciphers)
   in the config file, unless `ciphers` is there already.
-- **As the web admin's host** (`--web-admin=yes`, never asked) it makes the
-  web admin's key, `web_admin_ed25519` beside the config, when there is
-  none, and lets that key manage this daemon: a client `web-admin` with
+- **As the web admin panel's host** (`--panel=yes`, never asked) it
+  makes the panel's key, `panel_ed25519` beside the config, when there is
+  none, and lets that key manage this daemon: a client `panel` with
   `admin = "rw"` and no exports. It needs the daemon role too. A client
-  named `web-admin` with another key is left alone, and setup stops.
-  It also makes a self-signed certificate for the page, when there is
-  none, and starts [`irsync web-admin`](#irsync-web-admin) as a user
+  named `panel` with another key is left alone, and setup stops.
+  It also makes a self-signed certificate for the panel, when there is
+  none, and starts [`irsync panel`](#irsync-panel) as a user
   service beside the daemon's. Until a password is set, it ends with the
   lines that say where to finish the setup. With no service manager, or
-  with `--no-service`, you start `irsync web-admin` yourself.
+  with `--no-service`, you start `irsync panel` yourself.
 
 It asks what the flags leave open: "Use this machine as a client?" (Enter
 means yes) and "Run a daemon on this machine?" (no default; answer y or n).
@@ -582,29 +585,84 @@ Run it again, after an upgrade say: a machine that has a role already keeps
 what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away:
 `--daemon=no` stops the daemon and removes the service file irsync wrote.
-`--client=no` and `--daemon=no` never remove a key. `--web-admin=no`
-stops the web admin and removes its service, the `web-admin` client, the
-web admin's key and password, and the certificate irsync made for it;
-while the web admin stays, `--daemon=no` is refused. On Windows
+`--client=no` and `--daemon=no` never remove a key. `--panel=no`
+stops the web admin panel and removes its service, the `panel` client, the
+web admin panel's key and password, and the certificate irsync made for it;
+while the web admin panel stays, `--daemon=no` is refused. On Windows
 `--daemon=yes` is refused: the daemon runs there, but you start it
 yourself with `irsync daemon`, as irsync cannot set it up as a service
 yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
-`client`, `daemon` or `web-admin`, a space, then the `EndpointId`. A new client key is
+`client`, `daemon` or `panel`, a space, then the `EndpointId`. A new client key is
 encrypted with `--passphrase-file` when that is given; the daemon's key never
-is, nor is the web admin's, since a service starts them with no one to type
+is, nor is the panel's, since a service starts them with no one to type
 a passphrase.
 
 | Flag | Meaning |
 | --- | --- |
 | `--client=yes\|no` | Set this machine up as a client, or not. Asked when not given. |
 | `--daemon=yes\|no` | Run a daemon here, or stop the one irsync set up. Asked when not given. |
-| `--web-admin=yes\|no` | Let a web admin manage this machine's daemon: its key and its `web-admin` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
-| `--reset-web-password` | Forget the web admin's password. A running web admin is restarted and prints a new one-time code; the page then asks for a new password. |
+| `--panel=yes\|no` | Let a web admin panel manage this machine's daemon: its key and its `panel` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
+| `--reset-panel-password` | Forget the web admin panel's password. A running web admin panel is restarted and prints a new one-time code; the panel then asks for a new password. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
-| `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin. |
+| `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin panel. |
+
+### irsync update
+
+```text
+irsync update [--beta | --alpha] [--yes] [--force] [-q]
+irsync update [--beta | --alpha] [--yes] [--force] [-q]
+              [--rsh CMD] HOST
+```
+
+Updates irsync: on this machine, or with `HOST` on that server, over ssh.
+`HOST` is a saved server name or an ssh destination, as for
+[irsync pair](#irsync-pair). `irsync update HOST` is not available on
+Windows yet.
+
+It installs the newest release on a channel, the same three the install
+script has. Without a flag, that is the channel of the irsync you run:
+
+- a stable irsync looks at stable releases only;
+- a beta looks at betas and stable releases, so it moves to the stable
+  release once that is the newest, and stays on stable from then on;
+- an alpha looks at every release.
+
+`--beta` and `--alpha` choose the channel instead. For a server, too, the
+irsync you run decides, not the one on the server. When no release on the
+channel is newer than the irsync you run, this machine is up to date, and a
+server gets the same version as this machine.
+
+Before it changes anything it says which version is there and asks.
+`--yes` skips the question. With no terminal to ask on and no `--yes`, it
+stops and changes nothing. A machine that has the version already is up to
+date and left alone.
+
+The update runs the release's own installer, once its signature is checked
+on this machine. The installer runs `irsync setup`, which keeps the roles
+the machine has and restarts its daemon on the new build. A server downloads
+the release itself; when it cannot, this machine downloads the files and
+sends them.
+
+- An irsync that came from Homebrew, apt, dnf, winget or `cargo install` is
+  not touched: `update` stops and names the file. Update it the way you
+  installed it.
+- A server that has a newer version is not downgraded.
+- A server without irsync in `~/.local/bin` is not set up: use
+  `irsync pair`.
+
+After an update a server can be newer than this machine. `update` says so:
+update this machine too, or the two may not be able to talk.
+
+| Flag | Meaning |
+| --- | --- |
+| `--beta` | Take the newest beta or stable release. |
+| `--alpha` | Take the newest release of any kind. |
+| `--yes`, `-y` | Do not ask. |
+| `--force`, `-f` | Install even when that version is there already, or a newer one (a downgrade). On this machine, also when the install script did not put this irsync there: the release then goes beside it, where the install script puts it. Still asks, unless `--yes` is given. |
+| `--rsh CMD` | The remote shell, as for `irsync pair`. Only with `HOST`. |
 
 ### irsync daemon
 
@@ -640,23 +698,23 @@ change to the `[daemon]` settings.
 | `-v`, `--verbose` | Nothing extra; `-vv` and up log more. See [Flags every command takes](#flags-every-command-takes). |
 | `-q`, `--quiet` | Log errors only. |
 
-### irsync web-admin
+### irsync panel
 
 ```text
-irsync web-admin [--config PATH] [--listen ADDR] [-q]
+irsync panel [--config PATH] [--listen ADDR] [-q]
 ```
 
-Serves the page for managing the daemon on this machine, until it is
-interrupted. `irsync setup --web-admin=yes` sets it up and runs it as a
-user service; this is the command that service runs. It reaches the daemon
-over the admin service with its own key, as the client `web-admin`, at
+Serves the web admin panel, an app in the browser for managing the daemon
+on this machine, until it is interrupted. `irsync setup --panel=yes`
+sets it up and runs it as a user service; this is the command that service runs. It reaches the daemon
+over the admin service with its own key, as the client `panel`, at
 the loopback address in the daemon's `daemon.addr`.
 
-It serves HTTPS with the certificate in `[web_admin] cert`, on
-`[web_admin] listen` (port 8443 on every address by default). Plain HTTP
+It serves HTTPS with the certificate in `[panel] cert`, on
+`[panel] listen` (port 8443 on every address by default). Plain HTTP
 (`tls = false`) only works on a loopback address, for a proxy of your own
-in front. It refuses to start without the web admin's key or certificate,
-and says to run `irsync setup --web-admin=yes`.
+in front. It refuses to start without the web admin panel's key or certificate,
+and says to run `irsync setup --panel=yes`.
 
 When no password is set yet, it prints where to finish the setup:
 
@@ -667,17 +725,17 @@ Finish setup at https://mynas:8443/
 ```
 
 The browser warns about the certificate, since irsync made it itself;
-the fingerprint lets you check that the page is this web admin's. The page
+the fingerprint lets you check that it is this machine's panel. The panel
 asks for the code, then for a password of at least 12 characters. The code
 works until a password is set. Each start without a password makes a new
-code. The password is kept as an argon2 hash in `web_admin_password`,
-beside the web admin's key, never in `irsync.toml`.
-`irsync setup --reset-web-password` forgets it.
+code. The password is kept as an argon2 hash in `panel_password`,
+beside the web admin panel's key, never in `irsync.toml`.
+`irsync setup --reset-panel-password` forgets it.
 
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
-the web admin restarts. After a wrong code or password, an address waits 1
+the web admin panel restarts. After a wrong code or password, an address waits 1
 second before its next try counts, then 2, 4 and so on, up to an hour.
-Logged in, the page has four sections:
+Logged in, the panel has four sections:
 
 - **Folders**: share a folder (typed, or picked from the server's
   folders), set it read-only or to index when the daemon starts, rename
@@ -686,22 +744,60 @@ Logged in, the page has four sections:
 - **Devices**: the clients the daemon knows, with their ids, the folders
   each may use, and their rights: `admin`, every folder, and any path
   when `daemon.allow_all_paths` is on. Rename or remove a device; removing
-  it also takes away its access to folders. The web admin's own entry is
-  marked, and the page can neither remove it nor take its `admin = "rw"`.
+  it also takes away its access to folders. The web admin panel's own entry is
+  marked, and the panel can neither remove it nor take its `admin = "rw"`.
 - **Connect a device**: make a one-time code that gives a new device the
-  folders picked, for 1 hour, 1 day or 7 days. The page shows the code
+  folders picked, for 1 hour, 1 day or 7 days. The panel shows the code
   once, with the command to run on the new device
   (`irsync pair --code CODE`), and lists the open codes to cancel.
 - **Indexing**: start indexing a folder, and see how the latest run of
-  each went. A run goes on when the page is closed.
+  each went. A run goes on when the panel is closed.
 
 Each change is one change on the daemon, as with `irsync remote`; when the
-daemon refuses one, the page says why.
+daemon refuses one, the panel says why.
 
 | Flag | Meaning |
 | --- | --- |
 | `--config PATH` | The config file. |
-| `--listen ADDR` | Serve on this address (`ip:port`, or a port on every address; port 0 lets the system pick) instead of `[web_admin] listen`. |
+| `--listen ADDR` | Serve on this address (`ip:port`, or a port on every address; port 0 lets the system pick) instead of `[panel] listen`. |
+
+### irsync serve
+
+```text
+irsync serve [--setup] [--config PATH] [-v|-vv|-q]
+```
+
+Runs the daemon and the web admin panel together, until it is stopped: for a
+container, where no service manager runs them. The container image runs
+`irsync serve --setup -vv` when you give it no command.
+
+It starts `irsync daemon` and `irsync panel` as two child processes,
+with the same `-v`, `-q` and `--config`. Their output becomes its own,
+each line marked with which one wrote it:
+
+```text
+irsync serve: started the daemon (pid 12)
+irsync serve: started the panel (pid 13)
+panel: Finish setup at https://mynas:8443/
+panel:   one-time code: 4F7K-92QD
+daemon: endpoint id: 3f2a...
+```
+
+When either one stops, it starts it again after a second. Each time it
+stops again soon after, the wait doubles, up to a minute; after it has run
+for a minute, the wait is back to a second. SIGTERM or Ctrl-C stops both:
+each gets SIGTERM and 10 seconds to finish, then is killed. `irsync serve`
+then exits 0. SIGHUP goes on to the daemon, which re-reads its settings,
+as `docker kill -s HUP` expects.
+
+It refuses to start when the daemon or the web admin panel has no key, or when
+a daemon already runs with this config. It refuses to run as root, and on
+Windows.
+
+| Flag | Meaning |
+| --- | --- |
+| `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --panel=yes` does: their keys, the `panel` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
 ### irsync index
 
@@ -772,10 +868,21 @@ through `more` on a terminal. `irsync man > irsync.txt` saves it.
 irsync completions bash | zsh | fish | powershell
 ```
 
-Prints a tab completion script for that shell. It completes commands,
-flags, the values of flags that take a fixed list, and file names where a
-path goes. It does not complete server names, exports or paths on a
-server. `fileset completions` does the same for `fileset`.
+Prints a tab completion script for that shell. It completes:
+
+- commands, flags (after a `-`), the values of flags that take a fixed
+  list, and file names where a path goes;
+- the servers you have saved: `irsync -av ~/Photos/ my<Tab>` gives
+  `myserver:`;
+- the names of the clients and exports in this machine's config file, in
+  commands such as `irsync export remove` and `irsync grant add`;
+- the keys of the config file, in `irsync config get`, `set` and `remove`.
+
+On each Tab the script runs the `irsync` on your `PATH`, which reads the
+config file and never uses the network. So nothing on a server is
+completed: no path after `myserver:`, and no name after
+`irsync remote myserver`. The bash 3.2 of macOS may offer local files where
+none fit. `fileset completions` prints a script for `fileset`.
 
 The install script writes these scripts into
 `~/.local/share/irsync/shell` and loads them from your shell's startup
@@ -810,7 +917,7 @@ irsync completions powershell | Out-String | Invoke-Expression
 | Variable | Effect |
 | --- | --- |
 | `IRSYNC_PASSPHRASE` | The passphrase of an encrypted key, when no `--passphrase-file` is given. |
-| `IRSYNC_RSH` | The remote shell for `irsync pair`, when no `--rsh` is given. |
+| `IRSYNC_RSH` | The remote shell for `irsync pair` and `irsync update HOST`, when no `--rsh` is given. |
 | `RUST_LOG` | The log filter, in place of the one `-v` and `-q` choose. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Export traces and metrics over OpenTelemetry to this endpoint. Overrides `[telemetry]` in the config file. |
 | `TERM` | `dumb` turns the live progress block off. |

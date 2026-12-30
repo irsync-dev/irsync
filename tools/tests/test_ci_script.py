@@ -477,7 +477,9 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                   '*/tmp-registry*) echo "{\\"packages\\": [{\\"name\\": \\"unpack-probe\\", \\"manifest_path\\": '
                   '\\"$HOME/.cargo/registry/src/-0123/unpack-probe-0.0.0/Cargo.toml\\"}]}" ;; '
                   # Where the netstress tests take their fault binaries from.
-                  f'*"nextest run"*) printf "netsim bins %s\\n" "$IRSYNC_NETSIM_BIN_DIR" >> {log} ;; '
+                  f'*"nextest run"*) printf "netsim bins %s\\n" "$IRSYNC_NETSIM_BIN_DIR" >> {log}; '
+                  # What a test leaves in its temporary folder.
+                  '[ -z "$FAKE_LEFTOVER" ] || mkdir "$TMPDIR/$FAKE_LEFTOVER" ;; '
                   # Where the pack builds.
                   f'"package "*) printf "pack target %s\\n" "$CARGO_TARGET_DIR" >> {log} ;; '
                   'esac; ')
@@ -526,6 +528,26 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertFalse([c for c in calls[:8] if " -p " in c], calls)
         # One clippy only: the build without OpenTelemetry is checked elsewhere.
         self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), 1)
+
+    def test_check_refuses_temporary_folders_the_tests_leave(self):
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, env={"FAKE_LEFTOVER": ".tmpAbC123"})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("left 1 temporary folders in ", r.stderr)
+        self.assertIn("  .tmpAbC123: no files", r.stderr)
+        # It stops there, and keeps the folder to look at.
+        self.assertFalse([c for c in calls if c.endswith("--doc")], calls)
+        folder = re.search(r"folders in (.*):", r.stderr)[1]
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.assertEqual(os.listdir(folder), [".tmpAbC123"])
+
+    def test_check_removes_the_tests_temporary_folder(self):
+        tmp = tempfile.mkdtemp(prefix="ci-check-tmp-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        # Not a folder of the tempfile crate: nothing to refuse, but it goes too.
+        r, _ = self.run_check(["check"], WINDOWS, WINDOWS_FAKES,
+                              env={"TMPDIR": tmp, "FAKE_LEFTOVER": "other"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([n for n in os.listdir(tmp) if n.startswith("irsync-")], [])
 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
@@ -902,6 +924,17 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         build = runs.index(["env", "f'CARGO_DIST_TARGET={target}'", "packaging/dist/build.sh"])
         pack = runs.index(["packaging/tarball.sh", "target", "packaging/dist", "target/distrib"])
         self.assertLess(build, pack)
+        # Before both, where a FAT32 volume is named: the tests on it (#1304).
+        fat = runs.index(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features",
+                          "--", "FREEBSD_FAT_TESTS"])
+        self.assertLess(fat, build)
+        # The filter names a module that is there and holds tests, or cargo
+        # would run none and pass.
+        module = ci_constant("FREEBSD_FAT_TESTS")
+        self.assertRegex(module, r"^(\w+::)+$")
+        path = os.path.join(ROOT, "crates", "irsync-platform", "src", *module.split("::")[:-1]) + ".rs"
+        with open(path) as f:
+            self.assertGreaterEqual(f.read().count("#[test]"), 3)
         # Both CPUs, by what FreeBSD's uname -m says.
         self.assertEqual(ci_constant("FREEBSD_TARGETS"),
                          {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"})

@@ -186,6 +186,7 @@ fn client_waits_until_sigint() {
         "{metrics}"
     );
     assert!(metrics.contains("irsync_files_total{"), "{metrics}");
+    assert!(names_the_build(&metrics, "client"), "{metrics}");
     let timing = get(addr, "/debug/timing");
     assert!(timing.contains("\nsession "), "{timing}");
     assert!(
@@ -274,11 +275,26 @@ fn daemon_debug_port() {
     loop {
         let m = get(addr, "/metrics");
         if m.contains("side=\"daemon\"") {
+            assert!(names_the_build(&m, "daemon"), "{m}");
             break;
         }
         assert!(Instant::now() < deadline, "no daemon-side metrics:\n{m}");
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Whether `/metrics` text `m` names this build, once, for `side`.
+fn names_the_build(m: &str, side: &str) -> bool {
+    let build = irsync_engine::build_info::BuildInfo::current();
+    let want = format!(
+        "irsync_build_info{{side=\"{side}\",version=\"{}\",commit=\"{}\"}} 1",
+        build.version, build.commit
+    );
+    let lines: Vec<_> = m
+        .lines()
+        .filter(|l| l.starts_with("irsync_build_info{"))
+        .collect();
+    lines == [want]
 }
 
 /// Appends `text` to the config file at `path`.

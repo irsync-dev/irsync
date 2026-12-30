@@ -26,6 +26,9 @@ struct Book {
     /// any older list's (the two rows overlap there, and the sender keeps
     /// only the last).
     asked: Option<u32>,
+    /// The last list whose chunks went out on marked streams, while it was
+    /// the latest and the file listed.
+    marked: Option<u32>,
     /// What the model says the machine must answer to the last event.
     expect: Step,
 }
@@ -115,6 +118,13 @@ impl Book {
                 }
             }
             (_, E::Checked { .. }) => Step::Nothing,
+            // "Listed: chunks of the latest list go out on marked streams".
+            (st, E::Marked { list }) => {
+                if st == St::Listed && self.latest(list) {
+                    self.marked = Some(list);
+                }
+                Step::Nothing
+            }
             // "Placing: a send fails: nothing".
             (St::Placing, E::SendFailed { .. }) => Step::Nothing,
             (_, E::SendFailed { end, .. }) => match end {
@@ -126,6 +136,11 @@ impl Book {
             },
             // "Placing: FileAck DONE".
             (St::Placing, E::Ack(AckEnd::Done)) => {
+                self.st = St::Placed;
+                Step::Placed
+            }
+            // "Listed: FileAck DONE after the latest list's marked streams".
+            (St::Listed, E::Ack(AckEnd::Done)) if self.marked.is_some_and(|l| self.latest(l)) => {
                 self.st = St::Placed;
                 Step::Placed
             }
@@ -174,6 +189,7 @@ impl ReferenceStateMachine for Book {
                 sent: 0,
                 sent_gen: None,
                 asked: None,
+                marked: None,
                 expect: Step::Nothing,
             })
             .boxed()
@@ -195,6 +211,8 @@ impl ReferenceStateMachine for Book {
             St::Listed => prop_oneof![
                 Just(Event::Need { list: sent }),
                 Just(Event::MayPlace { list: sent }),
+                Just(Event::Marked { list: sent }),
+                Just(Event::Ack(AckEnd::Done)),
             ]
             .boxed(),
             St::Checking { list } => any::<bool>()
@@ -208,6 +226,7 @@ impl ReferenceStateMachine for Book {
             1 => (older_gen.clone(), hash_end()).prop_map(|(gen, end)| Event::Hashed { gen, end }),
             1 => lists.clone().prop_map(|list| Event::Need { list }),
             1 => lists.clone().prop_map(|list| Event::MayPlace { list }),
+            1 => lists.clone().prop_map(|list| Event::Marked { list }),
             1 => (lists, any::<bool>()).prop_map(|(list, unchanged)| Event::Checked { list, unchanged }),
             2 => (older_gen, send_end()).prop_map(|(gen, end)| Event::SendFailed { gen, end }),
             1 => ack_end().prop_map(Event::Ack),

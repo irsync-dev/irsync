@@ -1,7 +1,7 @@
 # The container image of irsync (ADR-0055). Built only from the files of a
 # published release: packaging/container/image.sh context lays out the
-# context (amd64/ and arm64/ from the release's Linux tarballs, volumes/ and
-# this file), and image.sh build builds it for each platform. Nothing is
+# context (amd64/ and arm64/ from the release's Linux tarballs, volumes/,
+# shared/ and this file), and image.sh build builds it for each platform. Nothing is
 # compiled and nothing runs here, so a build for arm64 needs no emulation.
 #
 # The base gives what a static binary needs: CA certificates (irsync checks
@@ -17,8 +17,11 @@ COPY --chmod=0755 ${TARGETARCH}/irsync ${TARGETARCH}/fileset /usr/local/bin/
 COPY --chmod=0644 ${TARGETARCH}/LICENSE /usr/share/doc/irsync/LICENSE
 
 # /config, /state and /data, empty and owned by the image's user, so a
-# named volume mounted there starts out writable for it.
+# named volume mounted there starts out writable for it. Any user may enter
+# /data: folders are mounted below it, and with `--user` the daemon is not
+# the image's user (#1322).
 COPY --chown=65532:65532 --chmod=0700 volumes/ /
+COPY --chown=65532:65532 --chmod=0755 shared/ /
 
 # irsync keeps its config in $XDG_CONFIG_HOME/irsync and its state in
 # $XDG_STATE_HOME/irsync, so in /config/irsync and /state/irsync here
@@ -26,11 +29,22 @@ COPY --chown=65532:65532 --chmod=0700 volumes/ /
 ENV XDG_CONFIG_HOME=/config \
     XDG_STATE_HOME=/state
 
+# Tells irsync it runs in a container: it then exports only folders mounted
+# from outside, whose files outlive the container, and its folder picker
+# starts at them (#1199).
+ENV IRSYNC_CONTAINER=1
+
 USER 65532:65532
 WORKDIR /data
 
+# The web admin panel (ADR-0059), so a NAS's container screen offers to
+# map it. The daemon needs no open port.
+EXPOSE 8443/tcp
+
 # Any irsync command: `docker run IMAGE --version`, `docker exec NAME irsync
-# export add ...`. Without one, the daemon, logging at info level to stderr,
-# which docker keeps (`docker logs`).
+# export add ...`. Without one, `irsync serve --setup`: the daemon and the
+# panel, set up on the first start (their keys are made because this
+# command asks for them, ADR-0046), logging at info level, which docker
+# keeps (`docker logs`).
 ENTRYPOINT ["/usr/local/bin/irsync"]
-CMD ["daemon", "-vv"]
+CMD ["serve", "--setup", "-vv"]

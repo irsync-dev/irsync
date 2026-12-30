@@ -409,17 +409,10 @@ async fn a_late_planned_completion_never_loses_the_answer() {
 #[cfg(unix)]
 const OUT_BUDGET: usize = 4 * MIB;
 
-/// 12 000 one-byte files in 1 200 directories, all below fifteen nested
-/// directories with 240-byte names, so each path is about 3600 bytes long
-/// (on macOS three, a fifth as long: see [`SHORTER`] and
-/// [`long_path_harness`]). Returns the directory that holds the 1 200.
-#[cfg(unix)]
-fn wide_deep_tree(root: &Path) -> std::path::PathBuf {
-    deep_tree(root, 1200)
-}
-
-/// `dirs` directories of ten one-byte files each, below fifteen nested
-/// directories with 240-byte names (see [`wide_deep_tree`]).
+/// `dirs` directories of ten one-byte files each, all below fifteen
+/// nested directories with 240-byte names, so each path is about 3600
+/// bytes long (on macOS three, a fifth as long: see [`SHORTER`] and
+/// [`long_path_harness`]). Returns the directory that holds the `dirs`.
 fn deep_tree(root: &Path, dirs: u32) -> std::path::PathBuf {
     let mut base = root.to_path_buf();
     for c in (b'a'..b'p').take(15 / SHORTER as usize) {
@@ -434,6 +427,35 @@ fn deep_tree(root: &Path, dirs: u32) -> std::path::PathBuf {
         }
     }
     base
+}
+
+/// [`deep_tree`] on both sides, each entry with the same time on both, as
+/// a first sync would leave them: the receiver finds every file in place.
+/// Building both sides takes a fraction of the time a first sync takes,
+/// which on a loaded machine was most of a test's time (#920).
+#[cfg(unix)]
+fn deep_tree_on_both_sides(h: &Harness, flow: Flow, dirs: u32) -> std::path::PathBuf {
+    let when = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let base = deep_tree(h.src(flow), dirs);
+    deep_tree(h.dst(flow), dirs);
+    for side in [h.src(flow), h.dst(flow)] {
+        set_modified_all(side, when);
+    }
+    base
+}
+
+/// Sets the modification time of `root` and of everything below it.
+#[cfg(unix)]
+fn set_modified_all(root: &Path, when: std::time::SystemTime) {
+    for e in fs::read_dir(root).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            set_modified_all(&e.path(), when);
+        } else {
+            common::set_modified(&e.path(), when).unwrap();
+        }
+    }
+    common::set_modified(root, when).unwrap();
 }
 
 /// Sets the mode of every directory and file below `base`.
@@ -467,10 +489,7 @@ async fn itemize_over_a_slow_link_stays_within_the_out_budget() {
     within240(async {
         let flow = Flow::Push;
         let h = small_window_harness(4).await;
-        let base = wide_deep_tree(h.src(flow));
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
+        let base = deep_tree_on_both_sides(&h, flow, 1200);
         chmod_all(&base, 0o750, 0o600);
         let peak = Arc::new(AtomicUsize::new(0));
         h.daemon.hooks.lock().unwrap().out_peak = Some(peak.clone());
@@ -638,10 +657,15 @@ async fn bases_above_the_budget_fail_the_session() {
         let h = Harness::new().await;
         let path = h.src(flow).join("f.bin");
         let mut bytes = data(8 * MIB, 5);
-        fs::write(&path, &bytes).unwrap();
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
+        // The receiver's copy, the basis: written, not synced (#920). An
+        // old time, so it never looks up to date next to the changed one.
+        let basis = h.dst(flow).join("f.bin");
+        fs::write(&basis, &bytes).unwrap();
+        common::set_modified(
+            &basis,
+            std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000),
+        )
+        .unwrap();
         for off in (0..bytes.len() / 4).step_by(64 * 1024) {
             bytes[off + 1000] ^= 0x5a;
         }
@@ -1303,10 +1327,7 @@ async fn the_daemon_waits_for_a_slow_client_to_finish_reading() {
     within120(async {
         let flow = Flow::Push;
         let h = long_path_harness().await;
-        let base = deep_tree(h.src(flow), 500);
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
+        let base = deep_tree_on_both_sides(&h, flow, 500);
         chmod_all(&base, 0o750, 0o600);
         // Explicit, so the margin over the ~17 s of reading stays wide
         // whatever the default.
@@ -1335,10 +1356,7 @@ async fn the_daemon_stops_waiting_for_a_client_that_stopped_reading() {
     within120(async {
         let flow = Flow::Push;
         let h = Arc::new(long_path_harness().await);
-        let base = deep_tree(h.src(flow), 200);
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
+        let base = deep_tree_on_both_sides(&h, flow, 200);
         chmod_all(&base, 0o750, 0o600);
         let before = h.daemon.sessions.load(SeqCst);
         {
@@ -1381,10 +1399,7 @@ async fn the_daemon_stops_waiting_for_a_writer_the_client_does_not_read() {
     within120(async {
         let flow = Flow::Push;
         let h = Arc::new(long_path_harness().await);
-        let base = deep_tree(h.src(flow), 200);
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
+        let base = deep_tree_on_both_sides(&h, flow, 200);
         chmod_all(&base, 0o750, 0o600);
         let before = h.daemon.sessions.load(SeqCst);
         {

@@ -88,8 +88,24 @@ impl Receiver {
                 }));
         }
         self.pump();
+        // Nothing is listed or planned again: the session's counts for the
+        // metrics are those of the stored plan.
+        let listed = plan
+            .listed
+            .as_ref()
+            .map(crate::scan::ListStats::from_wire)
+            .unwrap_or_default();
+        self.ctx
+            .busy
+            .counts
+            .raise(&crate::session::counts::Counts::new(
+                &listed,
+                plan.skipped.saturating_sub(plan.skipped_before),
+                0,
+            ));
         self.report = Some(PlannerReport {
             skipped: plan.skipped,
+            skipped_before: plan.skipped_before,
             errors: plan
                 .errors
                 .into_iter()
@@ -110,11 +126,7 @@ impl Receiver {
             touched: HashSet::new(),
             deletes: None,
             // Nothing is listed again: the first connection's totals.
-            listed: plan
-                .listed
-                .as_ref()
-                .map(crate::scan::ListStats::from_wire)
-                .unwrap_or_default(),
+            listed,
             // Nor planned again: the count of the first connection's plan.
             created: plan.created,
             max_id,

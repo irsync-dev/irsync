@@ -1,4 +1,4 @@
-//! Reaching the daemon on this machine, as the admin client `web-admin`:
+//! Reaching the daemon on this machine, as the admin client `panel`:
 //! its id from its key, its address from its `daemon.addr`, read for
 //! each call, so a daemon that restarted on another port is still found.
 
@@ -68,7 +68,7 @@ async fn ask_here(
     }
     let opts = SyncOptions {
         config: Some(config.to_path_buf()),
-        identity: Some(settings.web_admin.identity.clone()),
+        identity: Some(settings.panel.identity.clone()),
         addresses: addrs.into_iter().map(HostPort::Ip).collect(),
         ..SyncOptions::default()
     };

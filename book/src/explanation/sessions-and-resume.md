@@ -105,8 +105,8 @@ version), and close codes 1 to 3 (see
 for want of a direct path after it acknowledged a session in this run,
 which is redialled. A daemon that no longer knows
 the session answers `BAD_SESSION`, and the client starts a fresh session at
-once. The daemon forgets a finished session only once the client has closed
-the connection cleanly: a client that lost the connection before it heard
+once. The daemon forgets a finished session only once the client has said
+it knows the session is done: a client that lost the connection before it heard
 the session was done resumes it, and hears so then.
 
 ## When the process dies

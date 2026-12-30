@@ -450,6 +450,46 @@ What is true now, beyond the amendments:
 - A client with addresses has no relay guard (decision 3): there is no
   relay to guard against.
 
+**Amendment, 2026-12-28: on a Mac, one more socket per local network
+([#1106](https://github.com/irsync-dev/irsync/issues/1106)).** A client that finds the daemon by itself binds iroh's two
+sockets, `0.0.0.0` and `[::]`. On macOS each packet sent from such a
+socket costs the kernel about five times what it costs from a socket bound
+to one address. A 1 Gbit/s network was then out of reach. So:
+
+- On macOS the client also binds one socket in each local network,
+  IPv4 and IPv6 (`subnet_binds` in
+  `crates/irsync-engine/src/net/addr.rs`). iroh sends to an address in
+  that network from its socket, and everything else as before. The address
+  is the one the system itself would send from.
+- The two sockets bound to all addresses stay, so the client still
+  follows a change of network. Binding only fixed addresses was rejected
+  for that reason.
+- iroh kept choosing such a socket after its address was gone, and a client
+  without a relay then never reached the daemon again. A fix in our fork of
+  iroh skips a closed socket.
+- Apple's call for sending many packets at once (`sendmsg_x`) was measured
+  and does not help: it costs the same from a socket bound to all addresses.
+- Not covered: a server outside the local networks, and a daemon on a Mac
+  that sends (a pull). Both need a change in iroh: a socket for each path.
+- Linux shows no such difference, and keeps the two sockets. Windows was
+  not measured.
+
+**Amendment, 2026-12-29: one socket for each local address, not one per
+network ([#1303](https://github.com/irsync-dev/irsync/issues/1303)).** A Mac often has several IPv6 addresses in one network, and iroh
+may pick a path from any of them. From one without a socket of its own it
+sends through the slow one. In a small iroh test program, 3 of 22 copies
+took twice as long. irsync itself was not seen to do so in 52 copies, but it
+opened such paths in all of them, and iroh chose one once, for a moment.
+
+- The client on a Mac binds every address it has in a local network. The
+  one the system would send from comes first, because iroh dials from the
+  first that fits.
+- An address the Mac gets later has no such socket until the next start of
+  the client. A path from it works, at the old speed.
+- Our fork of iroh also stops reading from a socket whose address is gone,
+  until it is bound again. Before, each try logged a warning, thousands per
+  second.
+
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 
 We will keep the relay's first job and drop its second, unless the user
@@ -637,12 +677,12 @@ What is true now, where the code settled or differs:
   path change and irsync closing the connection, and iroh may resend a
   lost packet over the relay on its own. The maintainer accepted this:
   the bar is "almost none", and patching iroh to rule it out is not part
-  of this work.
-- **The mid-sync close has no end-to-end test** ([#458](https://github.com/irsync-dev/irsync/issues/458), open). The
-  wait and the classification are unit-tested, and the redial is the
-  existing lost-connection path. iroh's test relay cannot take away a
-  direct path once iroh has chosen it, and the simulated network has no
-  relay.
+  of this work. The main case is closed since [#1169](https://github.com/irsync-dev/irsync/issues/1169): when iroh gave
+  up a dead direct path after 15 s, noq resent the data in flight on the
+  relay (about 7 KB) before irsync saw the switch. A guarded session now
+  closes once its direct path has heard nothing for 10 s with only n0's
+  relay left, and `tests/relay_fallback.rs` checks that no stream data
+  crosses.
 - **The n0 check depends on n0's naming.** A public relay of n0's outside
   `n0.iroh.link` and outside iroh's default list would not be held back.
 - **Relay-only records rest on iroh's default.** irsync sets no address
@@ -779,8 +819,9 @@ settings clean-up is [#309](https://github.com/irsync-dev/irsync/pull/309) and [
   an endpoint came online after 27.8 s, against 0.25 s normally.
   [#556](https://github.com/irsync-dev/irsync/pull/556) makes the tests ask for a new report every 2 s; the endpoint
   then comes online after about 4.2 s.
-- Not covered: the mid-sync move onto n0's relay, end to end
-  ([#458](https://github.com/irsync-dev/irsync/issues/458)).
+- `tests/relay_fallback.rs` covers the mid-sync loss of the direct path
+  end to end ([#458](https://github.com/irsync-dev/irsync/issues/458)): a netsim switchboard stands in for the direct
+  path beside the test relay, and the test cuts it.
 
 ### When to revisit
 

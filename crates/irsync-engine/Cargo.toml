@@ -47,6 +47,8 @@ tracing-opentelemetry = { workspace = true, optional = true }
 # (net/endpoint.rs).
 rustls = { workspace = true, features = ["aws-lc-rs"] }
 serde = { workspace = true }
+# Names that differ only in Unicode form (fs/names.rs).
+unicode-normalization = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 tempfile = { workspace = true }
@@ -85,6 +87,8 @@ tracing-subscriber = { workspace = true }
 # (ADR-0062).
 proptest = "1.12.0"
 proptest-state-machine = "0.9.0"
+# The metrics tests read back what was counted.
+metrics-util = { workspace = true }
 
 [lints]
 workspace = true

@@ -798,6 +798,132 @@ pub(super) fn current_version_value(name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// Gives `account` (a name such as `MACHINE\\user` or `NT SERVICE\\name`) the
+/// account right `right` (such as `SeServiceLogonRight`), through the local
+/// security policy: `LookupAccountNameW` for its SID, then
+/// `LsaAddAccountRights`. Needs an admin. A right it has already is kept.
+pub(super) fn add_account_right(account: &str, right: &str) -> io::Result<()> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        LsaAddAccountRights, LsaClose, LsaNtStatusToWinError, LsaOpenPolicy, LSA_HANDLE,
+        LSA_OBJECT_ATTRIBUTES, LSA_UNICODE_STRING, POLICY_CREATE_ACCOUNT, POLICY_LOOKUP_NAMES,
+    };
+    use windows_sys::Win32::Security::{LookupAccountNameW, SID_NAME_USE};
+
+    let name: Vec<u16> = account.encode_utf16().chain([0]).collect();
+    // Two calls: the first says how large the SID and the domain name are.
+    let (mut sid_len, mut domain_len, mut kind): (u32, u32, SID_NAME_USE) = (0, 0, 0);
+    // SAFETY: `name` is NUL-terminated; the null buffers come with zero
+    // lengths, so the call only writes the sizes it needs into our counters.
+    unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            ptr::null_mut(),
+            &mut sid_len,
+            ptr::null_mut(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if sid_len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut sid = vec![0u8; sid_len as usize];
+    let mut domain = vec![0u16; domain_len.max(1) as usize];
+    // SAFETY: both buffers are as large as the counters say, which the call
+    // reads and does not exceed.
+    let ok = unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &mut sid_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let lsa_error = |status: NTSTATUS| {
+        // SAFETY: takes a plain integer and touches no memory of ours.
+        io::Error::from_raw_os_error(unsafe { LsaNtStatusToWinError(status) } as i32)
+    };
+    // SAFETY: an all-zero LSA_OBJECT_ATTRIBUTES is what LsaOpenPolicy asks
+    // for (its fields are reserved); the length is set below.
+    let mut attrs: LSA_OBJECT_ATTRIBUTES = unsafe { std::mem::zeroed() };
+    attrs.Length = size_of::<LSA_OBJECT_ATTRIBUTES>() as u32;
+    let mut policy: LSA_HANDLE = 0;
+    // SAFETY: a null system name means this machine; `attrs` and `policy`
+    // are valid for the call, which writes the handle only.
+    let status = unsafe {
+        LsaOpenPolicy(
+            ptr::null(),
+            &attrs,
+            (POLICY_CREATE_ACCOUNT | POLICY_LOOKUP_NAMES) as u32,
+            &mut policy,
+        )
+    };
+    if status != 0 {
+        return Err(lsa_error(status));
+    }
+    let mut units: Vec<u16> = right.encode_utf16().collect();
+    let bytes =
+        u16::try_from(units.len() * 2).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let right = LSA_UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: units.as_mut_ptr(),
+    };
+    // SAFETY: `policy` is open; `sid` holds the SID LookupAccountNameW wrote;
+    // `right` points into `units`, which outlives the call, with its length
+    // in bytes. One right.
+    let status = unsafe { LsaAddAccountRights(policy, sid.as_mut_ptr().cast(), &right, 1) };
+    // SAFETY: `policy` is the handle LsaOpenPolicy gave, closed once.
+    unsafe { LsaClose(policy) };
+    if status != 0 {
+        return Err(lsa_error(status));
+    }
+    Ok(())
+}
+
+/// Whether this process's token is elevated (`TokenElevation`).
+pub(super) fn token_is_elevated() -> io::Result<bool> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: the pseudo-handle of this process needs no closing; `token`
+    // is written once, on success.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    // SAFETY: `token` is open for query; `elevation` is a TOKEN_ELEVATION,
+    // and its size is what the call may write.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+    };
+    let err = io::Error::last_os_error();
+    // SAFETY: `token` is the handle OpenProcessToken gave, closed once.
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(elevation.TokenIsElevated != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::{offset_of, size_of};

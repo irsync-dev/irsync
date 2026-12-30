@@ -23,7 +23,9 @@ a Windows server either. With Windows on either side,
 it speaks: which versions of irsync's protocol, and which versions of the
 steps `pair` runs there. When both share a version with this client, the
 two can talk, and `pair` uses that irsync as it is, even an older one. It
-never upgrades a server that works with this client.
+never upgrades a server that works with this client. To upgrade one anyway,
+run `irsync update myserver` (see
+[irsync update](../reference/command-line.md#irsync-update)).
 
 When they share nothing, `pair` offers to upgrade the side that is older:
 

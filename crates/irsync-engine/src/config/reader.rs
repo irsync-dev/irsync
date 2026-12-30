@@ -40,7 +40,7 @@ struct RawFile {
     defaults: Option<RawDefaults>,
     daemon: Option<RawDaemon>,
     telemetry: Option<RawTelemetry>,
-    web_admin: Option<RawWebAdmin>,
+    panel: Option<RawPanel>,
     #[serde(default)]
     servers: BTreeMap<String, Spanned<RawServer>>,
     #[serde(default)]
@@ -112,7 +112,7 @@ struct RawTelemetry {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawWebAdmin {
+struct RawPanel {
     identity: Option<PathBuf>,
     #[serde(default, deserialize_with = "de_opt_web_listen")]
     listen: Option<String>,
@@ -273,7 +273,7 @@ fn de_opt_debug_addr<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, 
     Ok(Some(s))
 }
 
-/// The web admin's address as written, once [`parse_web_listen`] accepts it.
+/// The panel's address as written, once [`parse_web_listen`] accepts it.
 fn de_opt_web_listen<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let s = String::deserialize(d)?;
     parse_web_listen(&s).map_err(serde::de::Error::custom)?;
@@ -355,7 +355,7 @@ pub fn read_values(text: &str, path: &Path) -> Result<pb::Config, ConfigError> {
         defaults: raw.defaults.map(defaults),
         daemon: raw.daemon.map(daemon),
         telemetry: raw.telemetry.map(telemetry),
-        web_admin: raw.web_admin.map(|w| pb::WebAdmin {
+        panel: raw.panel.map(|w| pb::Panel {
             identity: w.identity.map(path_text),
             listen: w.listen,
             tls: w.tls,

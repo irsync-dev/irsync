@@ -9,10 +9,13 @@ import argparse
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import posts
+from pages import DRAFTS
 from switcher import DEV_URL, PUB_URL
 
 # Repository paths that the book replaces; Tasks 3-7 delete them one by one.
@@ -44,6 +47,10 @@ class _Page(HTMLParser):
         self.refs = []
 
     def handle_starttag(self, tag, attrs):
+        # The address a page gives itself for link cards.
+        given = dict(attrs)
+        if tag == "meta" and given.get("property") == "og:url" and given.get("content"):
+            self.refs.append(given["content"])
         for name, value in attrs:
             if value is None:
                 continue
@@ -135,6 +142,63 @@ def check_links(site_dir):
             if problem:
                 problems.append(problem)
     return problems
+
+
+_LOC = re.compile(r"<loc>([^<]*)</loc>")
+
+
+def check_sitemap(site_dir):
+    """Every address in the sitemap, which Zola writes for the site's own
+    pages, is a page of irsync.org."""
+    site_dir = Path(site_dir).resolve()
+    sitemap = site_dir / "sitemap.xml"
+    if not sitemap.is_file():
+        return ["sitemap.xml: no such file"]
+    problems = []
+    found = _LOC.findall(sitemap.read_text(encoding="utf-8"))
+    if not found:
+        problems.append("sitemap.xml: names no page")
+    for ref in found:
+        if not ref.startswith(PUB_URL + "/"):
+            problems.append(f"sitemap.xml: {ref}: not on {PUB_URL}")
+            continue
+        problem = _ref_problem(site_dir, {}, site_dir / "index.html", "sitemap.xml", ref)
+        if problem:
+            problems.append(problem)
+    return problems
+
+
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def check_feed(site_dir):
+    """The blog has a feed, and every address in it is a page of irsync.org:
+    a feed reader needs them in full."""
+    site_dir = Path(site_dir).resolve()
+    feed = site_dir / "blog" / "atom.xml"
+    if not feed.is_file():
+        return ["blog/atom.xml: no such file"] if (site_dir / "blog").is_dir() else []
+    try:
+        root = ET.parse(feed).getroot()
+    except ET.ParseError as e:
+        return [f"blog/atom.xml: {e}"]
+    problems = []
+    for link in root.iter(f"{_ATOM}link"):
+        ref = link.get("href", "")
+        if not ref.startswith(PUB_URL + "/"):
+            problems.append(f"blog/atom.xml: {ref}: not on {PUB_URL}")
+            continue
+        problem = _ref_problem(site_dir, {}, site_dir / "index.html", "blog/atom.xml", ref)
+        if problem:
+            problems.append(problem)
+    return problems
+
+
+def check_drafts(site_dir):
+    """The build does not show drafts (site/build.sh --drafts)."""
+    if (Path(site_dir) / DRAFTS).exists():
+        return ["this build shows drafts: do not deploy it"]
+    return []
 
 
 # The Markdown files of the repository that GitHub shows and that link to the
@@ -444,6 +508,24 @@ def check_flags(paths, flags):
     return problems
 
 
+def site_sources(repo):
+    """The sources of the site's own pages: the templates and the Markdown."""
+    repo = Path(repo)
+    found = sorted((repo / "site/theme/templates").rglob("*.html"))
+    contents = sorted(repo.glob("site/*/content"))
+    pages = [p for c in contents for p in sorted(c.rglob("*.md"))]
+    if not found or not pages:
+        raise SystemExit("check.py: no templates in site/theme/templates or no pages in "
+                         "site/*/content: have they moved?")
+    return found + pages
+
+
+def flag_sources(repo):
+    """The sources of the site's own pages whose irsync flags are checked:
+    all but a post written for an older irsync, which shows its commands."""
+    return [p for p in site_sources(repo) if p.suffix != ".md" or not posts.written_for(p)]
+
+
 # ---- CLI ------------------------------------------------------------------
 
 
@@ -469,6 +551,8 @@ def main(argv=None):
     problems = []
     if args.site_dir is not None:
         problems += check_links(args.site_dir) + check_html_links(args.site_dir)
+        problems += check_sitemap(args.site_dir) + check_feed(args.site_dir)
+        problems += check_drafts(args.site_dir)
         problems += check_doc_links(repo, args.site_dir)
         problems += check_fonts(args.site_dir)
         problems += check_moved(repo, MOVED_FILES)
@@ -476,7 +560,7 @@ def main(argv=None):
             problems += check_dist_links(args.site_dir, args.dist)
     if args.irsync:
         pages = sorted((repo / "book/src").rglob("*.md"))
-        pages += sorted((repo / "site/pages").glob("*.html")) + [repo / "README.md"]
+        pages += flag_sources(repo) + [repo / "README.md"]
         # The pages may use a command the help hides; its flags count too.
         known = cli_flags(args.irsync, also=documented_commands(pages))
         problems += check_flags(pages, known | hidden_flags(args.irsync))

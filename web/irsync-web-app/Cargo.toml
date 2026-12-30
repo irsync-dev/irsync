@@ -1,6 +1,6 @@
 [package]
 name = "irsync-web-app"
-description = "The web admin's page in the browser: the screens of irsync-web-ui on the web admin's JSON calls"
+description = "The web admin panel in the browser: the screens of irsync-web-ui on the panel's JSON calls"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

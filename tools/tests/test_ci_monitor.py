@@ -101,6 +101,150 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(usage.ctypes.sizeof(usage.Limits), 144)
 
 
+class FreezeTests(unittest.TestCase):
+    """The disk freezes the summary lists, from samples a second apart."""
+    START = 1_800_000_000  # 2027-01-15 08:00:00 UTC
+    STEPS = [{"step": "1", "job": "check", "command": "cargo fmt", "seconds": "2"},
+             {"step": "2", "job": "check", "command": "cargo nextest run | tee log", "seconds": "60"}]
+
+    def peaks(self, samples, stall_data=True):
+        """Peaks after one sample a second: F is frozen, s stalled with a
+        busy CPU, anything else is a quiet second."""
+        peaks = monitor.Peaks()
+        for i, kind in enumerate(samples):
+            row = {"time": self.START + i + 1, "job": "check", "step": "1" if i < 3 else "2",
+                   "cpu_percent": 5.0 if kind == "F" else 60.0, "memory_used_bytes": 1}
+            if stall_data:
+                row["stalled_io_percent"] = 99.0 if kind in "Fs" else 2.0
+            peaks.add(row, [], 1.0)
+        return peaks
+
+    def table(self, peaks):
+        info = {"cpu": "x", "cores": 2, "memory_bytes": 2**30}
+        lines = monitor.summary(info, peaks, self.STEPS, [], 0.0).splitlines()
+        return [line for line in lines if "freeze" in line.lower() or line.startswith("| 0")]
+
+    def test_one_freeze(self):
+        peaks = self.peaks("....FFFFFF..")
+        self.assertEqual(peaks.freezes(), [(self.START + 4, self.START + 10, "check", "2", False)])
+        self.assertEqual(self.table(peaks), [
+            "| Disk freezes (UTC) | Seconds | Step |",
+            "| 08:00:04 to 08:00:10 | 6 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_two_freezes(self):
+        peaks = self.peaks("FFFFF.." + "." * 60 + "FFFFFFFF.")
+        self.assertEqual([(f[0] - self.START, f[1] - self.START, f[3]) for f in peaks.freezes()],
+                         [(0, 5, "1"), (67, 75, "2")])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:00 to 08:00:05 | 5 | 1: `cargo fmt` |",
+            "| 08:01:07 to 08:01:15 | 8 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_a_short_stall_is_no_freeze(self):
+        # Four seconds, and five with a break in the middle.
+        peaks = self.peaks("..FFFF...FFF.FF..")
+        self.assertEqual(peaks.freezes(), [])
+        self.assertEqual(self.table(peaks), [])
+
+    def test_a_stall_with_a_busy_cpu_is_no_freeze(self):
+        self.assertEqual(self.peaks("..ssssssss..").freezes(), [])
+
+    def test_a_freeze_still_going_at_the_end(self):
+        peaks = self.peaks("....FFFFFFF")
+        self.assertEqual(peaks.freezes(), [(self.START + 4, self.START + 11, "check", "2", True)])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:04 to 08:00:11, still frozen when the job ended | 7 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_no_stall_data(self):
+        peaks = self.peaks("....FFFFFFFF..", stall_data=False)
+        self.assertEqual(peaks.freezes(), [])
+        self.assertEqual(self.table(peaks), [])
+
+    def test_a_step_that_was_not_recorded(self):
+        peaks = self.peaks("FFFFFF.")
+        lines = monitor.summary({"cpu": "x", "cores": 2, "memory_bytes": 2**30}, peaks, [], [], 0.0)
+        self.assertIn("| 08:00:00 to 08:00:06 | 6 | 1 |", lines)
+
+
+class HeadingTests(unittest.TestCase):
+    INFO = {"system": "Linux", "machine": "x86_64", "cpu": "x", "cores": 2, "memory_bytes": 2**30}
+
+    def heading(self, **more):
+        return monitor.summary({**self.INFO, **more}, monitor.Peaks(), [], [], 0.0).splitlines()[0]
+
+    def test_the_heading_names_the_runner(self):
+        self.assertEqual(self.heading(github_job="check", runner_name="ci-deb-x64-l-5"),
+                         "### Machine use: Linux x86_64, check on ci-deb-x64-l-5")
+        self.assertEqual(self.heading(runner_name="ci-deb-x64-l-5"),
+                         "### Machine use: Linux x86_64 on ci-deb-x64-l-5")
+
+    def test_the_heading_without_a_runner(self):
+        # A developer's machine, and the FreeBSD VM, which gets none of GitHub's variables.
+        self.assertEqual(self.heading(github_job="check"), "### Machine use: Linux x86_64, check")
+        self.assertEqual(self.heading(), "### Machine use: Linux x86_64")
+
+
+class StallTests(unittest.TestCase):
+    """The stalls the summary lists, from the time between samples."""
+    START = FreezeTests.START
+    STEPS = FreezeTests.STEPS
+
+    def peaks(self, gaps, frozen=()):
+        """Peaks after samples this many seconds apart; those whose number is
+        in frozen also show a disk freeze."""
+        peaks = monitor.Peaks()
+        now = self.START
+        for i, seconds in enumerate(gaps):
+            now += seconds
+            peaks.add({"time": now, "job": "check", "step": "1" if i < 3 else "2", "memory_used_bytes": 1,
+                       "cpu_percent": 5.0, "stalled_io_percent": 99.0 if i in frozen else 30.0}, [], seconds)
+        return peaks
+
+    def table(self, peaks):
+        info = {"cpu": "x", "cores": 2, "memory_bytes": 2**30}
+        lines = monitor.summary(info, peaks, self.STEPS, [], 0.0).splitlines()
+        return [line for line in lines if line.startswith(("| Stalls", "| Disk freezes", "| 0"))]
+
+    def test_one_stall(self):
+        # As in #1312: many gaps, with normal seconds between them.
+        peaks = self.peaks([1.0] * 4 + [3.0, 1.0, 1.0, 4.0, 1.0, 2.0] + [1.0] * 20)
+        self.assertEqual(peaks.stalls(), [(self.START + 4, self.START + 16, 6.0, "check", "2", False)])
+        self.assertEqual(self.table(peaks), [
+            "| Stalls (UTC) | Seconds lost | Step |",
+            "| 08:00:04 to 08:00:16 | 6 of 12 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_two_stalls(self):
+        peaks = self.peaks([7.0] + [1.0] * 30 + [6.0, 2.0] + [1.0] * 5)
+        self.assertEqual([(s[0] - self.START, s[1] - self.START, s[2], s[4]) for s in peaks.stalls()],
+                         [(0, 7, 6.0, "1"), (37, 45, 6.0, "2")])
+        self.assertEqual(len(self.table(peaks)), 3)
+
+    def test_gaps_too_small_to_count(self):
+        # Jitter in every sample, a stall of four seconds, and gaps far apart.
+        for gaps in ([1.4] * 100, [1.0, 5.0, 1.0], ([3.0] + [1.0] * 15) * 5):
+            peaks = self.peaks(gaps)
+            self.assertEqual(peaks.stalls(), [])
+            self.assertEqual(self.table(peaks), [])
+
+    def test_a_stall_still_going_at_the_end(self):
+        peaks = self.peaks([1.0] * 4 + [4.0, 4.0])
+        self.assertEqual(peaks.stalls(), [(self.START + 4, self.START + 12, 6.0, "check", "2", True)])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:04 to 08:00:12, still stalled when the job ended | 6 of 8 | "
+            "2: `cargo nextest run \\| tee log` |"])
+
+    def test_a_disk_freeze_is_not_listed_twice(self):
+        peaks = self.peaks([1.0] * 4 + [4.0, 5.0] + [1.0] * 5, frozen=(4, 5))
+        self.assertEqual(len(peaks.freezes()), 1)
+        self.assertEqual(peaks.stalls(), [])
+        self.assertEqual(self.table(peaks)[0], "| Disk freezes (UTC) | Seconds | Step |")
+        self.assertEqual(len(self.table(peaks)), 2)
+
+    def test_a_stall_next_to_a_disk_freeze(self):
+        peaks = self.peaks([1.0] * 4 + [6.0, 1.0, 7.0, 1.0], frozen=(4,))
+        self.assertEqual(len(peaks.freezes()), 1)
+        self.assertEqual([(s[0] - self.START, s[2]) for s in peaks.stalls()], [(11, 6.0)])
+
+
 @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class RecordTests(unittest.TestCase):
     def setUp(self):
@@ -119,15 +263,18 @@ class RecordTests(unittest.TestCase):
             time.sleep(0.2)
 
     def test_a_run_gives_every_file(self):
-        with mock.patch.dict(os.environ, self.env):
+        with mock.patch.dict(os.environ, {**self.env, "RUNNER_NAME": "ci-test-1"}):
             m = usage.start()
             self.assertIsNotNone(m)
             # The commands, and the tests that run ci.sh, do not see the switch.
             self.assertNotIn("IRSYNC_CI_MONITOR", os.environ)
             m.start_job("check")
             self.wait_for_samples(1)
-            busy = ("import time; x = bytearray(200 << 20); end = time.time() + 3\n"
-                    "while time.time() < end: pass\nraise SystemExit(3) # not-in-the-samples")
+            # Three seconds for the samples, and longer on a busy machine, until
+            # it has used the CPU time checked below (#1278).
+            busy = ("import os, time; x = bytearray(200 << 20); end = time.time() + 3\n"
+                    "while time.time() < end or os.times().user < 1.5: pass\n"
+                    "raise SystemExit(3) # not-in-the-samples")
             self.assertEqual(m.run([sys.executable, "-c", busy]), 3)
             self.assertEqual(m.run([sys.executable, "-c", "import os; os.kill(os.getpid(), 9)"]), -9)
             with self.assertRaises(FileNotFoundError):
@@ -146,7 +293,10 @@ class RecordTests(unittest.TestCase):
         with open(os.path.join(self.out, "processes.csv")) as f:
             self.assertNotIn("not-in-the-samples", f.read())
         with open(os.path.join(self.out, "machine.json")) as f:
-            self.assertGreater(json.load(f)["memory_bytes"], 0)
+            info = json.load(f)
+        self.assertGreater(info["memory_bytes"], 0)
+        # With the run and its attempt, the runner's name tells which job this was.
+        self.assertEqual(info["runner_name"], "ci-test-1")
         with open(self.page) as f:
             self.assertIn("| Memory |", f.read())
 

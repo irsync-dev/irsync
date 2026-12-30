@@ -199,21 +199,19 @@ pub static KEYS: &[Key] = &[
     with("telemetry.otlp_protocol", Str, || {
         one(OtlpProtocol::DEFAULT.as_str())
     }),
-    key("web_admin", Table),
-    with("web_admin.identity", Path, || {
-        as_written(&Settings::default().web_admin.identity)
+    key("panel", Table),
+    with("panel.identity", Path, || {
+        as_written(&Settings::default().panel.identity)
     }),
-    with("web_admin.listen", Str, || {
-        one(Settings::default().web_admin.listen)
+    with("panel.listen", Str, || {
+        one(Settings::default().panel.listen)
     }),
-    with("web_admin.tls", Bool, || {
-        one(Settings::default().web_admin.tls)
+    with("panel.tls", Bool, || one(Settings::default().panel.tls)),
+    with("panel.cert", Path, || {
+        as_written(&Settings::default().panel.cert)
     }),
-    with("web_admin.cert", Path, || {
-        as_written(&Settings::default().web_admin.cert)
-    }),
-    with("web_admin.cert_key", Path, || {
-        as_written(&Settings::default().web_admin.cert_key)
+    with("panel.cert_key", Path, || {
+        as_written(&Settings::default().panel.cert_key)
     }),
     // A server's keys fall back to [defaults]'s: none has a default of
     // its own.

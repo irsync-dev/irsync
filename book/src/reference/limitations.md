@@ -16,8 +16,10 @@
   relays are much slower. When one end sits behind a symmetric NAT and the
   other behind a symmetric or port-restricted NAT, hole punching fails. Then
   run a self-hosted relay and point `relay` in `[defaults]` and `[daemon]`
-  at it, or set `relay = "transfer"` to accept n0's relays. A few packets
-  may cross n0's relay before a sync notices a path change and stops.
+  at it, or set `relay = "transfer"` to accept n0's relays. When the direct
+  path dies during a sync, the sync stops after 10 seconds without a
+  packet, before iroh would send its data over n0's relay; iroh's own
+  messages still pass through the relay.
   [Configuration](configuration.md#defaults) has the keys, and
   [Connections](../explanation/connections.md#relays) explains relays.
 - **Several sources with `--delete` can delete what an earlier source
@@ -26,13 +28,14 @@
   the `T/a.iso` that was just copied. rsync merges the sources into one list
   and does not. The same happens with `a/ b/`.
 - **Tab completes nothing on a server.** [`irsync completions`](command-line.md#irsync-completions)
-  completes commands, flags and the files on this machine. It never asks a
-  server, so `myserver:/srv/pho<Tab>` completes nothing: type the path in
+  completes commands, flags, the files on this machine and the names in its
+  config file. It never asks a server, so `myserver:/srv/pho<Tab>` completes nothing: type the path in
   full, or look it up with `irsync ls myserver:/srv/`. This is on purpose:
   completing there would connect to the server on every Tab, and hang while
-  it is out of reach. Saved server names are not completed either.
+  it is out of reach.
 - **Linux, macOS and Windows**, on x86_64 and aarch64, as client and as
-  daemon. Windows has limits of its own; see [Windows](#windows).
+  daemon. Windows and macOS have limits of their own; see [Windows](#windows)
+  and [macOS](#macos).
 - **No extended attributes or ACLs.** `irsync` copies neither; see
   [rsync options irsync does not have](#rsync-options-irsync-does-not-have).
 - **Some volumes keep times only to the second.** ext4 made with 128-byte
@@ -57,7 +60,9 @@
   `this volume cannot hold symlinks (exFAT and FAT32 have none)`. Windows
   rounds times up to 2 seconds on both, so the first sync after a stick
   moves between Windows and another system can set times again;
-  `--modify-window=2` prevents that. macOS keeps extended attributes there
+  `--modify-window=2` prevents that. Both ignore case, so of two names that
+  differ only by case the second fails with `differs only by case from
+  NAME`. macOS keeps extended attributes there
   in files of its own, named `._NAME`. On a Mac, `--delete` leaves one alone
   as long as `NAME` is there, unless you add `--delete-system-files`. On
   Linux and Windows they are files like any other, so a sync there with
@@ -164,7 +169,14 @@ macOS in both directions. What is different there:
   also holds for a file renamed by case only, such as `readme` to `README`:
   with `--delete` the old name stays, and every run reports the clash. Sync
   once with `--delete-before`, which removes the old name first, or rename
-  it by hand.
+  it by hand. `--delete-during` also removes a renamed folder's old name
+  first when that name sorts before the new one, as `Docs` does before
+  `docs`: the folder is then sent again under its new name.
+- **A short name of another entry fails.** A volume that makes 8.3 short
+  names answers to `LONGFI~1.TXT` for `longfilename.txt`. A new name that
+  is such a second name of an entry already in its folder fails with `is
+  another name of NAME`, and the one there stays as it is. Rename it on the
+  sending side.
 - **Files in use.** When another program holds a file so that it cannot be
   replaced or removed, or a source file is held open with no sharing for
   reading, irsync tries again for about a second, then fails that file with
@@ -204,7 +216,7 @@ side does with each thing a sync carries:
 | Permissions (`-p`) | Ignored. | `0644` for a file, `0755` for a directory, `0777` for a symlink. |
 | Owner and group (`-o`, `-g`) | Never carried. | Never carried. |
 | Symlinks (`-l`) | Made where the user may (see [Windows](#windows)). | Sent with their target. |
-| Hard links (`-H`) | Kept. | Found by file id and volume. |
+| Hard links (`-H`) | Kept, up to the 1024 names NTFS allows for one file. A name beyond that fails with an error by itself; the rest of the sync goes on. | Found by file id and volume. |
 | FIFOs and devices (`-D`) | Skipped, with one warning. | None exist. |
 | Sparse files (`-S`) | The content arrives, but the file is not made sparse. | Never reported as sparse. |
 
@@ -223,7 +235,17 @@ side does with each thing a sync carries:
   a file is not sent again because NTFS dropped the last digits of its time.
 - **Symlink targets.** A relative target has its `/` turned into `\` on the
   way to Windows, and its `\` into `/` on the way back. An absolute target
-  is kept as it is.
+  of Windows, such as `C:\x`, is kept as it is. An absolute target of Unix,
+  such as `/Users/me/x`, has no drive letter, so Windows reads it as a path
+  from the top of the drive the link is on: it arrives as `\Users\me\x`, and
+  goes back to Unix as `/Users/me/x`.
+- **A `\` shows as `\134` on Unix.** irsync shows a character it cannot print
+  as `\` and three octal digits, so on Unix it shows a `\` in a name or a
+  link target that way too: a link to `C:\Windows` is listed as
+  `C:\134Windows`. Only what is printed changes; the name stays as it is.
+- **Attributes and streams stay behind.** A file's Windows attributes, such
+  as read-only or hidden, and its alternate data streams are not sent. Only
+  the main content arrives.
 - **Special files.** The skipped FIFOs and devices do not make the session
   fail. The warning, `skipped N special files: this system has none`, comes
   once per session. When a session whose plan was complete resumes after a
@@ -231,3 +253,29 @@ side does with each thing a sync carries:
   shows it again.
 
 The same rules hold between two Windows machines.
+
+## macOS
+
+- **Names that differ only by case, or only by Unicode form, clash.** A Mac
+  volume ignores case by default, and it always takes the two Unicode forms
+  of a name as the same name: `é` written as one character, or as `e`
+  followed by an accent. When a source holds both names of such a pair, such
+  as a case-sensitive folder on Windows or Linux, the first arrives. The
+  second fails with `differs only by case from NAME` or `differs only by
+  Unicode form from NAME`, and the one there stays as it is. This also holds
+  for a file renamed by case only; see [Windows](#windows) for what to do
+  then. Rename one name of a pair at the source.
+- **HFS+, FAT32 and exFAT change the form of accented names.** On these
+  volumes a Mac stores `é` as `e` followed by an accent, whichever form
+  arrives. irsync takes the two for the same name, so a repeated sync onto
+  such a volume sends nothing again. A sync from it sends the names in the
+  changed form. APFS keeps names as they arrive.
+- **Names that are not valid text fail.** A Mac volume holds only names that
+  are valid UTF-8. A name that Windows allows but that is not valid text,
+  one with half of a UTF-16 pair, fails by itself with `not a valid name on
+  this system`, and the rest of the sync goes on.
+- **macOS's own files are synced like any other.** `.DS_Store`, `._NAME`
+  files and folders such as `.Trashes` and `.Spotlight-V100` are sent like
+  other files, also to Linux and Windows. At the top of a volume, so is
+  `.fseventsd`. Leave them out with `--exclude`. File flags such as `uchg`
+  (locked) and the creation time are not sent.

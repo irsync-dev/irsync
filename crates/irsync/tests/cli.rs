@@ -65,6 +65,30 @@ fn pair_parses_host_and_flags() {
 }
 
 #[test]
+fn update_parses_its_host_and_flags() {
+    match parse(&["update"]).cmd {
+        Some(Command::Update(u)) => {
+            assert!(u.host.is_none() && u.rsh.is_none() && !u.yes && !u.force)
+        }
+        c => panic!("not Update: {c:?}"),
+    }
+    match parse(&["update", "-y", "-f", "--rsh", "ssh -p 2222", "me@nas"]).cmd {
+        Some(Command::Update(u)) => {
+            assert_eq!(u.host.as_deref(), Some("me@nas"));
+            assert_eq!(u.rsh.as_deref(), Some("ssh -p 2222"));
+            assert!(u.yes && u.force);
+        }
+        c => panic!("not Update: {c:?}"),
+    }
+    // One channel at a time.
+    let e = parse_err(&["update", "--beta", "--alpha"]);
+    assert!(e.contains("cannot be used with"), "{e}");
+    // Without a host there is nothing to log in to.
+    let e = parse_err(&["update", "--rsh", "ssh"]);
+    assert!(e.contains("HOST"), "{e}");
+}
+
+#[test]
 fn sync_has_no_ssh_flags() {
     for flag in [
         &["--ssh"][..],

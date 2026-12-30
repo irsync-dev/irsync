@@ -1,0 +1,27 @@
+# irsync.org, and its staging copy dev.irsync.org.
+# site/build.py runs Zola on a copy of this folder; see "The pages" in
+# book/src/contributing/website.md.
+base_url = "https://irsync.org"
+title = "irsync"
+default_language = "en"
+theme = "irsync"
+compile_sass = false
+generate_robots_txt = false
+
+[markdown.highlighting]
+# A misspelt language stops the build. Zola keeps the name of a language only
+# when it has a grammar for it, and site/tools/draw_blocks.py finds the
+# diagrams and charts by that name: hence the two empty grammars.
+error_on_missing_language = true
+extra_grammars = ["themes/irsync/grammars/d2.json", "themes/irsync/grammars/vega-lite.json"]
+# The build writes both from site/tokens.json (code_theme in
+# site/tools/pages.py). Zola puts the colours into the page.
+extra_themes = ["code-light.json", "code-dark.json"]
+light_theme = "irsync-light"
+dark_theme = "irsync-dark"
+
+[extra]
+# Where the shared templates' links to irsync.org start.
+root = "/"
+# Where the page finds its stylesheet, fonts, icon and scripts.
+assets = "/"

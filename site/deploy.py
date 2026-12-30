@@ -48,6 +48,9 @@ def run(*cmd, **kw):
 
 
 def worker_deploy(directory, worker):
+    # Written by site/build.sh --drafts (site/tools/pages.py).
+    if os.path.exists(os.path.join(directory, "DRAFTS")):
+        raise Fail(f"refusing to deploy {directory}: it shows drafts; build it without --drafts")
     npx = shutil.which("npx")
     if npx is None:
         raise Fail("site/deploy.sh: npx not found; install node")

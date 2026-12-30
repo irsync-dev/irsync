@@ -1,7 +1,9 @@
 # Manage a server from your client
 
 `irsync remote` changes a server's exports, clients and grants from your
-own machine, without ssh. It uses the same connection a sync does.
+own machine, without ssh. It uses the same connection a sync does. To make
+the same changes in a browser, use the
+[web admin panel](web-admin-panel.md).
 
 ## Give a client the right
 
@@ -222,3 +224,4 @@ See [Trace and capture the protocol](../contributing/protocol-debugging.md).
 - [Management commands](../reference/management.md)
 - [Rights on a client](../reference/configuration.md#rights-on-a-client)
 - [Change exports and settings](change-exports.md)
+- [Manage a server with the web admin panel](web-admin-panel.md)

@@ -1,0 +1,66 @@
+//! Windows services (ADR-0071), which Unix does not have: a service
+//! manager there runs `irsync daemon` itself. Each call fails, or says
+//! there is nothing, so the code that uses them compiles everywhere.
+
+use std::ffi::OsString;
+use std::time::Duration;
+
+pub use crate::service_types::*;
+
+/// This system has no Windows services.
+pub const SERVICES: bool = false;
+
+const NONE: &str = "Windows services exist only on Windows";
+
+/// Fails: only Windows runs the daemon through a service manager's own
+/// entry point.
+pub fn run_service(_body: impl FnOnce() -> i32 + Send + 'static) -> anyhow::Result<i32> {
+    anyhow::bail!("this command runs the daemon as a Windows service; elsewhere use irsync daemon")
+}
+
+/// Does nothing: there is no service manager to tell.
+pub fn ready() {}
+
+/// Fails: no Windows services here.
+pub fn install_service(_spec: &ServiceSpec) -> anyhow::Result<()> {
+    anyhow::bail!(NONE)
+}
+
+/// Fails: no Windows services here.
+pub fn start_service(_name: &str) -> anyhow::Result<()> {
+    anyhow::bail!(NONE)
+}
+
+/// None: no Windows services here.
+pub fn service_status(_name: &str) -> anyhow::Result<Option<ServiceStatusInfo>> {
+    Ok(None)
+}
+
+/// Fails: no Windows services here.
+pub fn wait_for_service(
+    _name: &str,
+    _state: ServiceRunState,
+    _timeout: Duration,
+) -> anyhow::Result<ServiceStatusInfo> {
+    anyhow::bail!(NONE)
+}
+
+/// Fails: no Windows services here.
+pub fn stop_service(_name: &str, _timeout: Duration) -> anyhow::Result<u32> {
+    anyhow::bail!(NONE)
+}
+
+/// Nothing to remove: no Windows services here.
+pub fn remove_service(_name: &str, _timeout: Duration) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// None: no Windows services here.
+pub fn service_command_line(_name: &str) -> anyhow::Result<Option<OsString>> {
+    Ok(None)
+}
+
+/// Whether this process runs as root.
+pub fn is_elevated() -> bool {
+    super::euid() == 0
+}

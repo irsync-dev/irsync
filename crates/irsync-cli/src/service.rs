@@ -4,7 +4,8 @@
 //! them. [`daemon`] starts, keeps and stops the daemon itself.
 
 pub mod daemon;
-pub mod web_admin;
+pub mod panel;
+pub mod scm;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,6 +21,11 @@ pub enum ServiceOutcome {
     Systemd,
     /// The launchd agent is set up and running.
     Launchd,
+    /// The Windows service of this name is set up and running.
+    WindowsService(String),
+    /// A Windows service of this name that irsync did not set up is there;
+    /// it was left alone.
+    ForeignService(String),
     /// `--no-service`: nothing was done.
     Skipped,
     /// Another daemon holds the lock: the service was left alone.
@@ -37,12 +43,12 @@ pub enum ServiceOutcome {
 /// comment in the plist) that says they are its own.
 pub const MARKER: &str = "Written by irsync pair";
 
-/// Which of irsync's services: the daemon, or the web admin beside it
+/// Which of irsync's services: the daemon, or the panel beside it
 /// (ADR-0059).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
     Daemon,
-    WebAdmin,
+    Panel,
 }
 
 impl Which {
@@ -50,7 +56,7 @@ impl Which {
     fn unit(self) -> &'static str {
         match self {
             Which::Daemon => "irsync",
-            Which::WebAdmin => "irsync-web-admin",
+            Which::Panel => "irsync-panel",
         }
     }
 
@@ -58,7 +64,7 @@ impl Which {
     fn label(self) -> &'static str {
         match self {
             Which::Daemon => "org.irsync.daemon",
-            Which::WebAdmin => "org.irsync.web-admin",
+            Which::Panel => "org.irsync.panel",
         }
     }
 
@@ -66,14 +72,14 @@ impl Which {
     fn command(self) -> &'static str {
         match self {
             Which::Daemon => "daemon",
-            Which::WebAdmin => "web-admin",
+            Which::Panel => "panel",
         }
     }
 
     fn description(self) -> &'static str {
         match self {
             Which::Daemon => "irsync daemon",
-            Which::WebAdmin => "irsync web admin",
+            Which::Panel => "irsync web admin panel",
         }
     }
 }
@@ -92,8 +98,8 @@ pub fn unit_path(w: Which, home: &Path, m: Manager) -> PathBuf {
 /// writes its log there and keeps it small itself.
 fn args(w: Which, config: &Path, log: Option<&Path>) -> Vec<String> {
     let config = config.to_string_lossy().into_owned();
-    if w == Which::WebAdmin {
-        return vec!["web-admin".to_string(), "--config".to_string(), config];
+    if w == Which::Panel {
+        return vec!["panel".to_string(), "--config".to_string(), config];
     }
     let mut v = vec![
         "daemon".to_string(),
@@ -164,10 +170,10 @@ pub fn unit_text(w: Which, m: Manager, exe: &Path, config: &Path, log: &Path) ->
                 .chain(rest.iter().map(|s| s.as_str()))
                 .map(|s| format!("<string>{}</string>", xml_escape(s)))
                 .collect();
-            // The web admin keeps no log of its own: launchd's file is it.
+            // The panel keeps no log of its own: launchd's file is it.
             let out = match w {
                 Which::Daemon => daemon::err_path(log),
-                Which::WebAdmin => log.to_path_buf(),
+                Which::Panel => log.to_path_buf(),
             };
             let log = xml_escape(&out.to_string_lossy());
             format!(
@@ -931,52 +937,55 @@ mod tests {
     }
 
     #[test]
-    fn the_web_admin_has_units_of_its_own() {
+    fn the_panel_has_units_of_its_own() {
         let h = Path::new(HOME);
         assert_eq!(
-            unit_path(Which::WebAdmin, h, Manager::Systemd),
-            h.join(".config/systemd/user/irsync-web-admin.service")
+            unit_path(Which::Panel, h, Manager::Systemd),
+            h.join(".config/systemd/user/irsync-panel.service")
         );
         assert_eq!(
-            unit_path(Which::WebAdmin, h, Manager::Launchd),
-            h.join("Library/LaunchAgents/org.irsync.web-admin.plist")
+            unit_path(Which::Panel, h, Manager::Launchd),
+            h.join("Library/LaunchAgents/org.irsync.panel.plist")
         );
         let exe = Path::new(EXE);
         let unit = unit_text(
-            Which::WebAdmin,
+            Which::Panel,
             Manager::Systemd,
             exe,
             Path::new(CONFIG),
             Path::new(LOG),
         );
-        assert!(unit.contains("Description=irsync web admin"), "{unit}");
+        assert!(
+            unit.contains("Description=irsync web admin panel"),
+            "{unit}"
+        );
         assert!(
             unit.contains(&format!(
-                "ExecStart=\"{EXE}\" \"web-admin\" \"--config\" \"{CONFIG}\"\n"
+                "ExecStart=\"{EXE}\" \"panel\" \"--config\" \"{CONFIG}\"\n"
             )),
             "{unit}"
         );
         let plist = unit_text(
-            Which::WebAdmin,
+            Which::Panel,
             Manager::Launchd,
             exe,
             Path::new(CONFIG),
             Path::new(LOG),
         );
         assert!(
-            plist.contains("<string>org.irsync.web-admin</string>"),
+            plist.contains("<string>org.irsync.panel</string>"),
             "{plist}"
         );
-        assert!(plist.contains("<string>web-admin</string>"), "{plist}");
-        // Ours either way; a hand-written unit that runs `web-admin` uses
+        assert!(plist.contains("<string>panel</string>"), "{plist}");
+        // Ours either way; a hand-written unit that runs `panel` uses
         // this binary, one that runs the daemon does not count.
         assert_eq!(
-            classify(Which::WebAdmin, Some(&unit), Manager::Systemd, exe, h),
+            classify(Which::Panel, Some(&unit), Manager::Systemd, exe, h),
             Existing::Ours
         );
-        let hand = format!("[Service]\nExecStart={EXE} web-admin\n");
+        let hand = format!("[Service]\nExecStart={EXE} panel\n");
         assert_eq!(
-            classify(Which::WebAdmin, Some(&hand), Manager::Systemd, exe, h),
+            classify(Which::Panel, Some(&hand), Manager::Systemd, exe, h),
             Existing::UsesThisBinary
         );
         assert_eq!(

@@ -41,6 +41,22 @@ pub struct SessionSummary {
     pub failed: bool,
 }
 
+/// How a session's paths are shown in its lines, as rsync names them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Shown {
+    /// As they are: only a directory's contents are copied (a trailing
+    /// slash).
+    #[default]
+    AsTheyAre,
+    /// Under the source directory's own name, which is copied itself (no
+    /// trailing slash): `lisbon` for `lisbon/IMG_0412.jpg`.
+    Under(Vec<u8>),
+    /// A single-file session: its file by the source's name, whatever the
+    /// receiver calls it, as `a.jpg` copied to `new` (the paths carry the
+    /// receiver's name, `SingleFile::wire`).
+    File(Vec<u8>),
+}
+
 /// Something worth telling the user about, emitted as a session runs.
 /// Events are best-effort: a slow reporter loses some (`Lagged`), and the
 /// final [`Outcome`] is authoritative for totals.
@@ -67,6 +83,10 @@ pub enum Event {
     FileSent(RelPath),
     /// A file was placed (receiver) or acknowledged (sender); its size.
     FileDone(RelPath, u64),
+    /// The receiver found this file's content unchanged and left it in
+    /// place (sender). Not a transfer: its bytes are in the receiver's
+    /// skipped count (`PeerSkipped`), so it only ends the file's row.
+    FileInPlace(RelPath),
     /// A dry run (`-n`) found this file would be transferred; listed for
     /// `-v`, counted nowhere.
     WouldTransfer(RelPath),
@@ -118,6 +138,9 @@ pub enum Event {
         from: String,
         to: String,
     },
+    /// How the session's paths are shown, after its `SessionStart`: by
+    /// rsync's names (see [`Shown`]).
+    Named(Shown),
     /// A session (one source) ended, well or not: where its time went.
     SessionEnd(std::sync::Arc<SessionSummary>),
     Conn(reconnect::ConnState),
@@ -211,12 +234,17 @@ pub struct Busy {
     pub skipped_bytes: std::sync::atomic::AtomicU64,
     /// Paths this side's deletion pass removed so far.
     pub deleted: std::sync::atomic::AtomicU64,
+    /// Of those, the paths removed on this connection.
+    pub deleted_here: std::sync::atomic::AtomicU64,
     /// The deletion pass's candidate count once known, else 0.
     pub delete_total: std::sync::atomic::AtomicU64,
     /// File data this side's receiver took in on this connection.
     pub received: std::sync::atomic::AtomicU64,
     /// On a daemon that can tell: how full its UDP receive buffers are.
     pub udp: Option<crate::net::udp_watch::UdpWatch>,
+    /// Receiver: what the session listed, skipped and created so far, over
+    /// every connection (see `session::counts`).
+    pub(crate) counts: super::counts::LiveCounts,
 }
 
 impl Busy {
@@ -233,6 +261,7 @@ impl Busy {
             walking,
             skipped_bytes: self.skipped_bytes.load(Relaxed),
             deleted_count: self.deleted.load(Relaxed),
+            deleted_here: self.deleted_here.load(Relaxed),
             delete_total: self.delete_total.load(Relaxed),
             received_bytes: self.received.load(Relaxed),
             udp: self
@@ -240,6 +269,9 @@ impl Busy {
                 .as_ref()
                 .and_then(|w| w.current())
                 .map(|u| u.to_wire()),
+            counts: Some(self.counts.get())
+                .filter(|c| !c.is_zero())
+                .map(|c| c.to_wire()),
         }
     }
 }

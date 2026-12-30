@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block main %}{% set v = load_data(path="versions.json") %}<main>
+      <section
+        class="grid items-start gap-x-8 gap-y-10 pt-4 pb-10 sm:pt-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-x-12"
+        aria-labelledby="headline"
+      >
+        <div>
+          <h1 id="headline" class="max-w-[18ch] text-display">
+            Resilient file sync over any network
+          </h1>
+          <p
+            class="mt-4 max-w-[36em] text-lede"
+          >
+            Copy files and directory trees the way rsync does, directly between
+            your devices, with irsync on both ends.
+          </p>
+          <ul class="mt-5 flex max-w-[36em] flex-col gap-2">
+            <li>
+              <strong class="font-condensed font-semibold"
+                >No open ports.</strong
+              >
+              Connects directly through NATs and firewalls, or
+              <a href="/book/how-to/direct-and-relay.html">through a relay</a>
+              when it can't, all powered by
+              <a href="https://www.iroh.computer/">iroh</a>.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Survives network changes and outages.</strong
+              >
+              A transfer keeps going through roaming, brownouts and
+              <a href="/book/explanation/sessions-and-resume.html#when-the-connection-drops"
+                >dropped connections</a
+              >.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Private and authenticated.</strong
+              >
+              Traffic is encrypted end to end, and each side
+              <a href="/book/explanation/identity-and-trust.html"
+                >trusts only the keys it was given</a
+              >.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Correctness first.</strong
+              >
+              A completed <code>irsync -a --delete</code> of a source that is
+              not changing
+              <a href="/book/explanation/correctness.html"
+                >leaves an exact copy</a
+              >.
+            </li>
+          </ul>
+          <p class="mt-6 flex flex-wrap gap-3">
+            <a
+              class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline"
+              href="/book/tutorial/first-sync.html"
+              >Your first sync</a
+            >
+            <a
+              class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200"
+              href="/book/introduction.html"
+              >Read the introduction</a
+            >
+          </p>
+        </div>
+
+        <section class="md:pt-1" aria-labelledby="start-heading">
+          <h2 id="start-heading" class="text-lede leading-tight">
+            Get started
+          </h2>
+          <ol class="mt-5">
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-aqua font-display text-small font-semibold bg-base-100"
+                aria-hidden="true"
+                >1</span
+              >
+              <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+                <h3 id="install" class="font-condensed text-label leading-7">Install</h3>
+                {# One line per current release: channel, version, date. The script
+                   turns span.version into a button that copies the install command
+                   ending in data-tail. #}
+                <p class="flex flex-col items-end text-small text-muted">{% for r in v.shown %}<span class="inline-flex items-baseline gap-x-1.5 font-condensed font-normal whitespace-nowrap"><strong class="font-semibold"><a class="text-muted" href="/{{ r.channel }}/">{{ r.channel | capitalize }}</a></strong> <span class="version" data-tail="{{ r.tail }}">{{ r.version }}</span> <span>· <a class="text-muted" href="https://github.com/irsync-dev/irsync/releases/tag/v{{ r.version }}">{{ r.date }}</a></span></span>{% endfor %}</p>
+              </div>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap" id="install-tail">{{ v.main.tail }}</span></span></pre>
+              </div>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">PS&gt;</span> <span class="copy">{{ v.main.ps }}</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Linux and macOS, then Windows in PowerShell. Installs
+                <code>irsync</code> and
+                <a href="/book/fileset/introduction.html"><code>fileset</code></a
+                >, which checks that a copy is exact, into
+                <code>~/.local/bin</code>, or on Windows into
+                <code>%LOCALAPPDATA%\Programs\irsync</code>.
+                <a href="/book/introduction.html#install"
+                  >Other ways to install</a
+                >.
+              </p>
+            </li>
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-primary font-display text-small font-semibold bg-primary text-primary-content"
+                aria-hidden="true"
+                >2</span
+              >
+              <h3 class="font-condensed text-label leading-7">Sync</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">irsync pair myserver</span>
+<span class="prompt">$</span> <span class="copy">irsync <span class="whitespace-nowrap">-av</span> ~/Photos/ myserver:/srv/photos/</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                If <code>ssh myserver</code> logs you in, <code>irsync pair</code> sets
+                the server up once; syncs connect over iroh, not ssh. No ssh, or
+                Windows on either side, where <code>pair</code> does not run
+                yet?
+                <a
+                  href="/book/tutorial/first-sync.html#set-the-server-up-by-hand"
+                  >Set the server up by hand</a
+                >.
+                <em>Interrupted? Run the same command again; it resumes.</em>
+              </p>
+            </li>
+          </ol>
+          {% if v.main.prerelease %}<p
+            class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
+            role="note"
+          >
+            <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
+            The command line and the protocol may still change: keep a backup.
+            Extended attributes and ACLs are not supported yet, and Windows
+            has limits of its own.
+            <a href="/book/reference/limitations.html">Known limitations</a>.
+          </p>{% endif %}
+        </section>
+      </section>
+    </main>{% endblock %}
+{% block scripts %}{% include "parts/switcher-script.html" %}
+
+    {% include "parts/copy-script.html" %}{% endblock %}

@@ -504,11 +504,12 @@ pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
     scan: Arc<PeerScan>,
+    tally: Arc<super::engine::Tally>,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
-) -> JoinHandle<()> {
+) -> JoinHandle<bool> {
     scope.spawn(read_control::<P, _>(
-        recv, events, bytes, bus, activity, progress, scan, tap,
+        recv, events, bytes, bus, activity, progress, scan, tally, tap,
     ))
 }
 
@@ -536,7 +537,8 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<R> {
     }
 }
 
-/// The reader's loop; see [`spawn_reader`].
+/// The reader's loop; see [`spawn_reader`]. Returns whether the peer ended
+/// the stream itself, rather than the stream failing.
 #[allow(clippy::too_many_arguments)]
 async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::AsyncRead + Unpin>(
     recv: R,
@@ -546,8 +548,9 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
     scan: Arc<PeerScan>,
+    tally: Arc<super::engine::Tally>,
     tap: StreamTap,
-) {
+) -> bool {
     let mut recv = Counted {
         inner: recv,
         activity,
@@ -594,6 +597,19 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     }
                     if h.skipped_bytes > 0 {
                         bus.emit(Event::PeerSkipped(h.skipped_bytes));
+                    }
+                    // Only a receiver deletes: what it removed on this
+                    // connection, which a sender whose session fails
+                    // would otherwise never count (#1202).
+                    tally
+                        .deleted
+                        .fetch_max(h.deleted_here, std::sync::atomic::Ordering::Relaxed);
+                    // Only a receiver sends them: the session's counts for
+                    // the metrics, which only it can know (#1203).
+                    if let Some(c) = &h.counts {
+                        tally
+                            .peer_counts
+                            .raise(&super::counts::Counts::from_wire(c));
                     }
                     if h.deleted_count > 0 || h.delete_total > 0 {
                         bus.emit(Event::Delete {
@@ -645,7 +661,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
             }
             Ok(None) => {
                 events.send(Ev::PeerEof).await;
-                return;
+                return true;
             }
             // Not a frame of ours (undecodable, or longer than any frame):
             // the peer broke the protocol, which no reconnect mends. Read
@@ -660,7 +676,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                 events
                     .send(Ev::PeerFailed(format!("control stream: {e}")))
                     .await;
-                return;
+                return false;
             }
         }
     }
@@ -716,6 +732,9 @@ pub(super) struct ListingSpec {
     /// The kind of system each side runs on: every entry goes to the peer
     /// as `Families::entry_out` has it.
     pub families: super::family::Families,
+    /// A dry run with `-c` (`RoleOpts::hash_listing`): every regular file
+    /// is read as it is listed and goes out with its hash.
+    pub hash_listing: bool,
     /// The sender's walk: links of a kind irsync does not copy (see
     /// `fs::meta::is_foreign_link`) are left out and counted in the
     /// summary. A receiver lists them, so `--delete` can remove them.
@@ -767,6 +786,9 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
             spec.meter.clone(),
         ),
     };
+    if spec.hash_listing {
+        rx = hash_ahead(rx, &spec);
+    }
     // Waits on `listing` and `local` for the whole walk: a thread of its
     // own, not one of the blocking pool's (see `scan::spawn_thread`).
     crate::scan::spawn_thread("irsync-listing", move || {
@@ -867,6 +889,7 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
                     std::collections::hash_map::Entry::Occupied(first) => {
                         // Transferred once, under the first name; never requested here.
                         entry.kind = Kind::Hardlink as i32;
+                        entry.whole_hash = None;
                         entry.link_target = first.get().clone();
                     }
                     std::collections::hash_map::Entry::Vacant(v) => {
@@ -891,6 +914,8 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
                         None
                     }
                 };
+                // Read by `hash_ahead`, for a dry run with `-c`.
+                let d = d.or_else(|| listed_digest(&entry));
                 if d.is_none() {
                     if let Some(cold) = &spec.cold {
                         cold.record(entry.size, keyed.path);
@@ -986,6 +1011,74 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
     })
 }
 
+/// How many listed files [`hash_ahead`] reads at once, at most; the
+/// hasher's own limits apply too.
+const HASH_AHEAD: usize = super::HASH_WORKERS;
+
+/// The walk's events as they come, each regular file with the hash of its
+/// contents in `whole_hash`: read by `spec.hasher`, several at once, and
+/// passed on in the walk's order. A file that cannot be read goes on
+/// without a hash, so the planner sees it as changed.
+fn hash_ahead(mut rx: mpsc::Receiver<ScanEvent>, spec: &ListingSpec) -> mpsc::Receiver<ScanEvent> {
+    use futures_util::StreamExt;
+    let (tx, out) = mpsc::channel(HASH_AHEAD);
+    let (hasher, scope, single) = (spec.hasher.clone(), spec.scope.clone(), spec.single.clone());
+    let events = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+    let hashed = events
+        .map(move |ev| {
+            let (hasher, scope, single) = (hasher.clone(), scope.clone(), single.clone());
+            async move {
+                let ScanEvent::Entry(mut item) = ev else {
+                    return ev;
+                };
+                if item.entry.kind() != Kind::Regular {
+                    return ScanEvent::Entry(item);
+                }
+                // The index knows a single file by this side's name.
+                let local_path = match &single {
+                    Some(s) => s.local_of(&item.path),
+                    None => &item.path,
+                };
+                let keyed = ScanItem {
+                    path: scope.key(local_path),
+                    ..item.clone()
+                };
+                match hasher.digest(&keyed).await {
+                    Ok(h) => {
+                        item.entry.whole_hash = Some(Hash {
+                            bytes: h.digest.hash.to_vec(),
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(path = ?item.path, error = %e, "could not read to compare");
+                    }
+                }
+                ScanEvent::Entry(item)
+            }
+        })
+        .buffered(HASH_AHEAD);
+    tokio::spawn(async move {
+        let mut hashed = std::pin::pin!(hashed);
+        while let Some(ev) = hashed.next().await {
+            if tx.send(ev).await.is_err() {
+                break;
+            }
+        }
+    });
+    out
+}
+
+/// The digest `hash_ahead` put in a listed regular file's `whole_hash`
+/// (hash only, no chunk list: all the planner compares).
+fn listed_digest(entry: &FileEntry) -> Option<FileDigest> {
+    let hash: [u8; 32] = entry.whole_hash.as_ref()?.bytes.clone().try_into().ok()?;
+    Some(FileDigest {
+        size: entry.size,
+        hash,
+        chunks: Vec::new(),
+    })
+}
+
 /// The listing of a single-file session, sent on `tx` (which has room for
 /// both events): the root, then the file `local` under its `wire` name when
 /// `filters` admit it. A missing file lists nothing; a file that cannot be
@@ -1069,8 +1162,9 @@ fn list_single(
     sum
 }
 
-/// Deletes session `id`'s row: the session finished.
-pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
+/// Deletes session `id`'s row: the session finished. A failure is logged
+/// here; it is returned for the caller that wants to tell it on.
+pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) -> io::Result<()> {
     let res = tokio::task::spawn_blocking(move || {
         index
             .lock()
@@ -1081,9 +1175,10 @@ pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
     .await
     .map_err(io::Error::other)
     .and_then(|r| r);
-    if let Err(e) = res {
+    if let Err(e) = &res {
         tracing::warn!(error = %e, "removing the finished session failed");
     }
+    res.map(|_| ())
 }
 
 /// Keeps the session row in the index current, writing at most every 2 s.
@@ -1109,6 +1204,9 @@ pub(super) struct Persister {
     last: Instant,
     /// The daemon's side of the session (see [`Self::finish`]).
     daemon: bool,
+    /// Receiver: where the created and transferred counts go as they grow,
+    /// for the metrics (see [`Self::report_created`]).
+    busy: Option<Arc<super::Busy>>,
 }
 
 impl Persister {
@@ -1156,6 +1254,7 @@ impl Persister {
             dirty: true,
             daemon: ctx.owner.is_some(),
             last: Instant::now(),
+            busy: None,
         };
         p.flush().await;
         p
@@ -1194,7 +1293,7 @@ impl Persister {
         &mut self,
         dirs: Vec<FileEntry>,
         errors: Vec<PathError>,
-        skipped: u64,
+        (skipped, skipped_before): (u64, u64),
         peer_listing_incomplete: bool,
         listed: &crate::scan::ListStats,
         created: u64,
@@ -1204,6 +1303,7 @@ impl Persister {
         p.dirs = dirs;
         p.errors = errors;
         p.skipped = skipped;
+        p.skipped_before = skipped_before;
         p.peer_listing_incomplete = peer_listing_incomplete;
         p.listed = Some(listed.to_wire());
         p.created = created;
@@ -1262,6 +1362,7 @@ impl Persister {
             let i = self.planned.get(&file_id);
             if i.is_some_and(|&i| self.rec.plan.entries[i].created) {
                 self.rec.progress.created += 1;
+                self.note_counts();
             }
             self.dirty = true;
         }
@@ -1276,11 +1377,34 @@ impl Persister {
         }
     }
 
+    /// A planned file was transferred and placed (not left in place).
+    pub fn transferred(&mut self) {
+        self.rec.progress.transferred += 1;
+        self.note_counts();
+        self.dirty = true;
+    }
+
     /// The planner made an item the destination did not have (a
     /// directory, a link or a special file).
     pub fn made(&mut self) {
         self.rec.progress.created += 1;
+        self.note_counts();
         self.dirty = true;
+    }
+
+    /// Receiver: from now on, the session's created and transferred counts,
+    /// earlier connections' included, go to `busy` as they grow, for the
+    /// metrics (`session::counts`).
+    pub fn report_created(&mut self, busy: Arc<super::Busy>) {
+        self.busy = Some(busy);
+        self.note_counts();
+    }
+
+    fn note_counts(&self) {
+        if let Some(b) = &self.busy {
+            b.counts.created(self.rec.progress.created);
+            b.counts.transferred(self.rec.progress.transferred);
+        }
     }
 
     /// What earlier connections of this session created: a connection that
@@ -1299,9 +1423,9 @@ impl Persister {
     }
 
     /// The session finished: its row is no longer needed. A client deletes
-    /// it now. The daemon saves it and keeps it until the client has closed
-    /// the connection cleanly, having read `SessionDone` (see
-    /// `engine::drive_role`): a client that lost the connection before
+    /// it now. The daemon saves it and keeps it until the client has
+    /// ended its control stream or closed the connection cleanly, having
+    /// read `SessionDone` (see `engine::drive_role`): a client that lost the connection before
     /// then resumes the finished session, rather than being told
     /// `BAD_SESSION` and running a fresh one (#819).
     pub async fn finish(&mut self) {
@@ -1309,7 +1433,7 @@ impl Persister {
             self.flush().await;
             return;
         }
-        forget_session(self.index.clone(), self.rec.id).await;
+        let _ = forget_session(self.index.clone(), self.rec.id).await;
         self.dirty = false;
     }
 
@@ -1516,6 +1640,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
             StreamTap::off(),
         ));
         let ev = rx.recv().await.expect("an event");
@@ -1600,6 +1725,7 @@ mod tests {
             activity.clone(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
             StreamTap::off(),
         ));
         // The length prefix of a 400 KB frame and the first part of its body.
@@ -1634,6 +1760,7 @@ mod tests {
                 Arc::default(),
                 progress.clone(),
                 Arc::default(),
+                Arc::default(),
                 StreamTap::off(),
             ));
             let hb = ReceiverFrame {
@@ -1652,6 +1779,86 @@ mod tests {
                 "received_bytes {received_bytes}"
             );
         }
+    }
+
+    /// A receiver's heartbeat tells the sender the session's counts for the
+    /// metrics, which the sender adds when its connection ends, also when the
+    /// session fails (#1203). They never go back, and a heartbeat without
+    /// them changes nothing.
+    #[tokio::test]
+    async fn a_heartbeat_carries_the_session_counts() {
+        use super::super::counts::Counts;
+        use irsync_proto::v1::Heartbeat;
+        let (mut w, r) = tokio::io::duplex(1 << 16);
+        let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
+        let tally: Arc<super::super::engine::Tally> = Arc::default();
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
+            r,
+            tx,
+            Arc::default(),
+            super::super::EventBus::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            tally.clone(),
+            StreamTap::off(),
+        ));
+        let at = |reg, skipped, created| {
+            let listed = crate::scan::ListStats {
+                reg,
+                ..Default::default()
+            };
+            Counts::new(&listed, skipped, created)
+        };
+        for counts in [Some(at(5, 2, 0)), Some(at(9, 1, 3)), None] {
+            let hb = ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Heartbeat(Heartbeat {
+                    counts: counts.map(Counts::to_wire),
+                    ..Heartbeat::default()
+                })),
+            };
+            crate::net::frame::write_msg(&mut w, &hb).await.unwrap();
+        }
+        drop(w);
+        reader.await.unwrap();
+        assert_eq!(tally.peer_counts.get(), at(9, 2, 3));
+    }
+
+    /// A receiver's heartbeat tells the sender what it deleted on this
+    /// connection: the sender's count for its metrics should the session
+    /// fail (#1202). It never goes back, and a heartbeat without it changes
+    /// nothing.
+    #[tokio::test]
+    async fn a_heartbeat_carries_the_deletions_of_this_connection() {
+        use irsync_proto::v1::Heartbeat;
+        let (mut w, r) = tokio::io::duplex(1 << 16);
+        let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
+        let tally: Arc<super::super::engine::Tally> = Arc::default();
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
+            r,
+            tx,
+            Arc::default(),
+            super::super::EventBus::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            tally.clone(),
+            StreamTap::off(),
+        ));
+        for deleted_here in [3, 7, 0] {
+            let hb = ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Heartbeat(Heartbeat {
+                    // The whole session's count is not this connection's.
+                    deleted_count: 100,
+                    deleted_here,
+                    ..Heartbeat::default()
+                })),
+            };
+            crate::net::frame::write_msg(&mut w, &hb).await.unwrap();
+        }
+        drop(w);
+        reader.await.unwrap();
+        assert_eq!(tally.deleted.load(std::sync::atomic::Ordering::Relaxed), 7);
     }
 
     #[test]

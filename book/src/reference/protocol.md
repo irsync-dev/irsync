@@ -30,7 +30,7 @@ new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `14`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `16`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -111,8 +111,23 @@ unidirectional ones.
   The offset is the first chunk's, or inside it when the receiver already
   holds that chunk's first bytes (see
   [Requests, bases and operations](#requests-bases-and-operations)). A
-  sender keeps at most `--parallel` of them open, 128 by default; a daemon that
-  sends always uses 128.
+  sender keeps at most `--parallel` of them sending at once, 256 by default
+  (a daemon that sends always uses 256). A stream stops counting once its data
+  is sent, before the peer acknowledges it. Each side lets its peer have
+  1,024 data streams open at once.
+
+  **The mark.** After a stream's last chunk, the sender stats the source file
+  again. If the stat is still the one the file was hashed under, it ends the
+  stream with one more `DataChunk` that holds only `unchanged_list`: the
+  number of the chunk list it sent the chunks for. If the stat changed, it
+  resets the stream instead, as for a chunk that no longer matches, and the
+  file is retried. This is the check `MayPlace` asks for, made once the
+  range has been read. A receiver that has every chunk of a file, all of it
+  from streams that ended with the mark for its current list, and has not
+  asked for any chunk again, places the file without `MayPlace`. Otherwise
+  it asks, as before. With `--paranoid` the sender never marks a stream,
+  since its checks before placing hash the source again. A frame after the
+  mark is a protocol error.
 
 ## Handshake
 
@@ -284,10 +299,10 @@ export.
 | `ListRoom` | receiver to sender | Room for this many more chunk records, freed by lists the receiver dropped. |
 | `ChunkBasis` | receiver to sender | Block signatures over a region of the receiver's old file, for one chunk. |
 | `NeedChunks` | receiver to sender | The chunks of chunk list number `list` to send; empty means none. A request about a list older than the sender's latest is dropped. |
-| `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? |
+| `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? Not sent when every data stream of the file ended with the mark (see [Streams](#streams)). |
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
-| `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
-| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. Once the sender has answered `PlaceVerdict` unchanged, it may no longer give the file up: a `SourceError` then is a protocol error. |
+| `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender, and `in_place` when the receiver found the file identical and left it where it was. |
+| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. Once the sender has answered `PlaceVerdict` unchanged, it may no longer give the file up: a `SourceError` then is a protocol error. The same holds once the receiver places a file on its streams' marks. |
 | `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
 | `ResumeTotals` | receiver to sender | A resumed session's totals from earlier connections, once, before the first request; see below. |
@@ -299,16 +314,17 @@ export.
 | `LinkChanged` | sender to receiver | A name that is no longer exactly the file its target was hashed as: its stat differs (inode, size, times, mode, owner or group), or it is gone or no longer a regular file the walk would list. The receiver does not link it. If it is still a regular file, `entry` holds it as it is now, and the receiver plans it as a file of its own, as for `RecheckChanged`. Otherwise `failed` holds the name, which fails. |
 | `LinksChecked` | sender to receiver | The link check is over. The receiver makes the other links, then sends `SessionDone`. |
 | `SessionDone` | receiver to sender | The session's totals (`files_placed`, `placed_size`, `bytes_received`, `created`), errors and deletions (`deleted_paths`, `would_delete_paths`, capped, with counts of the rest), and what the sender's listing held (`listed`, with the `foreign_links` it left out): a sender that resumed from the receiver's stored plan listed nothing itself and reports these counts. `warnings` holds what the receiver warned about without failing the session (special files it cannot make), once each, for the sender's user to see. |
-| `Error` | either | The session failed on this side, with `INTERNAL` and why; it ends the session. |
+| `Error` | either | The session failed on this side, with `INTERNAL` and why; it ends the session. Never sent in answer to the other side's `Error`. |
 
 Every message on the control stream is one frame with exactly one of these
 set: a `SenderFrame` for those the sender sends, a `ReceiverFrame` for those
 the receiver sends (both carry `Heartbeat` and `Error`). Each side reads only
 the other role's kind, and the two kinds' field numbers do not overlap, so a
 frame of the wrong kind holds no message and is a protocol error. A file costs a `PlanItem`, a `ChunkListStart` (and
-`ChunkListMore`s for a long list), a `NeedChunks`, a `MayPlace`, a
-`PlaceVerdict` and a `FileAck`; the room its list took comes back in a
-`ListRoom`, which may cover several files.
+`ChunkListMore`s for a long list), a `NeedChunks` and a `FileAck`, and a
+`MayPlace` and a `PlaceVerdict` unless its data streams all ended with the
+mark; the room its list took comes back in a `ListRoom`, which may cover
+several files.
 
 ### Chunk lists
 
@@ -387,8 +403,12 @@ it against the chunk's hash like any other. How the receiver chooses and uses ba
 A `Heartbeat` means "I am busy". A side sends one every 500 ms in which it made
 progress: hashing, writing, finalizing, deleting, or traffic. It carries what
 the other side cannot otherwise see: the directory this side's walk is in,
-the bytes its planner found up to date, its deletion count (`deleted_count`),
-and on the receiver the file data it took in on this connection. A daemon on
+the bytes its planner found up to date, its deletion count for the session
+(`deleted_count`) and for this connection alone (`deleted_here`),
+and on the receiver the file data it took in on this connection and the
+session's counts for the metrics (`counts`): the entries listed, the files
+found up to date, the entries created and the files transferred so far,
+over every connection. A daemon on
 Linux or macOS adds how full its UDP receive buffer is (`udp`), for the
 client's display only. An idle side sends none,
 so a stuck side still times out. The receiver sends none after `SessionDone`,
@@ -479,7 +499,7 @@ wait -> failed: "--reconnect or\n--dial-retries\nused up"
 | Dialling | the connection is up, and the relay setting needs no wait | nothing | Saying hello |
 | Dialling | the connection is up, with `relay = "connect"` or a relay of your own | nothing | Waiting for a direct path |
 | Dialling | `pq_key_exchange = "require"`, and the handshake had no post-quantum key exchange | closes with code 2; says to upgrade the daemon | Failed |
-| Dialling | the dial fails, or a server `irsync pair` saved does not answer in 15 s | nothing | Waiting to redial |
+| Dialling | the dial fails, a server `irsync pair` saved does not answer in 15 s, or a daemon looked for only on a relay of your own does not answer in 10 s | nothing | Waiting to redial |
 | Waiting for a direct path | the path moves off n0's relay | sends `Hello` | Saying hello |
 | Waiting for a direct path | no direct path in `direct_timeout`, and no `HelloAck` yet in this run | says no direct path was found | Failed |
 | Waiting for a direct path | no direct path in `direct_timeout`, after a `HelloAck` earlier in this run | nothing | Waiting to redial |
@@ -613,8 +633,8 @@ take -> closed: "BAD_SESSION,\nor 30 s"
 | Running | the connection is lost, or a stream from the client fails | saves progress; closes with code 0 `stream failed`, not an `Error`, so the client redials and resumes | Left for a resume |
 | Running | `Error` from the client | saves progress | Left for a resume |
 | Running | a protocol error, or a failure on this side | sends `Error` (`INTERNAL`); saves progress | Left for a resume |
-| Ending | the client closes the connection with code 0 `done`, so it read `SessionDone` | deletes the session's record | Closed |
-| Ending | the connection is lost, or closed another way | keeps the record: a client that lost the connection before it read `SessionDone` resumes the finished session | Closed |
+| Ending | the client ended its control stream, or closed the connection with code 0 `done`: either way it read `SessionDone` | deletes the session's record | Closed |
+| Ending | the connection is lost, or closed another way, without either | keeps the record: a client that lost the connection before it read `SessionDone` resumes the finished session | Closed |
 | Ending | nothing moves for 30 s, or the end takes longer than `idle_timeout` | stops waiting; keeps the record | Closed |
 
 Whenever a push or a pull ends, finished or not, the daemon drops the
@@ -709,9 +729,9 @@ any -> failed: "protocol error,\nError, lost"
 | Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. | Checking links |
 | Checking links | `LinkChanged` for a name not being linked, a second time for one name, for a name already sent again, or with an entry of another kind | Protocol error. | Failed |
 | Checking links | `LinksChecked` | Nothing. | Links checked |
-| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has closed cleanly), and waits up to 10 s for the sender to close. | Done |
+| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has ended its control stream or closed cleanly), and waits up to 10 s for the sender to close. | Done |
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
-| Any state but Done | `Error` from the sender | Ends the session; the client does not redial. | Failed |
+| Any state but Done | `Error` from the sender | Ends the session, with no `Error` back; the client does not redial. | Failed |
 | Any state but Done | A protocol error, or a bug on this side, such as the planner panicking | Sends `Error` (`INTERNAL`). A client does not redial. | Failed |
 | Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
@@ -819,7 +839,7 @@ any -> failed: "protocol error,\nError, lost"
 | Any state | `SessionDone`, with `-H`, before `LinksChecked` went out | Protocol error. | Failed |
 | Any state | `SessionDone` while a file is in flight: asked for and not yet at an end | Protocol error. | Failed |
 | Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. | Done |
-| Any state | `Error` from the receiver | Ends the session; the client does not redial. | Failed |
+| Any state | `Error` from the receiver | Ends the session, with no `Error` back; the client does not redial. | Failed |
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Saves the session. | (end of the connection) |
@@ -877,8 +897,8 @@ dormant -> gone: "BAD_SESSION, trimmed,\ncollected, --no-resume"
 | Open | Receiver: `ListingEnd` is in and every path is planned | Marks the plan complete and writes it at once. | Complete |
 | Open, Complete | While in use | Writes the progress at most every 2 s: files planned and done, bytes, deletions. | Same state |
 | Open, Complete | Client: `SessionDone` sent (receiver) or received (sender) | Deletes the record. | Gone |
-| Open, Complete | Daemon: the session ended, and the client closed with code 0 `done` | Deletes the record. | Gone |
-| Open, Complete | Daemon: the session ended, but the connection was lost or closed another way before the client said `done` | Writes the record. A resume runs the session again: it finds every file done and sends `SessionDone` once more. | Dormant |
+| Open, Complete | Daemon: the session ended, and the client ended its control stream or closed with code 0 `done` | Deletes the record. | Gone |
+| Open, Complete | Daemon: the session ended, but the connection was lost or closed another way before the client did either | Writes the record. A resume runs the session again: it finds every file done and sends `SessionDone` once more. | Dormant |
 | Open, Complete | The connection fails | Writes the record. | Dormant |
 | Dormant | Client: the same command runs again, without `--no-resume` | Prints `resuming session <id> from <time>`. Sends `Hello` with the stored id. | (daemon decides) |
 | Dormant | Daemon: `Hello` with its id, from the key that started it, with the same export, path, direction and options | Closes an older connection still holding it (close code 3) and waits up to 30 s for it to let go. Answers `HelloAck` with `resumed`. | In use |
@@ -906,7 +926,7 @@ States:
 - **Receiving** (`St::Receiving`): chunks come from data streams and local copies. Each is written and checked against its hash.
 - **Verifying** (`St::Verifying`): every chunk is in; the receiver checks the whole-file hash.
 - **Confirming** (`St::Confirming`): `MayPlace` sent. The receiver holds either the verified `.part` or the destination, which already has the content. It waits for `PlaceVerdict`.
-- **Placing** (`St::Placing`): the sender has said to place the file. The `.part` is renamed over the destination, or the destination gets its new metadata (settled in place). The sender may no longer give the file up.
+- **Placing** (`St::Placing`): the sender has said to place the file, in `PlaceVerdict` or with the marks at the end of the file's data streams. The `.part` is renamed over the destination, or the destination gets its new metadata (settled in place). The sender may no longer give the file up.
 - **Placed** (end): placed or settled in place, and `FileAck` `DONE` sent.
 - **Failed** (end): this side gave up on the file. The receiver has sent `FileAck` with `WRITE_ERROR` or `HASH_MISMATCH`.
 - **Given up** (end): the sender gave up on the file (`SourceError`).
@@ -946,6 +966,7 @@ open -> ver: "every chunk\nthere"
 open -> conf: "destination\nhas it"
 recv -> ver: every chunk in
 ver -> conf: "hash matches:\nMayPlace"
+ver -> placing: "hash matches,\nstreams marked"
 req <- ver: "first hash\nmismatch"
 req <- conf: "PlaceVerdict\nchanged"
 conf -> placing: "PlaceVerdict\nunchanged"
@@ -975,7 +996,8 @@ placing -> failed: rename fails
 | Receiving | the same, after 3 re-requests | Sends `FileAck` `WRITE_ERROR`, "incomplete after retries" | Failed |
 | Receiving | writing a chunk fails (not a hash check: a disk error) | Sends `FileAck` `WRITE_ERROR` | Failed |
 | Receiving | a new chunk list is complete | Closes the writer and records its progress; opens for the new list | Opening |
-| Verifying | the `.part` is verified, and no newer list has started | Sends `MayPlace` with the list's number | Confirming |
+| Verifying | the `.part` is verified, no newer list has started, and every data stream of this writer ended with the mark for the current list, with no chunk asked for again | Starts placing, without `MayPlace` | Placing |
+| Verifying | the `.part` is verified, and no newer list has started, but a stream ended without the mark (or there was none, or chunks were asked for again) | Sends `MayPlace` with the list's number | Confirming |
 | Verifying | the `.part` is verified, but a newer list has started | Deletes the `.part`; opens for the newer list once it is complete | Opening, or Requested |
 | Verifying | the whole-file hash does not match, the first time, and no newer list has started | Sends `FileAck` `HASH_MISMATCH`; keeps the `.part` for the next list to adopt | Requested |
 | Verifying | the whole-file hash does not match, but a newer list has started | Sends nothing: `FileAck` names no list, and the sender would take it as a mismatch of the newer one. Not counted; keeps the `.part` for the newer list to adopt, and opens for it once it is complete | Opening, or Requested |
@@ -1010,7 +1032,8 @@ its `PlanItem` to its final `FileAck`, or until the sender gives up on it.
 It lives on the sending side only; the receiver keeps its own.
 
 A file gets one retry, for whatever reason: a change seen while hashing,
-while sending or at `MayPlace`, or a whole-file hash mismatch on the
+while sending (a chunk that no longer matches, or a changed stat when a
+stream ends) or at `MayPlace`, or a whole-file hash mismatch on the
 receiver. The next one makes the sender give up. A file planned again after
 `RecheckChanged` (`--paranoid`) has no retry left, since it already changed
 once in this run. The retry counts per connection: a later connection of
@@ -1030,7 +1053,9 @@ States:
   source is still as it was hashed: it stats it again, and with `--paranoid`
   hashes it again too.
 - **Placing**: the sender answered `PlaceVerdict`, unchanged. Only the
-  receiver's `FileAck` is left.
+  receiver's `FileAck` is left. A file whose streams all ended with the mark
+  needs no `MayPlace`: the receiver's `FileAck` `DONE` comes while it is
+  Listed.
 - **Placed** (end): `FileAck` `DONE`. The file counts as sent, and the
   stored progress marks it done.
 - **Failed** (end): `FileAck` `WRITE_ERROR`. The receiver could not write
@@ -1059,6 +1084,7 @@ room -> listed: ListRoom
 listed -> check: MayPlace
 check -> placing: "unchanged:\nPlaceVerdict"
 placing -> placed: FileAck DONE
+listed -> placed: "FileAck DONE,\nstreams marked"
 listed -> hash: "changed or\nHASH_MISMATCH,\nretry left"
 check -> hash: "changed,\nretry left"
 hash -> givenup: "unreadable,\nretry spent"
@@ -1081,7 +1107,8 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Hashing | the hash fails otherwise: unreadable, gone, no longer a regular file | Sends `SourceError` | Given up |
 | Waiting for room | `ListRoom` frees room for this list and every list queued before it | Sends the list | Listed |
 | Listed | `ChunkBasis` for a chunk of the list | Keeps it for the next request; drops a malformed one | Listed |
-| Listed | `NeedChunks` about the latest list, naming chunks | Sends them on data streams; if a send is still running, sends them after it | Listed |
+| Listed | `NeedChunks` about the latest list, naming chunks | Sends them on data streams, each ended with the mark when the source's stat is unchanged (not with `--paranoid`); if a send is still running, sends them after it | Listed |
+| Listed | `FileAck` `DONE`, once chunks of the latest list went out on marked streams | Counts the file placed, and as transferred unless `in_place` is set; stores it as done | Placed |
 | Listed | `NeedChunks` about the latest list, empty (the receiver holds the content already) | Drops the bases; waits for `MayPlace` | Listed |
 | Listed | a send ends and more chunks were asked for meanwhile | Sends those | Listed |
 | Listed | a send finds the file changed, retry left | Sends `WithdrawChunkList`; hashes again | Hashing |
@@ -1094,8 +1121,8 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Checking | the source changed or is gone, retry spent | Sends `PlaceVerdict`, changed, then `SourceError` | Given up |
 | Checking | a send finds the file changed | Stops the checks; sends `PlaceVerdict`, changed; then as in Listed | Hashing or Given up |
 | Checking, Placing | a second `MayPlace` for the same list | Protocol error: sends `Error` | Session ends |
-| Placing | `FileAck` `DONE` | Counts the file placed; stores it as done | Placed |
-| Any but Placing or an end | `FileAck` `DONE`: the receiver places only once `PlaceVerdict` says so | Protocol error: sends `Error` | Session ends |
+| Placing | `FileAck` `DONE` | Counts the file placed, and as transferred unless `in_place` is set; stores it as done | Placed |
+| Any but Placing or an end | `FileAck` `DONE`, except in the Listed row above: the receiver places only once `PlaceVerdict` or the marks say so | Protocol error: sends `Error` | Session ends |
 | Placing | a send fails | Nothing: the receiver has every chunk | Placing |
 | Any but an end | `NeedChunks` about an older list, or about the latest while a retry is under way | Drops it, with the bases sent before it | Same |
 | Any but an end | `MayPlace` about an older list, or about the latest while a retry is under way | Sends `PlaceVerdict`, changed; no new retry | Same |

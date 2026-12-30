@@ -26,6 +26,9 @@ states what a completed sync promises, and how you can check it yourself.
 
 Pick one way. Every package contains both `irsync` and `fileset`.
 
+Other tools are called irsync too, and have nothing to do with this one. To
+get this irsync, stick to the install instructions in this book.
+
 The install script puts both in `~/.local/bin`, the man pages in
 `~/.local/share/man` and this book, with the man pages as HTML inside it,
 in `~/.local/share/doc/irsync/book`:
@@ -81,8 +84,13 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 ```
 
 With no terminal, over ssh without one say, it asks nothing: it sets up a
-client without a daemon and says so. Run the script again to upgrade: the
-machine keeps its roles, and a daemon restarts on the new build.
+client without a daemon and says so.
+
+To upgrade, run `irsync update` (see
+[irsync update](reference/command-line.md#irsync-update)), or run the script
+again. `irsync update` stays on the channel you installed from: a beta gets
+newer betas, and the stable release once that is out. Either way the machine
+keeps its roles, and a daemon restarts on the new build.
 
 To remove what it installed (your config, keys and state stay), run it with
 `--uninstall`. It first stops a daemon that `irsync setup` set up and
@@ -168,7 +176,7 @@ or newer. If you have no Rust yet, or an older one, get it from
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install irsync@0.1.0-beta.11 fileset@0.1.0-beta.11
+cargo install irsync@0.1.0-beta.12 fileset@0.1.0-beta.12
 ```
 
 On Windows, get `rustup-init.exe` from [rustup.rs](https://rustup.rs) in

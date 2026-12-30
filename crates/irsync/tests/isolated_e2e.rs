@@ -628,13 +628,25 @@ fn very_verbose_prints_one_summary_per_session() {
     assert!(a < b && b < c, "{out}");
     assert!(c < at("\nsent "), "{out}");
     assert_eq!(out.matches("session ").count(), 3, "{out}");
-    // The header wraps at 80 columns, and a long temp dir (macOS) pushes the
-    // source onto a line of its own.
+    assert_header(&out, "session 1/3", &srcs[0], &dest);
+}
+
+/// Checks that the summary block `session` in `out` names the push from
+/// `src` to `dest`. The header wraps at 80 columns, and a long temp dir
+/// (macOS) pushes the source onto a line of its own, where one longer still
+/// is cut and ends in `…`.
+fn assert_header(out: &str, session: &str, src: &str, dest: &str) {
     let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.contains(&format!("push {} -> {dest}", srcs[0])),
-        "{out}"
-    );
+    let shown = flat
+        .split_once(&format!("{session} push "))
+        .and_then(|(_, rest)| rest.split_once(&format!(" -> {dest}")))
+        .map(|(shown, _)| shown)
+        .unwrap_or_else(|| panic!("no header of {session} in:\n{out}"));
+    let named = match shown.strip_suffix('…') {
+        Some(start) => start.len() > 40 && src.starts_with(start),
+        None => shown == src,
+    };
+    assert!(named, "{shown:?} is not {src:?} in:\n{out}");
 }
 
 #[test]
@@ -671,12 +683,8 @@ fn very_verbose_prints_a_summary_for_a_failed_session() {
     assert!(!o.status.success(), "{out}\n{err}");
     assert!(err.contains("nope"), "{err}");
     // The failed session still gets its summary block, with its wall time.
-    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.contains(&format!("session 1/1 push {src} -> {dest}")),
-        "{out}"
-    );
-    assert!(flat.contains(" wall "), "{out}");
+    assert_header(&out, "session 1/1", &src, &dest);
+    assert!(out.contains(" wall "), "{out}");
 }
 
 /// Pushes `src/` (a readable file and one with mode 000, which the sender

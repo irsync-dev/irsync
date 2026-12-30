@@ -44,11 +44,8 @@ sender -> sender: "Hashing"
 sender -> receiver: "ChunkListStart"
 receiver -> receiver: "Opening, Receiving"
 receiver -> sender: "NeedChunks"
-sender -> receiver: "chunks, on data streams"
+sender -> receiver: "chunks, on data streams, each ending with the mark"
 receiver -> receiver: "Verifying"
-receiver -> sender: "MayPlace"
-sender -> sender: "Checking"
-sender -> receiver: "PlaceVerdict: unchanged"
 receiver -> receiver: "Placing"
 receiver -> sender: "FileAck DONE"
 ```
@@ -71,18 +68,22 @@ receiver -> sender: "FileAck DONE"
 5. **The receiver checks the whole file.** Each chunk is checked against its
    hash as it is written. Once every chunk is in, the file is *Verifying*:
    the receiver checks the hash of the whole file.
-6. **It asks before it places.** The receiver sends `MayPlace` and the
-   file is *Confirming*. The sender, now *Checking*, looks at the source
-   again: is it still the file it hashed? If so, it answers `PlaceVerdict`
-   unchanged.
+6. **The sender has already said yes.** Each data stream ends with a mark:
+   once the sender has read the stream's chunks, it looks at the source
+   again, and is it still the file it hashed? If so, it says so at the end
+   of the stream. When every stream of the file carried the mark, the
+   receiver goes on to place it. Otherwise it asks: it sends `MayPlace` and
+   the file is *Confirming*; the sender, now *Checking*, looks at the
+   source again and answers `PlaceVerdict` unchanged.
 7. **The receiver places it.** In *Placing* it renames the `.part` over the
    destination, records the file in its index, and sends `FileAck` `DONE`.
    Both sides now count the file *Placed*, and the stored progress marks it
    done.
 
-The question in step 6 is what keeps a file that changed during the
+The check in step 6 is what keeps a file that changed during the
 transfer from being placed with old content: the sender only says yes once
-it has looked again.
+it has looked again. Saying it at the end of the data saves the round trip
+of asking.
 
 A file whose content the receiver already has skips the transfer: after
 *Opening* it goes straight to *Confirming*, and the receiver only updates
@@ -94,7 +95,8 @@ and never gets a `PlanItem`.
 ### The source changes
 
 The sender may notice that the file changed while it hashed it, while it
-sent chunks, or when the receiver asked `MayPlace`. Each file gets one
+sent chunks or looked again at the end of a stream, or when the receiver
+asked `MayPlace`. Each file gets one
 retry. With the retry left, the sender says `WithdrawChunkList` (after a
 `PlaceVerdict` changed, if the receiver had asked), goes back to *Hashing*
 and sends a new chunk list. The receiver lets go of what it held for the

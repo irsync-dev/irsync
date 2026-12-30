@@ -201,6 +201,7 @@ fn control_frames_roundtrip() {
             status: Status::HashMismatch as i32,
             message: "bad".into(),
             matched: 7,
+            in_place: true,
         }),
         receiver_frame::Msg::Done(SessionDone {
             files_placed: 1,
@@ -295,6 +296,7 @@ fn data_header_roundtrips() {
         data: vec![0xab; 1 << 20].into(),
         compression: None,
         ops: vec![],
+        unchanged_list: None,
     };
     assert_eq!(DataChunk::decode(c.encode_to_vec().as_slice()).unwrap(), c);
     use irsync_proto::v1::{delta_op::Op, CopyOld, DeltaOp};
@@ -312,6 +314,7 @@ fn data_header_roundtrips() {
                 })),
             },
         ],
+        unchanged_list: None,
     };
     assert_eq!(DataChunk::decode(d.encode_to_vec().as_slice()).unwrap(), d);
 }

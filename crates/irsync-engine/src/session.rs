@@ -8,6 +8,7 @@
 //! `sender`.
 
 mod control;
+mod counts;
 pub mod engine;
 mod events;
 pub mod family;
@@ -28,7 +29,7 @@ mod sender;
 pub mod single;
 mod span_scope;
 
-pub use events::{Busy, Event, EventBus, Party, SessionSummary};
+pub use events::{Busy, Event, EventBus, Party, SessionSummary, Shown};
 pub use hello::{hello, SyncHello};
 pub use hooks::*;
 pub use key::SessionKey;
@@ -108,7 +109,7 @@ pub(crate) fn wait_start(m: &Meter) -> Option<std::time::Instant> {
 /// Records how long a role waited on its hasher.
 pub(crate) fn record_hash_wait(m: &Meter, since: Option<std::time::Instant>) {
     if let Some(t) = since {
-        metrics::histogram!("irsync_hash_wait_seconds", m.labels())
+        metrics::histogram!("irsync_hash_wait_duration_seconds", m.labels())
             .record(t.elapsed().as_secs_f64());
     }
 }
@@ -127,7 +128,7 @@ pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 pub(crate) fn record_file(m: &Meter, since: Option<std::time::Instant>, size: u64) {
     let Some(t) = since else { return };
-    metrics::histogram!("irsync_file_transfer_seconds", m.labels())
+    metrics::histogram!("irsync_file_transfer_duration_seconds", m.labels())
         .record(t.elapsed().as_secs_f64());
     metrics::histogram!("irsync_file_size_bytes", m.labels()).record(size as f64);
 }
@@ -140,6 +141,15 @@ pub(crate) fn record_file(m: &Meter, since: Option<std::time::Instant>, size: u6
 /// directory's own name.
 pub fn operand_names_itself(typed: &Path) -> bool {
     typed.file_name().is_some()
+}
+
+/// The last name of a remote path as typed, which names the local
+/// directory of a pull without a trailing slash: split at `/`, and on
+/// Windows at `\` too; `.` and `~` name nothing.
+pub fn remote_name(remote: &[u8]) -> Option<&[u8]> {
+    remote
+        .rsplit(|&b| crate::platform::Platform::CURRENT.is_separator(b))
+        .find(|c| !c.is_empty() && *c != b"." && *c != b"~")
 }
 
 /// Applies rsync's trailing-slash rule. On a push, `src` without a slash
@@ -170,11 +180,7 @@ pub fn resolve_roots(
             (local.to_path_buf(), name)
         }
         Direction::DaemonSends => {
-            // Split as typed here: at `/`, and on Windows at `\` too.
-            let last = remote
-                .rsplit(|&b| crate::platform::Platform::CURRENT.is_separator(b))
-                .find(|c| !c.is_empty() && *c != b"." && *c != b"~");
-            let root = match last {
+            let root = match remote_name(remote) {
                 // The remote path was typed here as text (`Location::parse`
                 // takes a `&str`), so it is a name on every system.
                 Some(name) if !remote_contents_only => local

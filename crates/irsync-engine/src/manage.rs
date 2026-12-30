@@ -4,6 +4,7 @@
 //! "who" argument.
 
 pub mod canonical;
+pub mod container;
 pub mod own_folders;
 pub mod servers;
 pub mod show;
@@ -89,6 +90,13 @@ pub enum ManageError {
         own: PathBuf,
         inside: bool,
     },
+    /// In a container, an export not on a folder mounted from outside it
+    /// (see [`container`]).
+    #[error(
+        "cannot export {}: it is in the container's own files, which are lost when the container is replaced; mount a folder from the host there and export that",
+        folder.display()
+    )]
+    NotMounted { folder: PathBuf },
 }
 
 /// A comment kept in a config file must be one line of printable text.
