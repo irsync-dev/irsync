@@ -44,7 +44,8 @@ local run and CI run the same commands.
                  on Windows, the zip for this machine's Windows target
   freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only. When
                  IRSYNC_TEST_FAT32 names a folder on a FAT32 volume, first
-                 the platform crate's tests on it and of its UDP sockets
+                 the platform crate's tests on it; always its tests of
+                 the UDP sockets
   freebsd-cross  the arm64 FreeBSD tarball, cross-built on Linux with clang
                  and lld against FreeBSD's own base system; its binary
                  never runs here; only when named
@@ -1764,12 +1765,12 @@ def job_freebsd_build():
     msdosfs driver answers, which irsync-platform has to know and no other
     system can show. Where IRSYNC_TEST_FAT32 names a folder on a FAT32
     volume, as freebsd-vm.sh sets it in the VM, the tests in
-    FREEBSD_FAT_TESTS run on it first, and with them those in
-    FREEBSD_UDP_TESTS (#1355); a wrong answer stops the build."""
+    FREEBSD_FAT_TESTS run on it first. Then, with or without that volume,
+    those in FREEBSD_UDP_TESTS (#1355). A wrong answer stops the build."""
     target = FREEBSD_TARGETS[uname("-m")]
     if os.environ.get("IRSYNC_TEST_FAT32"):
-        run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS,
-             FREEBSD_UDP_TESTS])
+        run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS])
+    run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_UDP_TESTS])
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
     check_tarball(target)
