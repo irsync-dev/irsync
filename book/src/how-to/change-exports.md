@@ -29,6 +29,8 @@ A path without a drive (`\Music`) is taken on the current drive, and a
 relative one under the current directory. An export must be on a local
 drive, not a network share; see
 [On a Windows server](../reference/remote-addresses.md#on-a-windows-server).
+Give an export a name of two or more letters there: `m:\Music` is a folder on
+drive `M`, not an export called `m`.
 
 Nothing else is needed. The daemon reads `irsync.toml` afresh on every
 accepted connection, once the handshake has proved the peer's `EndpointId`. It takes the clients, exports
