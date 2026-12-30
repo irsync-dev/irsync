@@ -11,6 +11,16 @@ full list of changes follows it.
 the next release is prepared: then rename it to that version, such as
 `## v1.2.3`, and write the rest of the section. -->
 
+### New
+
+- The warning that a kernel limits irsync's UDP buffers now comes only when
+  that machine has really dropped packets in this sync, with their number.
+  Before, it came at the start of every sync, also on links where the limit
+  does no harm. The daemon still logs it at startup. [#1355]
+- The `udp` line of `-P` and the `network` lines of `-vv` show dropped
+  packets on macOS and FreeBSD too, and how full the buffer is on FreeBSD.
+  [#1355]
+
 ### Fixed
 
 - In the container image, a daemon run as another user (`--user`, or

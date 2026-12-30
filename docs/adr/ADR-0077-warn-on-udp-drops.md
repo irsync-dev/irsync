@@ -1,6 +1,6 @@
-# DRAFT: Warn about capped UDP buffers only when packets were dropped
+# ADR-0077: Warn about capped UDP buffers only when packets were dropped
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-platform`, `irsync-engine`, `irsync-cli`, `area:client`, `area:network`, `area:platform`
@@ -158,10 +158,12 @@ the buffers and which has dropped packets for a full buffer in this sync.
 - **With several sockets** (IPv4 and IPv6), the fullest one decides
   whether a rise counts, as it decides the fill today.
 - **A machine that reports no drop count.** When a capped machine's
-  first figures carry no `dropped` (an older daemon, or a system this
-  code does not read), the client prints today's warning then. It cannot
-  tell whether the cap hurts, and saying nothing would hide a real
-  problem.
+  first figures carry no `dropped` (an older daemon on macOS, or a
+  counter that cannot be read), the client prints today's warning then.
+  It cannot tell whether the cap hurts, and saying nothing would hide a
+  real problem. A system that reports no figures at all (a Unix other
+  than Linux, macOS and FreeBSD) never warns; irsync is not built for
+  one.
 - **The daemon** logs its own probe at startup and on a reload, as before.
 
 The setting lost because it leaves the false alarm in place and puts the
@@ -197,8 +199,10 @@ that is still wrong on a short link.
 - **A session shorter than a heartbeat** shows nothing about the server
   (ADR-0058). Such a sync is too short to suffer.
 - **The offset of `udps_fullsock` changes** in a later macOS or FreeBSD.
-  The read checks the size the kernel returns and reports no drops for
-  one it does not know; the client then warns at the start, as today.
+  The read reports no drops when the kernel's answer is too short to hold
+  the field; the client then warns at the start, as today. A field that
+  moved within a longer answer would not be noticed: the overfilled-socket
+  test, which expects the counter to rise, is what catches that.
 - **FreeBSD is not tested by CI** (ADR-0043). The overfilled-socket test
   joins the tests `freebsd-vm.sh` runs in the VM
   ([#1304](https://github.com/irsync-dev/irsync/issues/1304)).

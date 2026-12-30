@@ -364,7 +364,7 @@ pace there. It dropped 6,000 to 29,000 packets per run.
 The last two rows differ only in the limit, each with a freshly started
 daemon. With the default limit the kernel gave irsync's sockets 208 KB
 instead of the 7 MiB they ask for, which made irsync about three times
-slower than rsync. irsync now warns when that happens; see
+slower than rsync. irsync now warns when a capped machine drops packets; see
 [Tune the kernel for long-distance links](../how-to/troubleshooting.md#tune-the-kernel-for-long-distance-links).
 The drops that remain at 16 MB are
 [#381](https://github.com/irsync-dev/irsync/issues/381).

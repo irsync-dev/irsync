@@ -498,8 +498,9 @@ runs. `prerelease-extra.yml` runs it (#718).
 or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
 `prerelease-extra.yml` (see `book/src/contributing/releasing.md`). In the
 VM it first runs the tests of `crates/irsync-platform/src/dir_tests/fat.rs`
-on a FAT32 volume that `freebsd-vm.sh` makes, the only tests FreeBSD gets
-(#1304); a failure there stops the build.
+on a FAT32 volume that `freebsd-vm.sh` makes, and those of
+`crates/irsync-platform/src/unix/udp.rs` (#1355), the only tests FreeBSD
+gets (#1304); a failure there stops the build.
 `prerelease-extra.yml` also packs the Intel Mac tarball, and
 `release-extra.yml` adds both tarballs to a draft release (ADR-0045).
 
@@ -528,7 +529,7 @@ cargo test -p irsync-netstress -- --include-ignored
   targets) and compiles every tier (`typecheck`). Tier 2 (the two
   `-linux-gnu` targets) runs in `prerelease.yml`, nightly or by hand,
   and in the release gate. Tier 3 (`x86_64-apple-darwin`, x86_64 and arm64 FreeBSD) is only built, never
-  tested (but for FreeBSD's three tests on a FAT32 volume, #1304), in `prerelease-extra.yml`, by hand, where a red job leaves the run
+  tested (but for FreeBSD's tests on a FAT32 volume and of its UDP sockets, #1304 and #1355), in `prerelease-extra.yml`, by hand, where a red job leaves the run
   green: look at the jobs themselves, and tell the user about such a
   failure rather than call the run passing.
 - **Every platform-specific call goes in

@@ -373,17 +373,33 @@ machines.
 
 ## Tune the kernel for long-distance links
 
-A sync starts with a warning like this, about the client, the server or both:
+During a sync, a warning like this appears, about the client, the server or
+both:
 
 ```text
-irsync: warning: the kernel on myserver limits UDP buffers to 208 KiB; irsync asks for 7 MiB.
+irsync: warning: the kernel on myserver limits UDP buffers to 208 KiB and has dropped 1,240 packets; irsync asks for 7 MiB.
 irsync: warning: On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on myserver:
 irsync: warning:   sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
 irsync: warning:   then restart the daemon there: systemctl --user restart irsync
 irsync: warning: see "Tune the kernel for long-distance links" in the manual
 ```
 
-The daemon logs the same at startup, about its own machine. Windows does not
+It comes once per machine in a run, when that machine has thrown packets
+away because its buffer was full. A sync that loses none prints nothing,
+whatever the limit: on a link with a short round trip a small buffer is
+enough. So a quiet sync on your local network says nothing about the same
+machine across an ocean; if you plan such a sync, raise the limit first.
+`-q` hides the warning. When a machine reports its buffer but no count of
+drops, as a daemon of an older irsync on macOS does, the warning comes
+without a count as soon as the sync runs.
+
+On Linux the count is exact. macOS and FreeBSD count such drops only for
+the whole machine, so irsync takes those that happen while its own buffer is
+at least half full; another program's drops in the same tenth of a second
+are counted with them.
+
+The daemon logs the warning at every start, without a count, about its own
+machine: `limits UDP buffers to 208 KiB; irsync asks for 7 MiB.` Windows does not
 limit UDP buffers this way, so a Windows machine never warns about itself; a
 Windows client can still show the warning about a Linux, macOS or FreeBSD
 server. On macOS and

@@ -1834,7 +1834,7 @@ fn offered_alpns(incoming: &Incoming) -> String {
 fn probe_socket_buffers() -> Option<irsync_engine::net::udp_buffers::BufferProbe> {
     use irsync_engine::net::udp_buffers::{probe, warning_lines, Machine};
     let p = probe()?;
-    for line in warning_lines(&p, Machine::ThisDaemon) {
+    for line in warning_lines(&p, Machine::ThisDaemon, None) {
         tracing::warn!("{line}");
     }
     Some(p)

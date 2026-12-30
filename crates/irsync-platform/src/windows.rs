@@ -1814,6 +1814,12 @@ pub fn local_nets() -> io::Result<Vec<(std::net::IpAddr, u8)>> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// `None`: Windows does not count the datagrams a full socket lost where a
+/// program can read it, and caps no UDP buffer.
+pub fn udp_full_drops() -> Option<u64> {
+    None
+}
+
 /// `None`: Windows does not report how full a socket's buffer is.
 pub fn udp_socket_use(_addrs: &[std::net::SocketAddr]) -> Option<Vec<crate::UdpSocketUse>> {
     None

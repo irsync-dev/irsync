@@ -1013,15 +1013,41 @@ fn capped(server: bool) -> Event {
     }
 }
 
+/// A machine's UDP buffer figures, with the packets it dropped so far;
+/// `None` for a system that counts none.
+fn dropped(server: bool, dropped: Option<u64>) -> Event {
+    Event::UdpBuffers {
+        party: if server { Party::Peer } else { Party::Local },
+        used: irsync_engine::net::udp_watch::UdpUse {
+            size: 212_992,
+            percent: 100,
+            peak: 100,
+            dropped,
+        },
+    }
+}
+
+/// The warning comes with a capped machine's first dropped packet, and for
+/// one that counts no drops with its first figures; once each.
 #[tokio::test]
 async fn reporter_prints_each_machine_once() {
     let (out, errs) = (Buf::default(), Buf::default());
     let r = reporter(&out, false, 0, false, false)
         .with_errors(Box::new(errs.clone()))
         .with_server_name("aragorn".into());
-    feed(r, vec![capped(true), capped(true), capped(false)]).await;
+    let events = vec![
+        capped(true),
+        capped(true),
+        capped(false),
+        dropped(true, Some(0)),
+        dropped(true, Some(1240)),
+        dropped(true, Some(1300)),
+        dropped(false, None),
+        dropped(false, None),
+    ];
+    feed(r, events).await;
     let text = errs.text();
-    let server = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    let server = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB and has dropped 1,240 packets; irsync asks for 7 MiB.\n";
     let client = "irsync: warning: the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
     assert_eq!(text.matches(server).count(), 1, "{text}");
     assert_eq!(text.matches(client).count(), 1, "{text}");
@@ -1035,6 +1061,44 @@ async fn reporter_prints_each_machine_once() {
     assert!(out.text().is_empty(), "{}", out.text());
 }
 
+/// A cap that loses nothing is no trouble, and neither are drops on a
+/// machine whose kernel granted all irsync asked for.
+#[tokio::test]
+async fn reporter_says_nothing_of_a_cap_without_drops() {
+    use irsync_engine::net::udp_buffers::{BufferProbe, ProbeOs, REQUESTED};
+    let (out, errs) = (Buf::default(), Buf::default());
+    let r = reporter(&out, false, 0, false, false)
+        .with_errors(Box::new(errs.clone()))
+        .with_server_name("aragorn".into());
+    let granted = Event::SocketBuffers {
+        server: false,
+        probe: BufferProbe {
+            recv: REQUESTED,
+            send: REQUESTED,
+            os: ProbeOs::Linux,
+        },
+    };
+    let events = vec![
+        capped(true),
+        granted,
+        dropped(true, Some(0)),
+        dropped(false, Some(77)),
+        dropped(true, Some(0)),
+    ];
+    feed(r, events).await;
+    assert!(errs.text().is_empty(), "{}", errs.text());
+    assert!(out.text().is_empty(), "{}", out.text());
+}
+
+/// Figures that come before the machine's probe is known warn of nothing.
+#[tokio::test]
+async fn reporter_needs_the_probe_to_warn() {
+    let (out, errs) = (Buf::default(), Buf::default());
+    let r = reporter(&out, false, 0, false, false).with_errors(Box::new(errs.clone()));
+    feed(r, vec![dropped(true, Some(9)), dropped(false, None)]).await;
+    assert!(errs.text().is_empty(), "{}", errs.text());
+}
+
 #[tokio::test]
 async fn reporter_quiet_prints_nothing() {
     let (out, errs) = (Buf::default(), Buf::default());
@@ -1042,7 +1106,13 @@ async fn reporter_quiet_prints_nothing() {
         .with_errors(Box::new(errs.clone()))
         .with_server_name("aragorn".into())
         .with_quiet(true);
-    feed(r, vec![capped(true), capped(false)]).await;
+    let events = vec![
+        capped(true),
+        capped(false),
+        dropped(true, Some(5)),
+        dropped(false, None),
+    ];
+    feed(r, events).await;
     assert!(errs.text().is_empty(), "{}", errs.text());
     assert!(out.text().is_empty(), "{}", out.text());
 }
@@ -1060,13 +1130,14 @@ async fn with_a_block_the_warning_goes_to_stderr_not_into_the_block() {
         Event::FileStart(rp("a"), 10),
         Event::FileBytes(rp("a"), 5),
         capped(true),
+        dropped(true, Some(5)),
         Event::FileBytes(rp("a"), 5),
         Event::FileDone(rp("a"), 10),
     ];
     let mut r = feed(r, events).await;
     r.finish(&Outcome::default(), Duration::from_secs(1));
     let text = errs.text();
-    let first = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    let first = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB and has dropped 5 packets; irsync asks for 7 MiB.\n";
     assert_eq!(text.matches(first).count(), 1, "{text}");
     assert!(!out.text().contains("UDP buffers"), "{}", out.text());
 }

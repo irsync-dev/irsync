@@ -193,7 +193,9 @@ kernel has no exFAT driver leaves that one out. The FreeBSD run makes a
 FAT32 volume in its VM
 ([`freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh)) and runs only
 the tests of `dir_tests/fat.rs` on it: FreeBSD's kernel has no exFAT
-driver, and nothing else is tested there. The tests are
+driver. Beside them it runs the tests of
+[`unix/udp.rs`](../../../crates/irsync-platform/src/unix/udp.rs), how FreeBSD
+reports its UDP sockets; nothing else is tested there. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
 [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs),
 those in [`dir_tests/fat.rs`](../../../crates/irsync-platform/src/dir_tests/fat.rs)
