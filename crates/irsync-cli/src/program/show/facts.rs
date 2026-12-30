@@ -507,6 +507,9 @@ impl<'a> Facts<'a> {
                     .with("path", Node::path(&path));
                 stat(n, &path).0
             };
+            if platform::service::SERVICES {
+                return windows_service(log_file());
+            }
             let Some(m) = platform::service_manager() else {
                 return Node::map()
                     .with("manager", "none")
@@ -837,6 +840,32 @@ fn stat(n: Node, path: &Path) -> (Node, Option<String>) {
                 .then(|| format!("{}: {e}", path.display()));
             (n.with("exists", false), error)
         }
+    }
+}
+
+/// The daemon's Windows service (ADR-0071): its name, whether irsync set
+/// it up, what it runs, whether it runs, and the code it last stopped with.
+fn windows_service(log: Node) -> Node {
+    let n = Node::map().with("manager", "windows").with("log", log);
+    match service::scm::find() {
+        Err(e) => n.with("reachable", false).with("error", format!("{e:#}")),
+        Ok(f) => n
+            .with("reachable", true)
+            .with("name", f.name.as_str())
+            .with("exists", f.command_line.is_some())
+            .with("written_by_irsync", f.command_line.as_ref().map(|_| f.ours))
+            .with(
+                "starts",
+                f.command_line
+                    .as_deref()
+                    .map(|l| Node::from(l.to_string_lossy().into_owned())),
+            )
+            .with(
+                "active",
+                f.state
+                    .map(|s| s == platform::service::ServiceRunState::Running),
+            )
+            .with("exit_code", f.exit_code.map(u64::from)),
     }
 }
 

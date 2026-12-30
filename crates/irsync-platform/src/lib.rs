@@ -12,6 +12,7 @@
 
 pub mod mounts;
 pub mod paths;
+pub mod service_types;
 /// Helpers for tests, in this crate and in others.
 #[doc(hidden)]
 pub mod testdir;
@@ -133,12 +134,22 @@ impl Platform {
         }
     }
 
-    /// Whether `irsync setup` sets a daemon up here: makes its key and runs
-    /// it as a user service or in the background. Not on Windows yet.
-    pub const fn sets_up_a_daemon(self) -> bool {
+    /// Whether `irsync setup` sets the web admin panel up here (ADR-0059).
+    /// Not on Windows yet: only the daemon runs as a Windows service there.
+    pub const fn sets_up_a_panel(self) -> bool {
         match self {
             Platform::Unix => true,
             Platform::Windows => false,
+        }
+    }
+
+    /// Whether `irsync setup` sets a daemon up here: makes its key and runs
+    /// it as a user service, a Windows service, or in the background.
+    pub const fn sets_up_a_daemon(self) -> bool {
+        match self {
+            Platform::Unix => true,
+            // As a Windows service (ADR-0071).
+            Platform::Windows => true,
         }
     }
 

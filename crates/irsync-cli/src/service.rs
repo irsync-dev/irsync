@@ -5,6 +5,7 @@
 
 pub mod daemon;
 pub mod panel;
+pub mod scm;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,6 +21,11 @@ pub enum ServiceOutcome {
     Systemd,
     /// The launchd agent is set up and running.
     Launchd,
+    /// The Windows service of this name is set up and running.
+    WindowsService(String),
+    /// A Windows service of this name that irsync did not set up is there;
+    /// it was left alone.
+    ForeignService(String),
     /// `--no-service`: nothing was done.
     Skipped,
     /// Another daemon holds the lock: the service was left alone.

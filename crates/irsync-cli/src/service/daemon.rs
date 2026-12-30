@@ -105,6 +105,9 @@ pub fn installed(state: &Path) -> bool {
     if probe(state).is_some() {
         return true;
     }
+    if irsync_engine::platform::service::SERVICES {
+        return super::scm::installed();
+    }
     let home = usable_home(irsync_engine::config::paths::home_dir());
     match (irsync_engine::platform::service_manager(), home) {
         (Some(m), Some(h)) => {
@@ -136,7 +139,14 @@ pub fn run(
     let config = std::path::absolute(&paths.config)
         .with_context(|| format!("finding {}", paths.config.display()))?;
     let bg = |lock| background(lock, &exe, paths, state, &log, reload, &ours);
-    let (daemon, service) = if lock.as_ref().is_some_and(|i| !ours(i)) {
+    let windows = irsync_engine::platform::service::SERVICES;
+    let (daemon, service) = if windows && !no_service {
+        // Windows: a service of the service manager, not a user service.
+        match super::scm::foreign()? {
+            Some(name) => (bg(lock)?, ServiceOutcome::ForeignService(name)),
+            None => super::scm::run(paths, &config, state, &log, reload, lock)?,
+        }
+    } else if lock.as_ref().is_some_and(|i| !ours(i)) {
         (bg(lock)?, ServiceOutcome::NotTouched)
     } else if no_service {
         (bg(lock)?, ServiceOutcome::Skipped)
@@ -177,6 +187,8 @@ pub struct Removed {
     pub stopped: bool,
     /// The service file irsync wrote, now removed.
     pub service_file: Option<PathBuf>,
+    /// The Windows service irsync set up, now removed: its name.
+    pub windows_service: Option<String>,
     /// What was left alone, and why, one line each.
     pub left: Vec<String>,
 }
@@ -184,8 +196,14 @@ pub struct Removed {
 /// Takes the daemon role away: stops this copy's daemon and removes the
 /// service irsync wrote for it. A service file irsync did not write, and a
 /// daemon from another executable, are left alone. The keys stay.
-pub fn remove(state: &Path) -> anyhow::Result<Removed> {
+pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
     let mut r = Removed::default();
+    if irsync_engine::platform::service::SERVICES {
+        let w = super::scm::remove(paths, state)?;
+        r.stopped = w.stopped;
+        r.windows_service = w.service;
+        r.left = w.left;
+    }
     let home = usable_home(irsync_engine::config::paths::home_dir());
     let exe = std::env::current_exe().context("finding this executable")?;
     if let (Some(m), Some(h)) = (irsync_engine::platform::service_manager(), home.as_deref()) {
