@@ -323,7 +323,11 @@ mod service {
             ],
             &as_user,
         );
-        assert_eq!(account(), format!(r".\{user}").to_ascii_lowercase());
+        assert!(
+            account().ends_with(&format!(r"\{user}").to_ascii_lowercase()),
+            "{}",
+            account()
+        );
         assert_eq!(
             service_status(&name).unwrap().map(|s| s.state),
             Some(ServiceRunState::Running),
@@ -332,7 +336,11 @@ mod service {
         );
         // Setup again without the flag keeps the account, and the service.
         let said = run_env(&["setup", "--daemon=yes", "--client=no", "--yes"], &as_user);
-        assert_eq!(account(), format!(r".\{user}").to_ascii_lowercase());
+        assert!(
+            account().ends_with(&format!(r"\{user}").to_ascii_lowercase()),
+            "{}",
+            account()
+        );
         assert!(said.contains(&format!("Windows service {name}")), "{said}");
 
         let said = run(&["setup", "--daemon=no", "--client=no"]);

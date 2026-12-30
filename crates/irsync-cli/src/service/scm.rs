@@ -216,17 +216,18 @@ fn is_virtual(account: &str) -> bool {
     account.to_ascii_lowercase().starts_with("nt service\\")
 }
 
-/// This user's account as the service manager takes it, `.\\NAME`, for
+/// This user's account as the service manager takes it, `COMPUTER\\NAME`
+/// (Windows' account lookup does not take `.\\NAME`), for
 /// `--service-account=user`: this computer's own accounts and Microsoft
 /// accounts only, whose domain is the computer.
 fn user_account() -> anyhow::Result<String> {
+    let computer = std::env::var("COMPUTERNAME").context("finding this computer's name")?;
     #[cfg(feature = "test-hooks")]
     if let Ok(u) = std::env::var("IRSYNC_TEST_SERVICE_USER") {
-        return Ok(format!(".\\{u}"));
+        return Ok(format!("{computer}\\{u}"));
     }
     let user = std::env::var("USERNAME").context("finding your user name")?;
     let domain = std::env::var("USERDOMAIN").unwrap_or_default();
-    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
     if !domain.eq_ignore_ascii_case(&computer) {
         bail!(
             "--service-account=user works with this computer's own accounts and Microsoft \
@@ -234,7 +235,7 @@ fn user_account() -> anyhow::Result<String> {
              the daemon runs as an account of its own"
         );
     }
-    Ok(format!(".\\{user}"))
+    Ok(format!("{computer}\\{user}"))
 }
 
 /// The name of a service this user's would have, when one is there that

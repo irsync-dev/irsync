@@ -37,7 +37,7 @@ pub enum Plan {
         args: Vec<OsString>,
         /// The virtual account, which `folders` are granted to.
         account: String,
-        /// The user's account (`.\\NAME`) to run as instead; its password
+        /// The user's account (`COMPUTER\\NAME`) to run as instead; its password
         /// is asked for by whoever carries the plan out, never written down.
         user: Option<String>,
         folders: Vec<OsString>,
@@ -64,10 +64,11 @@ pub struct Done {
 /// `ERROR_LOGON_FAILURE`: a wrong name or password.
 const WRONG_PASSWORD: i32 = 1326;
 
-/// Asks for the password of `account` (`.\\NAME`) without showing it, and
+/// Asks for the password of `account` (`COMPUTER\\NAME`) without showing it, and
 /// checks it with Windows: three tries.
 fn ask_password(account: &str) -> anyhow::Result<String> {
-    let bare = account.strip_prefix(".\\").unwrap_or(account);
+    // LogonUserW takes the name alone, on this machine.
+    let bare = account.rsplit('\\').next().unwrap_or(account);
     let check = |p: &str| check_password(bare, p);
     #[cfg(feature = "test-hooks")]
     if let Ok(p) = std::env::var("IRSYNC_TEST_SERVICE_PASSWORD") {
@@ -82,7 +83,7 @@ fn ask_password(account: &str) -> anyhow::Result<String> {
         match check(&p) {
             Ok(()) => return Ok(p),
             Err(e) if e.raw_os_error() == Some(WRONG_PASSWORD) => {
-                eprintln!("That is not the password of {bare}.");
+                eprintln!("That password is wrong.");
             }
             Err(e) => return Err(anyhow!(e).context(format!("checking {bare}'s password"))),
         }
