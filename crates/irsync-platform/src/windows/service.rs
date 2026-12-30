@@ -350,12 +350,27 @@ pub fn stop_service(name: &str, timeout: Duration) -> anyhow::Result<u32> {
     let status = service
         .query_status()
         .with_context(|| format!("asking the state of the service {name}"))?;
-    if status.current_state != ServiceState::Stopped {
-        service
-            .stop()
-            .with_context(|| format!("stopping the service {name}"))?;
-    }
+    /// `ERROR_SERVICE_NOT_ACTIVE`: it stopped in the meantime.
+    const NOT_ACTIVE: i32 = 1062;
+    /// `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`: still starting or stopping.
+    const BUSY: i32 = 1061;
     let end = Instant::now() + timeout;
+    if status.current_state != ServiceState::Stopped {
+        loop {
+            match service.stop() {
+                Ok(_) => break,
+                Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(NOT_ACTIVE) => {
+                    break
+                }
+                Err(windows_service::Error::Winapi(e))
+                    if e.raw_os_error() == Some(BUSY) && Instant::now() < end =>
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => return Err(anyhow!(e).context(format!("stopping the service {name}"))),
+            }
+        }
+    }
     loop {
         let status = service_status(name)?.ok_or_else(|| anyhow!("there is no service {name}"))?;
         if status.state == ServiceRunState::Stopped {

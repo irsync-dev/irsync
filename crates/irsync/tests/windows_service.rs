@@ -226,24 +226,38 @@ mod service {
         )
         .unwrap();
         let cfg = config.to_str().unwrap();
+        let state = home.path().join(".local").join("state").join("irsync");
+        // What the daemon and the service said, for a failure.
+        let logs = || {
+            let read = |p: PathBuf| {
+                std::fs::read_to_string(&p).unwrap_or_else(|e| format!("{}: {e}", p.display()))
+            };
+            format!(
+                "daemon.log:\n{}\ndaemon.err:\n{}\nservice: {:?}",
+                read(state.join("daemon.log")),
+                read(state.join("daemon.err")),
+                service_status(&name)
+            )
+        };
+        // Without the helper's 30 s limit: installing and starting a
+        // service can take longer on a busy runner.
         let run = |args: &[&str]| {
             let mut all = vec!["--config", cfg];
             all.extend_from_slice(args);
             // The real service manager, which test builds leave alone
             // unless told.
-            let on = Path::new("1");
-            let out = crate::common::irsync_bin_env(
-                home.path(),
-                None,
-                &[("IRSYNC_TEST_SERVICE", on)],
-                &all,
-            );
+            let out = crate::common::irsync_command(home.path())
+                .env("IRSYNC_TEST_SERVICE", "1")
+                .args(&all)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
             let text = format!(
                 "{}{}",
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
-            assert!(out.status.success(), "irsync {args:?}:\n{text}");
+            assert!(out.status.success(), "irsync {args:?}:\n{text}\n{}", logs());
             text
         };
 
