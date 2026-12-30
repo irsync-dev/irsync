@@ -1,6 +1,6 @@
-# DRAFT: Build a release candidate from main every night, and release by promoting one
+# ADR-0075: Build a release candidate from main every night, and release by promoting one
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
