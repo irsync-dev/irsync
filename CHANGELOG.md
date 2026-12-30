@@ -5,6 +5,18 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## Next release
+
+<!-- A temporary heading. Notes that must not be forgotten collect here until
+the next release is prepared: then rename it to that version, such as
+`## v1.2.3`, and write the rest of the section. -->
+
+### Fixed
+
+- In the container image, a daemon run as another user (`--user`, or
+  `user:` in Compose) can now export folders mounted under `/data`.
+  Before, `irsync export add` said "not a directory". [#1322]
+
 ## v0.1.0-beta.12
 
 This release adds the web admin panel, an app in the browser that manages a
