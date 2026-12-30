@@ -60,6 +60,20 @@ hand_over() {
     exit 0
 }
 
+# The run and the runner, which tools/ci-monitor.py writes into machine.json
+# so a measurement can be tied to its job (#1357). The workflow's envs passes
+# the same names into the VM. Prints those that are set as NAME='value' words
+# for the user's shell, a quote in a value made safe.
+monitor_names="GITHUB_WORKFLOW GITHUB_JOB GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_SHA GITHUB_REF RUNNER_NAME"
+run_and_runner() {
+    for name in $monitor_names; do
+        eval "value=\${$name:-}"
+        if [ -n "$value" ]; then
+            printf " %s='%s'" "$name" "$(printf '%s' "$value" | sed "s/'/'\\\\''/g")"
+        fi
+    done
+}
+
 case "${1:-}" in
     '') ;;
     --here)
@@ -121,9 +135,10 @@ if [ "$(id -u)" -eq 0 ]; then
     cp -R "$start" "$work"
     chown -R "$user" "$work"
 
-    # `su -l` starts with an empty environment, so set what the build needs.
+    # `su -l` starts with an empty environment, so set what the build needs,
+    # and what the monitor records of the run.
     code=0
-    su -l "$user" -c "cd '$work' && export IRSYNC_CI_MONITOR='${IRSYNC_CI_MONITOR:-}' IRSYNC_CI_MONITOR_DIR='$work/target/ci-monitor' IRSYNC_TEST_FAT32='$fat/tests' && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh" || code=$?
+    su -l "$user" -c "cd '$work' && export IRSYNC_CI_MONITOR='${IRSYNC_CI_MONITOR:-}' IRSYNC_CI_MONITOR_DIR='$work/target/ci-monitor' IRSYNC_TEST_FAT32='$fat/tests'$(run_and_runner) && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh" || code=$?
     hand_over
 fi
 

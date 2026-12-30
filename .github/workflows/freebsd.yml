@@ -170,8 +170,10 @@ jobs:
           # (#1073).
           disable-cache: true
           # Passed on to tools/ci.sh, which then records what the build uses of
-          # the VM (tools/ci-monitor.py). Not on a release-* branch.
-          envs: IRSYNC_CI_MONITOR
+          # the VM (tools/ci-monitor.py). Not on a release-* branch. The rest
+          # says which run and runner the measurements are from (#1357);
+          # freebsd-vm.sh hands the same names on to the build.
+          envs: IRSYNC_CI_MONITOR GITHUB_WORKFLOW GITHUB_JOB GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_SHA GITHUB_REF RUNNER_NAME
           run: .github/scripts/freebsd-vm.sh
 
       # On a dedicated runner the script builds in the checkout, as the
