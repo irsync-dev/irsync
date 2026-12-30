@@ -297,12 +297,14 @@ acknowledged about five times as often
 ISOs take 36.3 s instead of 46.5 s). The rest is macOS: a send from a
 socket bound to all addresses costs about 4.5 times the kernel time of one
 from a socket bound to one address
-([#1106](https://github.com/irsync-dev/irsync/issues/1106)). Since then the
-client on a Mac also binds a socket for each of its addresses in a local
-network. On 2026-12-28,
+([#1106](https://github.com/irsync-dev/irsync/issues/1106)). A socket for
+each of the Mac's addresses in a local network avoids that. On 2026-12-28,
 three ISOs (2.3 GB) from the same Mac to a Linux machine on the LAN took
-22.2 s when found by discovery (median of 3), and 33.3 s without that
-change (2 runs).
+22.2 s with them when found by discovery (median of 3), and 33.3 s without
+(2 runs). They are off at present, because reconnecting to a server outside
+the Mac's own network could hang with them
+([#1303](https://github.com/irsync-dev/irsync/issues/1303)). So expect the
+slower time on a Mac, unless the server's `address` is given.
 
 Two things to know when you measure on a Mac:
 

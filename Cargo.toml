@@ -166,8 +166,8 @@ noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a
 # cooperative budget made the socket look full, and QUIC counted it lost.
 # On a busy one-CPU daemon that was one packet in eight it sent, which kept
 # its congestion window tiny (#1111). And it kept sending on a socket whose
-# local address was gone, though another one could reach the peer; the
-# client's sockets on a Mac need that (#1106, #1303). Drop this once an iroh release
+# local address was gone, though another one could reach the peer; that
+# matters for `subnet_binds`, off at present (#1106, #1303). Drop this once an iroh release
 # has both. iroh-base, iroh-dns and iroh-relay come from the same commit, because
 # iroh names them by path there.
 iroh = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14" }
