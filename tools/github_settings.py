@@ -32,13 +32,21 @@ SECURITY_ON = {
 DEPLOY_KEYS_BYPASS = {"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}
 
 
+# The GitHub App that makes the candidate-* branches (ADR-0075). The maintainer
+# makes and installs it by hand (book/src/contributing/releasing.md, one-time
+# setup). Its number comes from GitHub, by this name.
+CANDIDATE_APP = "irsync-candidates"
+CANDIDATE_APP_PERMISSIONS = {"contents": "write", "metadata": "read"}
+
+
 def ruleset(target, include, rules, bypass=()):
     return {"target": target, "include": include, "rules": rules,
             "bypass_actors": list(bypass)}
 
 
-def desired(maintainer_id):
-    """repo -> settings. Rules map a rule type to its parameters (or {})."""
+def desired(maintainer_id, candidate_app_id=None):
+    """repo -> settings. Rules map a rule type to its parameters (or {}).
+    Without candidate_app_id, nobody can make a candidate-* branch."""
     protect = {"deletion": {}, "non_fast_forward": {}}
     return {
         MAIN: {
@@ -67,10 +75,17 @@ def desired(maintainer_id):
                                    "prevent_self_review": False},
                 # Holds the Apple signing and notarization secrets (ADR-0048,
                 # docs/APPLE_DEVELOPER_SETUP.md); only the Mac builds of a
-                # prerelease run on a release-* branch. No reviewer: the
-                # runs must not wait.
-                "macos-signing": {"policies": [{"name": "release-*", "type": "branch"}],
+                # prerelease run on a release-* or candidate-* branch. No
+                # reviewer: the runs must not wait. So who can make such a
+                # branch can sign: the rulesets below guard both.
+                "macos-signing": {"policies": [{"name": "candidate-*", "type": "branch"},
+                                               {"name": "release-*", "type": "branch"}],
                                   "reviewers": [], "prevent_self_review": False},
+                # Holds the key of CANDIDATE_APP, for the nightly's job on
+                # main that makes the candidate (ADR-0075). No reviewer: the
+                # nightly can't wait for one.
+                "candidate-branch": {"policies": [{"name": "main", "type": "branch"}],
+                                     "reviewers": [], "prevent_self_review": False},
             },
             # Added by hand (book/src/contributing/releasing.md, one-time
             # setup): apply never creates a key, so the private half never
@@ -87,6 +102,13 @@ def desired(maintainer_id):
                     "pull_request": {"required_approving_review_count": 0},
                     "required_status_checks": {"contexts": [REQUIRED_CHECK]},
                 }), bypass=[DEPLOY_KEYS_BYPASS]),
+                # Nobody makes, changes or deletes one, admins included,
+                # except the App.
+                "Candidate branches": ruleset(
+                    "branch", ["refs/heads/candidate-*"], dict(protect, creation={}, update={}),
+                    bypass=[] if candidate_app_id is None else [
+                        {"actor_id": candidate_app_id, "actor_type": "Integration",
+                         "bypass_mode": "always"}]),
                 "Release tags": ruleset("tag", ["refs/tags/v*"],
                                         dict(protect, update={})),
             },
@@ -162,6 +184,10 @@ def normalize_ruleset(api):
         elif rule["type"] == "pull_request":
             params = {"required_approving_review_count":
                       params.get("required_approving_review_count")}
+        elif rule["type"] == "update":
+            # On a branch ruleset GitHub adds update_allows_fetch_and_merge,
+            # false unless someone turned it on.
+            params = {k: v for k, v in params.items() if v}
         rules[rule["type"]] = params
     return ruleset(api["target"], api["conditions"]["ref_name"]["include"],
                    rules) | {"bypass_actors": api.get("bypass_actors", [])}
@@ -275,6 +301,20 @@ def apply(repo, want):
                                            ok_missing=True) is None:
         print(f"{repo}: turn on the dependency graph by hand: Settings, Code security, "
               "Dependency graph, Enable. There is no API for it.")
+    # Before the environments: macos-signing may open for candidate-* only once
+    # the ruleset guards those branches.
+    existing = {r["name"]: r["id"] for r in gh(f"repos/{repo}/rulesets") or []}
+    for name, rs in want.get("rulesets", {}).items():
+        if repo == MAIN and name in ("main", "Release branches") and name not in existing \
+                and not required_check_has_passed(repo):
+            print(f"{repo}: skipping ruleset '{name}': no successful '{REQUIRED_CHECK}' "
+                  "check on this commit yet. Push it, let CI pass, and run apply again.")
+            continue
+        payload = ruleset_payload(name, rs)
+        if name in existing:
+            gh(f"repos/{repo}/rulesets/{existing[name]}", "-X", "PUT", body=payload)
+        else:
+            gh(f"repos/{repo}/rulesets", "-X", "POST", body=payload)
     for name, env in want.get("environments", {}).items():
         gh(f"repos/{repo}/environments/{name}", "-X", "PUT", body={
             "reviewers": [{"type": "User", "id": i} for i in env["reviewers"]],
@@ -299,18 +339,30 @@ def apply(repo, want):
                   f"there are: {', '.join(k['title'] for k in have) or 'none'}. Add or remove "
                   "the deploy key by hand (not done automatically): see 'One-time setup' in "
                   "book/src/contributing/releasing.md.")
-    existing = {r["name"]: r["id"] for r in gh(f"repos/{repo}/rulesets") or []}
-    for name, rs in want.get("rulesets", {}).items():
-        if repo == MAIN and name in ("main", "Release branches") and name not in existing \
-                and not required_check_has_passed(repo):
-            print(f"{repo}: skipping ruleset '{name}': no successful '{REQUIRED_CHECK}' "
-                  "check on this commit yet. Push it, let CI pass, and run apply again.")
-            continue
-        payload = ruleset_payload(name, rs)
-        if name in existing:
-            gh(f"repos/{repo}/rulesets/{existing[name]}", "-X", "PUT", body=payload)
-        else:
-            gh(f"repos/{repo}/rulesets", "-X", "POST", body=payload)
+
+
+def candidate_app():
+    """The installation of CANDIDATE_APP in the org, or None."""
+    found = gh(f"orgs/{ORG}/installations?per_page=100")["installations"]
+    return next((i for i in found if i["app_slug"] == CANDIDATE_APP), None)
+
+
+def candidate_app_lines(app):
+    """What is wrong with the App's installation, one line each."""
+    how = "See 'One-time setup' in book/src/contributing/releasing.md."
+    if app is None:
+        return [f"{ORG}: the GitHub App {CANDIDATE_APP} is not installed, so no release "
+                f"candidate can be made. {how}"]
+    lines = []
+    if app.get("suspended_at"):
+        lines.append(f"{ORG}: the GitHub App {CANDIDATE_APP} is suspended.")
+    if app["permissions"] != CANDIDATE_APP_PERMISSIONS:
+        lines.append(f"{ORG}: the GitHub App {CANDIDATE_APP}: permissions: want "
+                     f"{CANDIDATE_APP_PERMISSIONS}, have {app['permissions']}. {how}")
+    if app["repository_selection"] != "selected":
+        lines.append(f"{ORG}: the GitHub App {CANDIDATE_APP} can reach every repository of the "
+                     f"org. Limit it to {MAIN}. {how}")
+    return lines
 
 
 def org_lines(org):
@@ -338,7 +390,8 @@ def main():
     ap.add_argument("--repo", help="only this repo, for example irsync-dev/iroh")
     args = ap.parse_args()
 
-    want = desired(gh("user")["id"])
+    app = candidate_app()
+    want = desired(gh("user")["id"], app and app["app_id"])
     if args.repo:
         want = {args.repo: want[args.repo]}
 
@@ -354,6 +407,7 @@ def main():
     lines = diff(want, have)
     if MAIN in want:
         lines += stray_tags()
+        lines += candidate_app_lines(app)
     lines += org_lines(gh(f"orgs/{ORG}"))
     for line in lines:
         print(line)

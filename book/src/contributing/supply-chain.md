@@ -36,6 +36,13 @@ maintainer can do. Why each choice was made is in
   only after a maintainer approves; the job that checks the version holds
   no secret. A ruleset can't name one deploy key, so it lets every deploy
   key past, and the settings check reports any key but this one.
+- `candidate-*` branches, for the release candidates of
+  [ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md), can
+  only be made, changed or deleted by our GitHub App `irsync-candidates`.
+  Their Mac builds may be signed, so who can make one could sign. The App may
+  write to this repository alone. Its key lives in the `candidate-branch`
+  environment, which opens only for runs on `main`, without an approval. The
+  settings check reports when the App can do more than that.
 - The signing key and the tokens for the packages repo and the Homebrew tap
   live in the `release` environment. It opens only for jobs running on a
   `v*` tag, and only after a maintainer approves. A change merged to `main`
@@ -171,8 +178,9 @@ These are the rulesets, environments, deploy keys, secret scanning, SHA
 pinning, immutable releases and private vulnerability reporting. It also
 checks two settings of the `irsync-dev` organisation: two-factor login,
 which it can't set, and whether repositories may have deploy keys, which
-`apply` turns on. `apply` never adds or removes a deploy key; it says what
-to do by hand.
+`apply` turns on. And it checks the App `irsync-candidates`: that it is
+installed, for chosen repositories only, and what it may do. `apply` never
+adds or removes a deploy key or an App; it says what to do by hand.
 
 ```sh
 tools/github_settings.py check    # prints every difference, changes nothing
