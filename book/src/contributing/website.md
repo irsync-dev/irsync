@@ -793,8 +793,9 @@ site/serve.sh
 
 It builds the site with `site/build.sh --local`, serves `target/site/` at `http://localhost:9999/` and
 rebuilds whenever a file under [`book/`](../../../book) or [`site/`](../../../site) changes; open pages reload
-on their own. `site/serve.sh PORT` serves on another port. It needs Node.js:
-it runs `chokidar-cli` (the watcher) and `browser-sync` (the server) through
+on their own. The last good build is served until the next one is done, also
+when a build fails: the terminal then says why. `site/serve.sh PORT` serves
+on another port. It needs Node.js: it runs `chokidar-cli` (the watcher) and `browser-sync` (the server) through
 `npx`, at the versions pinned at its top. Ctrl-C stops both.
 
 The local server ignores [`_headers`](../../../site/_headers) and [`_redirects`](../../../site/_redirects); they apply on Cloudflare only.
