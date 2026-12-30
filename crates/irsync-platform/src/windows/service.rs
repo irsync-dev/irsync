@@ -444,9 +444,14 @@ pub const PROMPT_REFUSED: i32 = 1223;
 
 /// Runs `program` with `args` with an admin's rights, which Windows asks
 /// the user for, and waits for it: its exit code. Needs a desktop to show
-/// the prompt on.
-pub fn run_as_admin(program: &std::path::Path, args: &[OsString]) -> std::io::Result<u32> {
-    super::native::run_as_admin(program, &command_line(args))
+/// the prompt on. Its console window shows only when `show`, for a copy
+/// that asks something.
+pub fn run_as_admin(
+    program: &std::path::Path,
+    args: &[OsString],
+    show: bool,
+) -> std::io::Result<u32> {
+    super::native::run_as_admin(program, &command_line(args), show)
 }
 
 /// `args` as one Windows command line, each quoted the way programs
@@ -485,6 +490,40 @@ pub fn command_line(args: &[OsString]) -> String {
     out
 }
 
+/// The names of every service on this machine.
+pub fn list_services() -> anyhow::Result<Vec<String>> {
+    super::native::list_services().context("listing Windows' services")
+}
+
+/// The account the service `name` runs as, or `None` when there is no
+/// such service.
+pub fn service_account_name(name: &str) -> anyhow::Result<Option<String>> {
+    /// `ERROR_SERVICE_DOES_NOT_EXIST`.
+    const NO_SERVICE: i32 = 1060;
+    let scm = manager(ServiceManagerAccess::CONNECT)?;
+    let service = match scm.open_service(name, ServiceAccess::QUERY_CONFIG) {
+        Ok(s) => s,
+        Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(NO_SERVICE) => {
+            return Ok(None)
+        }
+        Err(e) => return Err(anyhow!(e).context(format!("opening the service {name}"))),
+    };
+    let config = service
+        .query_config()
+        .with_context(|| format!("reading the settings of the service {name}"))?;
+    Ok(Some(
+        config
+            .account_name
+            .map(|a| a.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    ))
+}
+
+/// Whether `password` is the password of this machine's account `user`.
+pub fn check_password(user: &str, password: &str) -> std::io::Result<()> {
+    super::native::check_password(user, password)
+}
+
 #[cfg(test)]
 mod tests {
     use super::command_line;
@@ -492,6 +531,15 @@ mod tests {
 
     fn line(args: &[&str]) -> String {
         command_line(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_list_of_services_has_windows_own() {
+        let names = super::list_services().unwrap();
+        assert!(
+            names.iter().any(|n| n.eq_ignore_ascii_case("EventLog")),
+            "{names:?}"
+        );
     }
 
     #[test]

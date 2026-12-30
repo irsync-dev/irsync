@@ -15,7 +15,11 @@ use irsync_daemon::daemon_lock::LockInfo;
 use irsync_engine::build_info::LONG_VERSION;
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
-use irsync_engine::platform::service::{service_command_line, service_status, ServiceRunState};
+use irsync_engine::platform::service::{
+    service_account_name, service_command_line, service_status, ServiceRunState,
+};
+
+use crate::cli::ServiceAccountChoice;
 
 pub mod admin;
 
@@ -206,6 +210,33 @@ pub fn allowed() -> bool {
     }
 }
 
+/// Whether `account`, as the service manager names it, is a service's
+/// own virtual account (`NT SERVICE\\NAME`).
+fn is_virtual(account: &str) -> bool {
+    account.to_ascii_lowercase().starts_with("nt service\\")
+}
+
+/// This user's account as the service manager takes it, `.\\NAME`, for
+/// `--service-account=user`: this computer's own accounts and Microsoft
+/// accounts only, whose domain is the computer.
+fn user_account() -> anyhow::Result<String> {
+    #[cfg(feature = "test-hooks")]
+    if let Ok(u) = std::env::var("IRSYNC_TEST_SERVICE_USER") {
+        return Ok(format!(".\\{u}"));
+    }
+    let user = std::env::var("USERNAME").context("finding your user name")?;
+    let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+    if !domain.eq_ignore_ascii_case(&computer) {
+        bail!(
+            "--service-account=user works with this computer's own accounts and Microsoft \
+             accounts, and {domain}\\{user} is a domain account: leave the flag out, and \
+             the daemon runs as an account of its own"
+        );
+    }
+    Ok(format!(".\\{user}"))
+}
+
 /// The name of a service this user's would have, when one is there that
 /// irsync did not set up.
 pub fn foreign() -> anyhow::Result<Option<String>> {
@@ -227,6 +258,7 @@ pub fn run(
     config: &Path,
     state: &Path,
     log: &Path,
+    choice: Option<ServiceAccountChoice>,
     reload: bool,
     lock: Option<LockInfo>,
 ) -> anyhow::Result<(DaemonOutcome, ServiceOutcome)> {
@@ -258,9 +290,20 @@ pub fn run(
     let current = lock
         .as_ref()
         .is_some_and(|i| i.version == *LONG_VERSION && same_program);
-    if running && current && !reload {
+    // Who it runs as: as asked, else as before, else its virtual account.
+    let existing = service_account_name(&name)?;
+    let as_user = match choice {
+        Some(ServiceAccountChoice::User) => true,
+        Some(ServiceAccountChoice::Virtual) => false,
+        None => existing.as_deref().is_some_and(|a| !is_virtual(a)),
+    };
+    let same_account = existing
+        .as_deref()
+        .is_some_and(|a| is_virtual(a) != as_user);
+    if running && current && !reload && same_account {
         return Ok((DaemonOutcome::Running, ServiceOutcome::WindowsService(name)));
     }
+    let user = if as_user { Some(user_account()?) } else { None };
     let mut args: Vec<OsString> = vec![
         "service-daemon".into(),
         "-vv".into(),
@@ -282,7 +325,13 @@ pub fn run(
     }
     irsync_engine::fs::private::create_dir_all(state)
         .with_context(|| format!("creating {}", state.display()))?;
-    let left = admin::carry_out(&admin::Plan::Install {
+    // The user's own account reads the user's folders already.
+    let grants = if user.is_some() {
+        Vec::new()
+    } else {
+        folders(paths, state).into_iter().map(Into::into).collect()
+    };
+    let done = admin::carry_out(&admin::Plan::Install {
         display_name: format!(
             "irsync daemon ({})",
             std::env::var("USERNAME").unwrap_or_default()
@@ -293,12 +342,16 @@ pub fn run(
         program: program.into(),
         args,
         account: account(&name),
-        folders: folders(paths, state).into_iter().map(Into::into).collect(),
+        user,
+        folders: grants,
         replace: line.is_some(),
         log: log.into(),
         name: name.clone(),
     })?;
-    for l in left {
+    for n in done.restarted {
+        eprintln!("irsync: restarted the service {n}, which ran the old program");
+    }
+    for l in done.left {
         eprintln!("irsync: warning: {l}");
     }
     let outcome = match lock {
@@ -341,11 +394,21 @@ pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
         service_status(&name)?,
         Some(s) if s.state != ServiceRunState::Stopped
     );
-    r.left.extend(admin::carry_out(&admin::Plan::Remove {
-        name: name.clone(),
-        account: account(&name),
-        folders: folders(paths, state).into_iter().map(Into::into).collect(),
-    })?);
+    // Only its virtual account was granted folders.
+    let virtual_account = service_account_name(&name)?.is_some_and(|a| is_virtual(&a));
+    let grants = if virtual_account {
+        folders(paths, state).into_iter().map(Into::into).collect()
+    } else {
+        Vec::new()
+    };
+    r.left.extend(
+        admin::carry_out(&admin::Plan::Remove {
+            name: name.clone(),
+            account: account(&name),
+            folders: grants,
+        })?
+        .left,
+    );
     r.service = Some(name);
     Ok(r)
 }
@@ -360,6 +423,14 @@ mod tests {
         assert_eq!(name_for("Jo Ann"), "irsync-Jo-Ann");
         assert_eq!(name_for(r"a\b/c"), "irsync-a-b-c");
         assert_eq!(name_for(""), "irsync");
+    }
+
+    #[test]
+    fn virtual_accounts_are_told_from_users() {
+        assert!(is_virtual("NT SERVICE\\irsync-mike"));
+        assert!(is_virtual("nt service\\irsync"));
+        assert!(!is_virtual(".\\mike"));
+        assert!(!is_virtual("LocalSystem"));
     }
 
     #[test]

@@ -60,6 +60,10 @@ mod service {
         }
     }
 
+    fn run_cmd(cmd: &mut Command) {
+        run(cmd)
+    }
+
     fn run(cmd: &mut Command) {
         let out = cmd.output().unwrap();
         assert!(out.status.success(), "{cmd:?}: {out:?}");
@@ -214,11 +218,20 @@ mod service {
         }
         let name = irsync_cli::service::scm::service_name();
         let home = tempfile::tempdir().unwrap();
+        // A local user for --service-account=user, which stands in for
+        // the runner's own account, whose password nobody knows.
+        let user = format!("irsyncs{}", std::process::id());
         let cleanup = Cleanup {
             service: name.clone(),
-            user: None,
+            user: Some(user.clone()),
             dir: home.path().join("unused"),
         };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        let password = format!("Ir!{nanos:08x}8y");
+        run_cmd(Command::new("net").args(["user", &user, &password, "/add"]));
         let config = home.path().join("irsync.toml");
         std::fs::write(
             &config,
@@ -241,7 +254,7 @@ mod service {
         };
         // Without the helper's 30 s limit: installing and starting a
         // service can take longer on a busy runner.
-        let run = |args: &[&str]| {
+        let run_env = |args: &[&str], env: &[(&str, &str)]| {
             let mut all = vec!["--config", cfg];
             all.extend_from_slice(args);
             // The real service manager, which test builds leave alone
@@ -251,6 +264,7 @@ mod service {
                 // Through the plan file and `service-admin`, as without
                 // admin rights, but with no prompt.
                 .env("IRSYNC_TEST_ELEVATE", "spawn")
+                .envs(env.iter().copied())
                 .args(&all)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -263,6 +277,7 @@ mod service {
             assert!(out.status.success(), "irsync {args:?}:\n{text}\n{}", logs());
             text
         };
+        let run = |args: &[&str]| run_env(args, &[]);
 
         let said = run(&["setup", "--daemon=yes", "--client=no", "--yes"]);
         assert!(said.contains(&format!("Windows service {name}")), "{said}");
@@ -275,6 +290,50 @@ mod service {
         assert_eq!(service["written_by_irsync"], true, "{service}");
         assert_eq!(service["active"], true, "{service}");
         assert!(irsync_cli::service::scm::admin::has_firewall_rule(&name));
+        let account = || {
+            irsync_engine::platform::service::service_account_name(&name)
+                .unwrap()
+                .unwrap()
+                .to_ascii_lowercase()
+        };
+        assert_eq!(
+            account(),
+            format!(r"nt service\{name}").to_ascii_lowercase()
+        );
+
+        // As the user's own account, which reads the user's folders: here
+        // the stand-in, given the test's home as the real user has theirs.
+        run_cmd(Command::new("icacls").arg(home.path()).args([
+            "/grant",
+            &format!("{user}:(OI)(CI)M"),
+            "/T",
+            "/Q",
+        ]));
+        let as_user = [
+            ("IRSYNC_TEST_SERVICE_USER", user.as_str()),
+            ("IRSYNC_TEST_SERVICE_PASSWORD", password.as_str()),
+        ];
+        run_env(
+            &[
+                "setup",
+                "--daemon=yes",
+                "--client=no",
+                "--yes",
+                "--service-account=user",
+            ],
+            &as_user,
+        );
+        assert_eq!(account(), format!(r".\{user}").to_ascii_lowercase());
+        assert_eq!(
+            service_status(&name).unwrap().map(|s| s.state),
+            Some(ServiceRunState::Running),
+            "{}",
+            logs()
+        );
+        // Setup again without the flag keeps the account, and the service.
+        let said = run_env(&["setup", "--daemon=yes", "--client=no", "--yes"], &as_user);
+        assert_eq!(account(), format!(r".\{user}").to_ascii_lowercase());
+        assert!(said.contains(&format!("Windows service {name}")), "{said}");
 
         let said = run(&["setup", "--daemon=no", "--client=no"]);
         assert!(
