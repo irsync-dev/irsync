@@ -16,11 +16,12 @@ use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 
 use irsync_engine::platform::service::{
-    install_service, remove_service, run_as_admin, start_service, wait_for_service, ServiceAccount,
-    ServiceRunState, ServiceSpec, PROMPT_REFUSED,
+    check_password, install_service, list_services, remove_service, run_as_admin,
+    service_command_line, service_status, start_service, stop_service, wait_for_service,
+    ServiceAccount, ServiceRunState, ServiceSpec, PROMPT_REFUSED,
 };
 
-use super::{copy_program, grant, revoke, WAIT};
+use super::{copy_program, grant, is_ours, revoke, WAIT};
 
 /// What the elevated copy is to do.
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,7 +35,11 @@ pub enum Plan {
         description: String,
         program: OsString,
         args: Vec<OsString>,
+        /// The virtual account, which `folders` are granted to.
         account: String,
+        /// The user's account (`COMPUTER\\NAME`) to run as instead; its password
+        /// is asked for by whoever carries the plan out, never written down.
+        user: Option<String>,
         folders: Vec<OsString>,
         replace: bool,
         log: OsString,
@@ -47,11 +52,83 @@ pub enum Plan {
     },
 }
 
-/// What happened: an error, or the lines of what was left undone.
+/// What happened: an error, or the services restarted on the new
+/// program and the lines of what was left undone.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Done {
     pub error: Option<String>,
+    pub restarted: Vec<String>,
     pub left: Vec<String>,
+}
+
+/// `ERROR_LOGON_FAILURE`: a wrong name or password.
+const WRONG_PASSWORD: i32 = 1326;
+
+/// Asks for the password of `account` (`COMPUTER\\NAME`) without showing it, and
+/// checks it with Windows: three tries.
+fn ask_password(account: &str) -> anyhow::Result<String> {
+    // LogonUserW takes the name alone, on this machine.
+    let bare = account.rsplit('\\').next().unwrap_or(account);
+    let check = |p: &str| check_password(bare, p);
+    #[cfg(feature = "test-hooks")]
+    if let Ok(p) = std::env::var("IRSYNC_TEST_SERVICE_PASSWORD") {
+        check(&p).with_context(|| format!("checking {bare}'s password"))?;
+        return Ok(p);
+    }
+    for _ in 0..3 {
+        let p = rpassword::prompt_password(format!(
+            "The password of {bare}, which the irsync daemon's service runs as: "
+        ))
+        .context("asking for the password, which needs a terminal")?;
+        match check(&p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.raw_os_error() == Some(WRONG_PASSWORD) => {
+                eprintln!("That password is wrong.");
+            }
+            Err(e) => return Err(anyhow!(e).context(format!("checking {bare}'s password"))),
+        }
+    }
+    bail!("the password of {bare} was wrong three times; nothing changed")
+}
+
+/// Restarts every other irsync service that runs `program`, which was
+/// just replaced, so it runs the new build (ADR-0071, 7). Returns their
+/// names; what failed goes to `left`.
+fn restart_others(me: &str, program: &Path, left: &mut Vec<String>) -> Vec<String> {
+    let names = match list_services() {
+        Ok(n) => n,
+        Err(e) => {
+            left.push(format!(
+                "could not look for other irsync services to restart: {e:#}"
+            ));
+            return Vec::new();
+        }
+    };
+    let mut restarted = Vec::new();
+    for n in names
+        .into_iter()
+        .filter(|n| n != me && n.to_ascii_lowercase().starts_with("irsync"))
+    {
+        let ours = service_command_line(&n)
+            .ok()
+            .flatten()
+            .is_some_and(|l| is_ours(&l, program));
+        let running = matches!(
+            service_status(&n),
+            Ok(Some(s)) if s.state == ServiceRunState::Running
+        );
+        if !ours || !running {
+            continue;
+        }
+        match stop_service(&n, WAIT).and_then(|_| start_service(&n)) {
+            Ok(()) => restarted.push(n),
+            Err(e) => left.push(format!(
+                "could not restart the service {n} on the new program: {e:#}; it runs \
+                 the old one until it restarts"
+            )),
+        }
+    }
+    restarted
 }
 
 /// The firewall rule's name: the service's.
@@ -100,8 +177,9 @@ pub fn has_firewall_rule(name: &str) -> bool {
 }
 
 /// Carries `plan` out, with this process's rights.
-pub fn apply(plan: &Plan) -> anyhow::Result<Vec<String>> {
-    let mut left = Vec::new();
+pub fn apply(plan: &Plan) -> anyhow::Result<Done> {
+    let mut done = Done::default();
+    let left = &mut done.left;
     match plan {
         Plan::Install {
             name,
@@ -110,22 +188,31 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Vec<String>> {
             program,
             args,
             account,
+            user,
             folders,
             replace,
             log,
         } => {
             let program = Path::new(program);
+            // Asked first, so a wrong one changes nothing.
+            let run_as = match user {
+                Some(u) => ServiceAccount::User {
+                    name: u.clone(),
+                    password: ask_password(u)?,
+                },
+                None => ServiceAccount::Virtual,
+            };
             if *replace {
                 remove_service(name, WAIT)?;
             }
-            copy_program(program)?;
+            let replaced = copy_program(program)?;
             install_service(&ServiceSpec {
                 name,
                 display_name,
                 description,
                 program,
                 args: args.clone(),
-                account: ServiceAccount::Virtual,
+                account: run_as,
             })?;
             for dir in folders.iter().map(Path::new) {
                 grant(dir, account)
@@ -143,6 +230,9 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Vec<String>> {
                     "{e:#}; see {} and the System event log",
                     Path::new(log).display()
                 );
+            }
+            if replaced {
+                done.restarted = restart_others(name, program, left);
             }
         }
         Plan::Remove {
@@ -162,7 +252,7 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Vec<String>> {
             let _ = netsh(&["delete", "rule", &rule(name)]);
         }
     }
-    Ok(left)
+    Ok(done)
 }
 
 /// `irsync service-admin`: reads the plan in `plan`, carries it out and
@@ -173,16 +263,13 @@ pub fn run_files(plan: &Path, result: &Path) -> i32 {
         .map_err(anyhow::Error::from)
         .and_then(|b| Ok(serde_json::from_slice::<Plan>(&b)?))
     {
-        Ok(p) => match apply(&p) {
-            Ok(left) => Done { error: None, left },
-            Err(e) => Done {
-                error: Some(format!("{e:#}")),
-                left: Vec::new(),
-            },
-        },
+        Ok(p) => apply(&p).unwrap_or_else(|e| Done {
+            error: Some(format!("{e:#}")),
+            ..Done::default()
+        }),
         Err(e) => Done {
             error: Some(format!("reading {}: {e:#}", plan.display())),
-            left: Vec::new(),
+            ..Done::default()
         },
     };
     match serde_json::to_vec(&done).map(|b| std::fs::write(result, b)) {
@@ -221,8 +308,7 @@ fn spawn_instead() -> bool {
 
 /// Carries `plan` out: here when this process is an admin's, else in an
 /// elevated copy of this program, which Windows asks the user for.
-/// Returns the lines of what was left undone.
-pub fn carry_out(plan: &Plan) -> anyhow::Result<Vec<String>> {
+pub fn carry_out(plan: &Plan) -> anyhow::Result<Done> {
     let spawn = spawn_instead();
     if !spawn && irsync_engine::platform::service::is_elevated() {
         return apply(plan);
@@ -254,7 +340,15 @@ pub fn carry_out(plan: &Plan) -> anyhow::Result<Vec<String>> {
             .code()
             .unwrap_or(-1) as u32
     } else {
-        match run_as_admin(&exe, &args) {
+        // A copy that asks for a password needs its window.
+        let asks = matches!(plan, Plan::Install { user: Some(_), .. });
+        if asks {
+            eprintln!(
+                "Windows asks for an admin's rights; then a window asks for your password, \
+                 for the daemon's service."
+            );
+        }
+        match run_as_admin(&exe, &args, asks) {
             Ok(c) => c,
             Err(e) if e.raw_os_error() == Some(PROMPT_REFUSED) => {
                 bail!("Windows' admin prompt was turned down; the daemon was not set up as a service, nothing changed")
@@ -262,13 +356,13 @@ pub fn carry_out(plan: &Plan) -> anyhow::Result<Vec<String>> {
             Err(e) => return Err(anyhow!(e).context("asking Windows for an admin's rights")),
         }
     };
-    let done: Done = match std::fs::read(&result_file) {
+    let mut done: Done = match std::fs::read(&result_file) {
         Ok(b) => serde_json::from_slice(&b).context("reading what the elevated copy did")?,
         Err(_) => bail!("the elevated copy of irsync exited with {code} and said nothing"),
     };
-    match done.error {
+    match done.error.take() {
         Some(e) => Err(anyhow!(e)),
-        None => Ok(done.left),
+        None => Ok(done),
     }
 }
 

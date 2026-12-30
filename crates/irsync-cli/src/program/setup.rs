@@ -115,6 +115,7 @@ pub fn for_serve(log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         reset_panel_password: false,
         yes: true,
         no_service: true,
+        service_account: None,
     };
     setup_roles(&a, log, f, Start::No)
 }
@@ -247,7 +248,8 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
         let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
         if start == Start::Yes {
             // A daemon that keeps running is told of the new setting.
-            let (outcome, service) = daemon::run(&paths, state, a.no_service, tuned)?;
+            let (outcome, service) =
+                daemon::run(&paths, state, a.no_service, a.service_account, tuned)?;
             for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
                 say!(log, "irsync: {line}");
             }

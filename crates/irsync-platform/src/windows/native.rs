@@ -926,9 +926,9 @@ pub(super) fn token_is_elevated() -> io::Result<bool> {
 
 /// Runs `program` with the command line `params` through
 /// `ShellExecuteExW` with the verb `runas`: Windows asks the user for an
-/// admin's rights first. No window; waits for it and returns its exit
+/// admin's rights first. A console window only when `show`; waits for it and returns its exit
 /// code. A refused prompt is `ERROR_CANCELLED`.
-pub(super) fn run_as_admin(program: &std::path::Path, params: &str) -> io::Result<u32> {
+pub(super) fn run_as_admin(program: &std::path::Path, params: &str, show: bool) -> io::Result<u32> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
@@ -946,8 +946,9 @@ pub(super) fn run_as_admin(program: &std::path::Path, params: &str) -> io::Resul
     info.lpVerb = verb.as_ptr();
     info.lpFile = file.as_ptr();
     info.lpParameters = params.as_ptr();
-    // SW_HIDE: the elevated copy writes to a file, not to a window.
-    info.nShow = 0;
+    // SW_SHOWNORMAL when it has to ask something, else SW_HIDE: it writes
+    // to a file, not to a window.
+    info.nShow = if show { 1 } else { 0 };
     // SAFETY: `info` is filled in as the call expects, and the strings it
     // points to outlive the call.
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
@@ -968,6 +969,113 @@ pub(super) fn run_as_admin(program: &std::path::Path, params: &str) -> io::Resul
         return Err(err);
     }
     Ok(code)
+}
+
+/// The names of every Win32 service, through `EnumServicesStatusExW`.
+pub(super) fn list_services() -> io::Result<Vec<String>> {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
+        SC_ENUM_PROCESS_INFO, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_STATE_ALL,
+        SERVICE_WIN32,
+    };
+    /// `ERROR_MORE_DATA`: another call gives the rest.
+    const MORE_DATA: i32 = 234;
+    // SAFETY: null names mean this machine's active database.
+    let scm = unsafe {
+        OpenSCManagerW(
+            ptr::null(),
+            ptr::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE,
+        )
+    };
+    if scm.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let mut names = Vec::new();
+    let mut resume = 0u32;
+    // 8-byte aligned, as the entries' pointers need.
+    let mut buf = vec![0u64; 8192];
+    let result = loop {
+        let (mut needed, mut count) = (0u32, 0u32);
+        // SAFETY: `buf` is as large as the size passed; the counters and
+        // the resume handle are written by the call.
+        let ok = unsafe {
+            EnumServicesStatusExW(
+                scm,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_STATE_ALL,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut needed,
+                &mut count,
+                &mut resume,
+                ptr::null(),
+            )
+        };
+        let err = io::Error::last_os_error();
+        if ok == 0 && err.raw_os_error() != Some(MORE_DATA) {
+            break Err(err);
+        }
+        let entries = buf.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>();
+        for i in 0..count as usize {
+            // SAFETY: the call wrote `count` entries at the start of `buf`,
+            // and each name is a NUL-terminated string inside it.
+            let name = unsafe { (*entries.add(i)).lpServiceName };
+            let mut len = 0;
+            // SAFETY: as above: NUL-terminated.
+            while unsafe { *name.add(len) } != 0 {
+                len += 1;
+            }
+            // SAFETY: `len` units, all inside the string.
+            names.push(String::from_utf16_lossy(unsafe {
+                std::slice::from_raw_parts(name, len)
+            }));
+        }
+        if ok != 0 {
+            break Ok(names);
+        }
+        if count == 0 {
+            // Not even one fits: make room for what it asked.
+            buf.resize((needed as usize).div_ceil(8) + 1, 0);
+        }
+    };
+    // SAFETY: the handle OpenSCManagerW gave, closed once.
+    unsafe { CloseServiceHandle(scm) };
+    result
+}
+
+/// Whether `password` is the password of the local account `user`,
+/// through `LogonUserW` with a network logon, which needs no right the
+/// account may lack. The token it makes is closed at once.
+pub(super) fn check_password(user: &str, password: &str) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        LogonUserW, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT,
+    };
+    let user: Vec<u16> = user.encode_utf16().chain([0]).collect();
+    let dot: Vec<u16> = ".".encode_utf16().chain([0]).collect();
+    let mut password: Vec<u16> = password.encode_utf16().chain([0]).collect();
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: the strings are NUL-terminated; `token` is written once.
+    let ok = unsafe {
+        LogonUserW(
+            user.as_ptr(),
+            dot.as_ptr(),
+            password.as_ptr(),
+            LOGON32_LOGON_NETWORK,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut token,
+        )
+    };
+    let err = io::Error::last_os_error();
+    password.fill(0);
+    if ok == 0 {
+        return Err(err);
+    }
+    // SAFETY: the token LogonUserW made, closed once.
+    unsafe { CloseHandle(token) };
+    Ok(())
 }
 
 #[cfg(test)]

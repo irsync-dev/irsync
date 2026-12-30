@@ -69,6 +69,25 @@ pub fn is_elevated() -> bool {
 pub const PROMPT_REFUSED: i32 = 1223;
 
 /// Fails: only Windows asks for an admin's rights this way.
-pub fn run_as_admin(_program: &std::path::Path, _args: &[OsString]) -> std::io::Result<u32> {
+pub fn run_as_admin(
+    _program: &std::path::Path,
+    _args: &[OsString],
+    _show: bool,
+) -> std::io::Result<u32> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// None: only Windows has these services.
+pub fn list_services() -> anyhow::Result<Vec<String>> {
+    Ok(Vec::new())
+}
+
+/// None: only Windows has these services.
+pub fn service_account_name(_name: &str) -> anyhow::Result<Option<String>> {
+    Ok(None)
+}
+
+/// Fails: only Windows checks a password this way.
+pub fn check_password(_user: &str, _password: &str) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }

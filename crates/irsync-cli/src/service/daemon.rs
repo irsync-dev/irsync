@@ -127,6 +127,7 @@ pub fn run(
     paths: &Paths,
     state: &Path,
     no_service: bool,
+    account: Option<crate::cli::ServiceAccountChoice>,
     reload: bool,
 ) -> anyhow::Result<(DaemonOutcome, ServiceOutcome)> {
     let home = usable_home(irsync_engine::config::paths::home_dir());
@@ -140,11 +141,14 @@ pub fn run(
         .with_context(|| format!("finding {}", paths.config.display()))?;
     let bg = |lock| background(lock, &exe, paths, state, &log, reload, &ours);
     let windows = super::scm::allowed();
+    if account.is_some() && !irsync_engine::platform::service::SERVICES {
+        bail!("--service-account is for Windows, where the daemon runs as a service of its own");
+    }
     let (daemon, service) = if windows && !no_service {
         // Windows: a service of the service manager, not a user service.
         match super::scm::foreign()? {
             Some(name) => (bg(lock)?, ServiceOutcome::ForeignService(name)),
-            None => super::scm::run(paths, &config, state, &log, reload, lock)?,
+            None => super::scm::run(paths, &config, state, &log, account, reload, lock)?,
         }
     } else if lock.as_ref().is_some_and(|i| !ours(i)) {
         (bg(lock)?, ServiceOutcome::NotTouched)

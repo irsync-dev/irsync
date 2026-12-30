@@ -1805,6 +1805,26 @@ pub struct SetupArgs {
     /// Start the daemon in the background, not as a user service.
     #[arg(long)]
     pub no_service: bool,
+    /// Windows: who the daemon's service runs as. `virtual` (the default):
+    /// an account of its own, which needs no password and reads only the
+    /// folders setup grants it. `user`: your own account, which reads
+    /// what you can; setup asks for your password and gives it to
+    /// Windows. A service set up before keeps its account unless this is
+    /// given.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "virtual|user",
+        conflicts_with = "no_service"
+    )]
+    pub service_account: Option<ServiceAccountChoice>,
+}
+
+/// `irsync setup --service-account`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ServiceAccountChoice {
+    Virtual,
+    User,
 }
 
 /// rsync's rate syntax: a number, decimals allowed (`1.5M`), then an optional

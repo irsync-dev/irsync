@@ -2391,6 +2391,7 @@ dependencies = [
  "jiff",
  "minisign-verify",
  "prost",
+ "rpassword",
  "serde",
  "serde_json",
  "sha2",
