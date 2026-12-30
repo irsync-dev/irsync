@@ -721,7 +721,8 @@ it is setup.
 ### What a job uses of its machine
 
 Every job that runs `tools/ci.sh` records its memory, CPU, disk and network
-use, once a second. The peaks are on the run's page, one table per job, and
+use, once a second. The peaks are on the run's page, one table per job
+under a heading that names the job and its runner, and
 the files are in the run's `ci-monitor-...` artifacts for 30 days. On Linux
 the table also lists each disk freeze: 5 seconds or more in which programs
 were stuck waiting for the disk more than 90% of the time while the CPU was

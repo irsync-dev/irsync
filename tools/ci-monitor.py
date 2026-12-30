@@ -578,8 +578,9 @@ def summary(info, peaks, steps, sizes, own):
     """The peaks as Markdown, for the run's page."""
     high, low = peaks.highest, peaks.lowest
     title = " ".join(str(info.get(k)) for k in ("system", "machine") if info.get(k))
-    job = info.get("github_job")
-    lines = [f"### Machine use: {title}{f', {job}' if job else ''}", "",
+    job, runner = info.get("github_job"), info.get("runner_name")
+    # The runner, because a disk freeze or little memory belongs to a machine.
+    lines = [f"### Machine use: {title}{f', {job}' if job else ''}{f' on {runner}' if runner else ''}", "",
              f"{info['cpu']}, {info['cores']} cores, {gib(info['memory_bytes'])} memory, "
              f"{peaks.seconds / 60:.1f} minutes", "", "| | Peak | Average |", "| --- | --- | --- |"]
     used = high.get("memory_used_bytes", 0)
