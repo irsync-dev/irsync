@@ -36,7 +36,17 @@ against the copies on crates.io. Run it on main, up to date, with the
 release's tag fetched. It commits the same files, without the documentation,
 which goes on naming the release, as "Move main past
 vVERSION" on a new branch, dev-after-vVERSION, for a pull request to main.
+
+With --candidate VERSION, it makes the commit of a release candidate
+(ADR-0075) on top of the commit you are on, which must be one of origin/main:
+the same files, also as "Release vVERSION", on a new branch
+candidate-X.Y-YYYYMMDD (the date in UTC; with -2, -3 and so on at the end
+when GitHub has that branch already). next-version.sh prints the VERSION. It
+stops when the documentation still speaks of this release as one to come:
+that has to be fixed on main first. It does not push. It prints the name of
+the branch as its last line.
 """
+import datetime
 import os
 import re
 import subprocess
@@ -200,9 +210,64 @@ main moves to {version}, which is never published (ADR-0047). Next:
     return 0
 
 
+def candidate_branch(version):
+    """A name for a new candidate branch of version that GitHub does not have."""
+    line = rl.release_branch(version).removeprefix("release-")
+    name = f"candidate-{line}-{datetime.datetime.now(datetime.UTC):%Y%m%d}"
+    # A failed call stops the program; it must not read as "none there".
+    refs = out("git", "ls-remote", "--heads", "origin", f"refs/heads/{name}*")
+    taken = {ref.split("refs/heads/")[1] for ref in refs.splitlines()}
+    n, branch = 1, name
+    while branch in taken:
+        n += 1
+        branch = f"{name}-{n}"
+    return branch
+
+
+def run_candidate(version):
+    """bump-version.sh --candidate: the commit of a release candidate."""
+    os.chdir(out("git", "rev-parse", "--show-toplevel"))
+    tag = f"v{version}"
+    rl.check_release_tag(tag)
+    if uncommitted():
+        return 1
+    if subprocess.run(rl.program("git", "merge-base", "--is-ancestor", "HEAD", "origin/main"),
+                      stderr=subprocess.DEVNULL).returncode:
+        print("error: a candidate is made from a commit of origin/main, and this is none. "
+              "Run: git fetch origin && git switch --detach origin/main", file=sys.stderr)
+        return 1
+    branch = candidate_branch(version)
+    docs = []
+    try:
+        code = write_version(version)
+        if not code:
+            code = sibling("check-release-tag.py", "--versions", tag,
+                           stdout=subprocess.DEVNULL).returncode
+        if not code:
+            r = sibling("install-versions.py", "set", version, stdout=subprocess.PIPE, text=True)
+            docs = r.stdout.splitlines()
+            # The gate makes the same check, and a candidate can't be changed.
+            code = r.returncode or sibling("install-versions.py", "check", version).returncode
+        if not code:
+            rl.must("git", "switch", "--quiet", "-c", branch)
+            # Empty when main holds this version already, after a bump by hand.
+            rl.must("git", "commit", "--quiet", "--allow-empty", "-m", f"Release {tag}", "--",
+                    *FILES, *docs)
+    finally:
+        # Nothing to restore once it is committed.
+        rl.must("git", "restore", "--", *FILES, *docs)
+    if code:
+        return code
+    rl.must("git", "log", "--oneline", "-1")
+    print(branch)
+    return 0
+
+
 def run(argv):
     if argv == ["--dev"]:
         return run_dev()
+    if len(argv) == 2 and argv[0] == "--candidate":
+        return run_candidate(argv[1])
     if len(argv) != 1:
         raise rl.Usage
     version = argv[0]
@@ -293,5 +358,6 @@ Next:
 
 
 if __name__ == "__main__":
-    rl.main(run, "bump-version.sh VERSION | --dev   (VERSION: for example 1.2.3 or 1.2.3-beta.1)",
+    rl.main(run, "bump-version.sh VERSION | --dev | --candidate VERSION   "
+            "(VERSION: for example 1.2.3 or 1.2.3-beta.1)",
             __doc__)

@@ -17,6 +17,7 @@ RELEASE_YML = os.path.join(SCRIPTS, "release-yml.sh")
 DISTRIBUTE = os.path.join(SCRIPTS, "distribute-check.sh")
 CRATES = os.path.join(SCRIPTS, "crates-to-publish.sh")
 BUMP = os.path.join(SCRIPTS, "bump-version.sh")
+NEXT_VERSION = os.path.join(SCRIPTS, "next-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
 CHANGELOG = os.path.join(SCRIPTS, "changelog-section.sh")
@@ -551,6 +552,83 @@ class BumpVersionTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("git fetch origin", r.stderr)
 
+    def candidate(self, version):
+        """Makes a candidate, with an origin that has main."""
+        origin = os.path.join(self.dir, "origin.git")
+        if not os.path.isdir(origin):
+            with open(os.path.join(self.dir, ".git", "info", "exclude"), "a") as f:
+                f.write("origin.git/\n")
+            self.run_ok("git", "init", "-q", "--bare", origin)
+            self.run_ok("git", "remote", "add", "origin", origin)
+        return run_program([BUMP, "--candidate", version], cwd=os.path.join(self.dir, "a"),
+                           env=self.env, capture_output=True, text=True)
+
+    def test_candidate_is_one_release_commit_on_main(self):
+        self.write("README.md", "cargo install irsync@1.2.3\n")
+        self.run_ok("git", "add", "README.md")
+        self.run_ok("git", "commit", "-q", "-m", "readme")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        main = self.run_ok("git", "rev-parse", "main")
+        # As in a workflow's checkout: on no branch.
+        self.run_ok("git", "switch", "-q", "--detach")
+        r = self.candidate("1.3.0-beta.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        branch = r.stdout.splitlines()[-1]
+        self.assertRegex(branch, r"^candidate-1\.3-20[0-9]{6}$")
+        self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(), branch)
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.3.0-beta.1\n")
+        self.assertEqual(self.run_ok("git", "rev-parse", "HEAD~1"), main)
+        self.assertEqual(self.run_ok("git", "rev-parse", "main"), main)
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+        self.assertIn('version = "1.3.0-beta.1"\n', self.read("Cargo.toml"))
+        self.assertEqual(self.read("README.md"), "cargo install irsync@1.3.0-beta.1\n")
+        # It pushes nothing.
+        self.assertEqual(self.run_ok("git", "ls-remote", "origin"), "")
+
+    def test_a_second_candidate_of_a_day_gets_a_number(self):
+        self.write("README.md", "cargo install irsync@1.2.3\n")
+        self.run_ok("git", "add", "README.md")
+        self.run_ok("git", "commit", "-q", "-m", "readme")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        names = []
+        for _ in range(3):
+            self.run_ok("git", "switch", "-q", "--detach", "main")
+            r = self.candidate("1.3.0-beta.1")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            names.append(r.stdout.splitlines()[-1])
+            self.run_ok("git", "push", "-q", "origin", names[-1])
+        # The day may change between two of them.
+        if names[0][:22] == names[2][:22]:
+            self.assertEqual(names[1:], [names[0] + "-2", names[0] + "-3"])
+        self.assertEqual(len(set(names)), 3)
+
+    def test_candidate_only_from_main(self):
+        self.write("a/src/lib.rs", "// a commit main does not have\n")
+        self.run_ok("git", "commit", "-q", "-am", "elsewhere")
+        r = self.candidate("1.3.0-beta.1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("commit of origin/main", r.stderr)
+
+    def test_candidate_with_documentation_that_waits_for_it(self):
+        self.write("README.md", "Until v1.3.0 is out, use a beta.\ncargo install irsync@1.2.3\n")
+        self.run_ok("git", "add", "README.md")
+        self.run_ok("git", "commit", "-q", "-m", "readme")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        r = self.candidate("1.3.0")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('README.md:1: "Until v1.3.0"', r.stderr)
+        # Everything is as it was.
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+        self.assertEqual(self.run_ok("git", "branch", "--show-current"), "main\n")
+        self.assertEqual(self.run_ok("git", "branch", "--list", "candidate-*"), "")
+
+    def test_candidate_stops_when_origin_does_not_answer(self):
+        self.run_ok("git", "remote", "add", "origin", os.path.join(self.dir, "missing"))
+        r = run_program([BUMP, "--candidate", "1.3.0-beta.1"], cwd=self.dir, env=self.env,
+                        capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.run_ok("git", "branch", "--list", "candidate-*"), "")
+
     def set_main_version(self, version):
         """A commit on main (and origin/main) with this workspace version."""
         cargo = self.read("Cargo.toml").replace('version = "1.2.3"', f'version = "{version}"')
@@ -1062,6 +1140,63 @@ class BumpBranchTests(unittest.TestCase):
             r = self.bump_branch(version, main_version)
             self.assertNotEqual(r.returncode, 0, (version, main_version))
             self.assertEqual(r.stdout, "", (version, main_version))
+
+
+class NextVersionTests(FakeGh):
+    """next-version.sh, in a directory with a packaging/next-release."""
+
+    def next(self, text, tags=(), **state):
+        d = tempfile.mkdtemp(prefix="next-")
+        self.addCleanup(remove_tree, d)
+        os.mkdir(os.path.join(d, "packaging"))
+        if text is not None:
+            with open(os.path.join(d, "packaging", "next-release"), "w", encoding="utf-8",
+                      newline="\n") as f:
+                f.write(text)
+        self.set_state(releases={}, tags=list(tags), **state)
+        return self.run_script(NEXT_VERSION, cwd=d)
+
+    def test_versions(self):
+        for text, tags, want in [
+                ("1.3.0-alpha\n", [], "1.3.0-alpha.1"),
+                ("1.3.0-beta\n", ["v1.3.0-alpha.4"], "1.3.0-beta.1"),
+                # By number, not by name: 10 comes after 9.
+                ("1.3.0-beta\n", ["v1.3.0-beta.9", "v1.3.0-beta.10", "v1.3.0-beta.2"],
+                 "1.3.0-beta.11"),
+                ("1.3.0-beta", ["v1.2.0", "v1.3.0-alpha.7"], "1.3.0-beta.1"),
+                ("1.3.0\n", ["v1.3.0-beta.2"], "1.3.0")]:
+            with self.subTest(text=text, tags=tags):
+                r = self.next(text, tags)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, want + "\n")
+
+    def test_a_version_that_is_out_already(self):
+        for text, tags in [("1.3.0\n", ["v1.3.0"]), ("1.3.0-beta\n", ["v1.3.0-beta.2", "v1.3.0"]),
+                           ("1.3.0-alpha\n", ["v1.3.0-alpha.1", "v1.3.0-beta.1"])]:
+            with self.subTest(text=text):
+                r = self.next(text, tags)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"packaging/next-release says {text.strip()}", r.stderr)
+                self.assertEqual(r.stdout, "")
+
+    def test_bad_files(self):
+        for text in ["", "1.3.0-beta.1\n", "1.3.1\n", "v1.3.0\n", "1.3.0-rc\n",
+                     "1.3.0\n1.4.0\n", "1.3.0;id\n"]:
+            with self.subTest(text=text):
+                r = self.next(text)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("must be one line", r.stderr)
+        self.assertIn("There is no packaging/next-release", self.next(None).stderr)
+
+    def test_failed_lookup_stops(self):
+        # It must not read as "no beta yet", which would be beta.1 again.
+        r = self.next("1.3.0-beta\n", ["v1.3.0-beta.4"], api_fails=["git/matching-refs/tags/"])
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+
+    def test_this_repo(self):
+        with open(os.path.join(ROOT, "packaging", "next-release"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"^[0-9]+\.[0-9]+\.0(-alpha|-beta)?\n\Z")
 
 
 class ReleaseLineTests(FakeGh):
