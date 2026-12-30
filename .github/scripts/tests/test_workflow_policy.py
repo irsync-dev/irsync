@@ -622,6 +622,14 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0]["if"], "github.event_name == 'pull_request'")
 
+    def test_every_pull_request_checks_the_versions_to_install(self):
+        # The README files and the book are Markdown too, and a release
+        # can't take back what they say.
+        steps = [s for s in jobs(self.ci)["changes"]["steps"]
+                 if ".github/scripts/install-versions.sh check --current" in s.get("run", "")]
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["if"], "github.event_name == 'pull_request'")
+
     def test_a_push_to_a_pull_request_is_judged_on_what_it_adds(self):
         # A docs-only push on top of a head CI passed on skips the builds
         # (#330): the changes job hands code-changed.sh the head before the

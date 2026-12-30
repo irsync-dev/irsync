@@ -20,6 +20,7 @@ BUMP = os.path.join(SCRIPTS, "bump-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
 CHANGELOG = os.path.join(SCRIPTS, "changelog-section.sh")
+INSTALL_VERSIONS = os.path.join(SCRIPTS, "install-versions.sh")
 PROMOTE = os.path.join(SCRIPTS, "promote-check.sh")
 EXTRA = os.path.join(SCRIPTS, "release-extra.sh")
 BRANCH = os.path.join(SCRIPTS, "release-branch.sh")
@@ -139,8 +140,8 @@ class FakeGh(unittest.TestCase):
 
 def version_fixture(test, cargo, dist, changelog=None):
     """A directory holding Cargo.toml and packaging/dist/dist.toml with these
-    versions, and a CHANGELOG.md: `changelog`, or notes for the Cargo.toml
-    version."""
+    versions, a README.md that installs the Cargo.toml version, and a
+    CHANGELOG.md: `changelog`, or notes for the Cargo.toml version."""
     d = tempfile.mkdtemp(prefix="ver-")
     test.addCleanup(remove_tree, d)
     os.makedirs(os.path.join(d, "packaging", "dist"))
@@ -149,6 +150,8 @@ def version_fixture(test, cargo, dist, changelog=None):
                 f'\n[package]\nversion = "9.9.9"\n')
     with open(os.path.join(d, "packaging", "dist", "dist.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f'[package]\nname = "irsync"\nversion = "{dist}"\n')
+    with open(os.path.join(d, "README.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"cargo install irsync@{cargo}\n")
     if changelog is None:
         changelog = f"# Changelog\n\n## v{cargo}\n\nWhat is new.\n"
     with open(os.path.join(d, "CHANGELOG.md"), "w", encoding="utf-8", newline="\n") as f:
@@ -335,6 +338,28 @@ class BumpVersionTests(unittest.TestCase):
         self.assertEqual(self.run_ok("git", "show", "--name-only", "--format=").split(),
                          ["Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock", "packaging/dist/dist.toml"])
         self.run_ok(CHECK, "--versions", "v1.3.0-beta.1")
+
+    def test_sets_the_version_the_documentation_installs(self):
+        self.write("README.md", "cargo install irsync@1.2.3\n")
+        self.write("book/src/introduction.md", "cargo install irsync@1.2.3 fileset@1.2.3\n")
+        self.run_ok("git", "add", "-A")
+        self.run_ok("git", "commit", "-q", "-m", "docs")
+        r = self.bump("1.3.0-beta.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.read("README.md"), "cargo install irsync@1.3.0-beta.1\n")
+        self.assertEqual(self.read("book/src/introduction.md"),
+                         "cargo install irsync@1.3.0-beta.1 fileset@1.3.0-beta.1\n")
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+        self.assertNotIn("install-versions.sh", r.stdout)
+
+    def test_names_what_the_documentation_still_promises(self):
+        self.write("README.md", "Until v1.3.0 is out, use a beta.\ncargo install irsync@1.2.3\n")
+        self.run_ok("git", "add", "-A")
+        self.run_ok("git", "commit", "-q", "-m", "docs")
+        r = self.bump("1.3.0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('README.md:1: "Until v1.3.0"', r.stderr)
+        self.assertIn("install-versions.sh check 1.3.0", r.stdout)
 
     def test_path_dependencies_follow_the_version(self):
         # A workspace dependency with a path carries the workspace version too
@@ -1473,6 +1498,15 @@ class StartCheckTests(FakeGh):
             self.env["GITHUB_REF"] = ref
         return self.run_script(START, version, cwd=d)
 
+    def test_documentation_that_installs_another_version(self):
+        d = version_fixture(self, "1.3.0-beta.1", "1.3.0-beta.1")
+        with open(os.path.join(d, "README.md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("cargo install irsync@1.2.0\n")
+        r = self.run_script(START, "1.3.0-beta.1", cwd=d)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("README.md:1: irsync@1.2.0 should name 1.3.0-beta.1", r.stderr)
+        self.assertEqual(r.stdout, "")
+
     def test_prerelease_from_release_branch(self):
         r = self.start("1.3.0-beta.1", "refs/heads/release-1.3")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1659,6 +1693,110 @@ class ChangelogTests(unittest.TestCase):
         r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("has no section '## v1.3.0'", r.stderr)
+
+
+class InstallVersionsTests(unittest.TestCase):
+    """install-versions.sh, in a directory with a Cargo.toml and documentation."""
+
+    def docs(self, version="1.3.0-beta.2", **files):
+        """A directory at `version`, whose files are the given texts:
+        readme, crate, book and contributing."""
+        d = self.dir = version_fixture(self, version, version)
+        paths = {"readme": "README.md", "crate": "crates/irsync/README.md",
+                 "book": "book/src/how-to/install.md",
+                 "contributing": "book/src/contributing/releasing.md"}
+        os.remove(os.path.join(d, "README.md"))
+        for name, text in files.items():
+            path = os.path.join(d, paths[name])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+
+    def tool(self, *args):
+        return run_program([INSTALL_VERSIONS, *args], cwd=self.dir, capture_output=True, text=True)
+
+    def passes(self, *args):
+        r = self.tool(*args)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def refused(self, message, *args):
+        r = self.tool(*args)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(message, r.stderr)
+
+    def test_an_old_version_is_refused_everywhere(self):
+        good = "cargo install irsync@1.3.0-beta.2 fileset@1.3.0-beta.2\n"
+        for name, path in [("readme", "README.md"), ("crate", "crates/irsync/README.md"),
+                           ("book", "book/src/how-to/install.md")]:
+            for old in ["cargo install fileset@1.3.0-beta.1", "`irsync@1.2.0`.",
+                        "cosign verify ghcr.io/irsync-dev/irsync:1.3.0-beta.1 "]:
+                with self.subTest(name, old=old):
+                    self.docs(**{name: good + old + "\n"})
+                    self.refused(f"{path}:2: ", "check", "1.3.0-beta.2")
+
+    def test_beta_12_is_not_beta_1(self):
+        self.docs(readme="cargo install irsync@1.3.0-beta.12\n")
+        self.passes("check", "1.3.0-beta.12")
+        self.refused("should name 1.3.0-beta.1", "check", "1.3.0-beta.1")
+
+    def test_versions_that_install_nothing_are_left_alone(self):
+        self.docs(readme="cargo install irsync@1.3.0-beta.2\nFrom v1.0.0 on. uv@0.1.0\n"
+                         "ghcr.io/irsync-dev/irsync:beta\n",
+                  contributing="cargo info irsync@1.2.3\n")
+        self.passes("check", "1.3.0-beta.2")
+
+    def test_no_version_at_all_is_refused(self):
+        self.docs(readme="Install it.\n", contributing="irsync@1.3.0\n")
+        self.refused("No place in the documentation", "check", "1.3.0")
+
+    def test_set_then_check(self):
+        crlf = "a\r\n`ghcr.io/irsync-dev/irsync:1.2.0`\r\n"
+        self.docs(readme="irsync@1.2.0 fileset@1.1.0-beta.1, uv@0.1.0\n", book=crlf,
+                  crate="irsync@1.3.0\n", contributing="irsync@1.2.3\n")
+        r = self.tool("set", "1.3.0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split(), ["README.md", "book/src/how-to/install.md"])
+        with open(os.path.join(self.dir, "README.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "irsync@1.3.0 fileset@1.3.0, uv@0.1.0\n")
+        with open(os.path.join(self.dir, "book/src/how-to/install.md"), encoding="utf-8",
+                  newline="") as f:
+            self.assertEqual(f.read(), crlf.replace("1.2.0", "1.3.0"))
+        self.passes("check", "1.3.0")
+
+    def test_a_release_spoken_of_as_still_to_come(self):
+        for text in ["Until v1.3.0 is out, add `--beta`", "Until\nv1.3.0 is out",
+                     "Until irsync 1.3.0 is out", "Until the first stable release,\nv1.3.0, is out",
+                     "Drop it once v1.3.0 is out", "The first one will be v1.3.0."]:
+            with self.subTest(text):
+                self.docs(readme=f"irsync@1.3.0-beta.2\n{text}\n")
+                self.passes("check", "1.3.0-beta.2")
+                self.passes("set", "1.3.0")
+                self.refused("README.md:2: ", "check", "1.3.0")
+                self.passes("set", "1.4.0-beta.1")
+                self.refused("README.md:2: ", "check", "1.4.0-beta.1")
+
+    def test_current(self):
+        # Between releases main holds a dev version (ADR-0047), and the
+        # documentation goes on naming the release before it.
+        for holds, names in [("1.3.0-beta.2", "1.3.0-beta.2"), ("1.3.0", "1.3.0"),
+                             ("1.3.0-beta.2.dev", "1.3.0-beta.2"), ("1.3.1-dev", "1.3.0")]:
+            with self.subTest(holds):
+                self.docs(holds, readme=f"irsync@{names}\n")
+                self.passes("check", "--current")
+                self.docs(holds, readme="irsync@1.2.9\n")
+                self.refused(f"should name {names}", "check", "--current")
+
+    def test_wrong_arguments(self):
+        self.docs(readme="irsync@1.3.0\n")
+        for args in [[], ["check"], ["get", "1.3.0"], ["set", "1.3.0", "x"]]:
+            self.assertEqual(self.tool(*args).returncode, 2, args)
+        self.refused("not a release tag", "set", "1.3.0-rc.1")
+        self.refused("not a release tag", "set", "--current")
+
+    def test_this_repo(self):
+        r = run_program([INSTALL_VERSIONS, "check", "--current"], cwd=ROOT, capture_output=True,
+                        text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 CODE_CHANGED = os.path.join(SCRIPTS, "code-changed.sh")
