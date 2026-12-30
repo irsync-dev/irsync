@@ -984,7 +984,9 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(wf["permissions"], {"contents": "read"})
         runs = [s.get("run", "") for j in jobs(wf).values() for s in j.get("steps", [])]
         self.assertIn(
-            "cargo deny --locked check advisories -D advisory-not-detected",
+            'cargo deny --manifest-path branch/Cargo.toml '
+            '--metadata-path "$RUNNER_TEMP/metadata.json" '
+            "--config branch/deny.toml check advisories -D advisory-not-detected",
             [r.strip() for r in runs],
         )
 
@@ -1000,7 +1002,14 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIs(job["strategy"]["fail-fast"], False)
         self.assertEqual(job["strategy"]["matrix"]["branch"],
                          "${{ fromJSON(needs.branches.outputs.branches) }}")
-        self.assertEqual(job["steps"][0]["with"]["ref"], "${{ matrix.branch }}")
+        # Beside, not in, the folder the steps run in: cargo would start what
+        # the branch's .cargo/config.toml names.
+        checkout = job["steps"][0]["with"]
+        self.assertEqual((checkout["ref"], checkout["path"]),
+                         ("${{ matrix.branch }}", "branch"))
+        for step in job["steps"]:
+            self.assertNotIn("working-directory", step)
+            self.assertNotRegex(step.get("run", ""), r"\bcd\b")
 
     def test_codeql(self):
         wf = load_workflows()["codeql.yml"]

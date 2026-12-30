@@ -56,10 +56,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.branch }}
+          path: branch
           persist-credentials: false
       - name: Install cargo-deny
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-deny@0.20.2
+      # The branch is read as data; nothing of it runs. Here cargo deny would
+      # start cargo in the branch's folder, and so any program its
+      # .cargo/config.toml names, in a job that can write main's caches. cargo
+      # metadata, started outside that folder, does not read that file.
+      - name: List the dependencies
+        run: cargo metadata --locked --all-features --format-version 1 --manifest-path branch/Cargo.toml > "$RUNNER_TEMP/metadata.json"
       - name: Check for advisories
-        run: cargo deny --locked check advisories -D advisory-not-detected
+        run: cargo deny --manifest-path branch/Cargo.toml --metadata-path "$RUNNER_TEMP/metadata.json" --config branch/deny.toml check advisories -D advisory-not-detected
