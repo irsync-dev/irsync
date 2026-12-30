@@ -1494,6 +1494,9 @@ def windows_target():
 # archive holds in doc/book/ (ADR-0051).
 HTML_PAGES = ["doc/book/index.html", "doc/book/man/irsync.1.html",
               "doc/book/man/fileset.1.html", "doc/book/man/irsync.toml.5.html"]
+# Named in dist-workspace.toml, as dist's auto-includes is off. CHANGELOG.md
+# stays out: the release notes are written after the build (ADR-0075).
+DOC_FILES = ["README.md", "LICENSE"]
 
 
 def job_release_build_windows(target):
@@ -1511,10 +1514,13 @@ def job_release_build_windows(target):
         err(f"ci.sh: cannot read {path}: {e}")
         raise Failed(1)
     print("\n".join(sorted(names)), flush=True)
-    for name in ["irsync.exe", "fileset.exe", *HTML_PAGES]:
+    for name in ["irsync.exe", "fileset.exe", *DOC_FILES, *HTML_PAGES]:
         if name not in names:
             err(f"ci.sh: {name} is not in {path}")
             raise Failed(1)
+    if "CHANGELOG.md" in names:
+        err(f"ci.sh: {path} holds CHANGELOG.md, which is no part of the build")
+        raise Failed(1)
     # Windows has no man; the winget manifest links to the online book. dist
     # includes man/ in every archive, so it is there, but empty.
     pages = sorted(n for n in names if n.startswith("man/") and n != "man/")
@@ -1596,10 +1602,13 @@ def job_release_build():
     print("\n== the tarball holds both binaries, the man pages and the book", flush=True)
     contents = tar_list(target)
     man = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
-    for name in ["irsync", "fileset", *man, *HTML_PAGES]:
+    for name in ["irsync", "fileset", *DOC_FILES, *man, *HTML_PAGES]:
         if f"irsync-{target}/{name}" not in contents:
             err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
             raise Failed(1)
+    if f"irsync-{target}/CHANGELOG.md" in contents:
+        err("ci.sh: the tarball holds CHANGELOG.md, which is no part of the build")
+        raise Failed(1)
 
     # The pages as this runner's pandoc built them: its version differs
     # from runner to runner, and tools/ci.sh check does not run on all of

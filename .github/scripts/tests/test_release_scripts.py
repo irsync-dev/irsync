@@ -307,17 +307,41 @@ class BumpVersionTests(unittest.TestCase):
         r = self.bump("1.3.0-beta.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("'## v1.3.0-beta.1'", r.stdout)
-        self.assertIn("git commit -m 'Release notes for v1.3.0-beta.1' -- CHANGELOG.md", r.stdout)
-        self.assertLess(r.stdout.index("CHANGELOG.md"), r.stdout.index("git push -u origin"))
+        # They are no part of the build: only the gate needs them (ADR-0075).
+        self.assertLess(r.stdout.index("release-prepare.yml"), r.stdout.index("CHANGELOG.md"))
+        self.assertLess(r.stdout.index("CHANGELOG.md"), r.stdout.index("release-gate.yml"))
 
-    def test_hint_is_quiet_when_the_notes_are_written(self):
-        self.write("CHANGELOG.md", "# Changelog\n\n## v1.3.0-beta.1\n\nNew.\n")
+    def notes_on_main(self, version):
+        """Commits notes for version to main, and to origin/main."""
+        self.write("CHANGELOG.md", f"# Changelog\n\n## v{version}\n\nNew.\n")
         self.run_ok("git", "add", "CHANGELOG.md")
         self.run_ok("git", "commit", "-q", "-m", "notes")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_hint_is_quiet_when_the_notes_are_written(self):
+        self.notes_on_main("1.3.0-beta.1")
         r = self.bump("1.3.0-beta.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("CHANGELOG.md", r.stdout)
         self.assertIn("Next:\n  git push -u origin bump-v1.3.0-beta.1", r.stdout)
+
+    def test_a_patch_takes_its_notes_from_main(self):
+        # Notes on the release branch alone do not count: the gate reads main's.
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        self.write("CHANGELOG.md", "# Changelog\n\n## v1.2.4\n\nNew.\n")
+        self.run_ok("git", "add", "CHANGELOG.md")
+        self.run_ok("git", "commit", "-q", "-m", "notes")
+        r = self.bump("1.2.4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHANGELOG.md on main", r.stdout)
+
+    def test_a_patch_with_its_notes_on_main(self):
+        self.run_ok("git", "branch", "release-1.2")
+        self.notes_on_main("1.2.4")
+        self.run_ok("git", "switch", "-q", "release-1.2")
+        r = self.bump("1.2.4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("CHANGELOG.md", r.stdout)
 
     def test_bumps_and_commits(self):
         r = self.bump("1.3.0-beta.1")
@@ -1659,40 +1683,6 @@ class ChangelogTests(unittest.TestCase):
 
     def test_heading_twice(self):
         self.refused("1.3.0", "## v1.3.0\n\nA.\n\n## v1.3.0\n\nB.\n", "2 times")
-
-    def test_this_repo(self):
-        # The same rule as crates/irsync/tests/release_version.rs.
-        with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
-            import tomllib
-            version = tomllib.load(f)["workspace"]["package"]["version"]
-        if DEV_VERSION.fullmatch(version):
-            self.skipTest(f"{version} is a dev version: it has no notes (ADR-0047)")
-        r = run_program([CHANGELOG, version], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_current_reads_the_version_from_cargo_toml(self):
-        d = version_fixture(self, "1.3.0", "1.3.0")
-        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), "What is new.")
-
-    def test_current_on_a_dev_version(self):
-        # Between releases main holds a dev version (ADR-0047): no notes.
-        d = version_fixture(self, "1.3.0-beta.2.dev", "1.3.0-beta.2.dev",
-                            changelog="# Changelog\n\n## v1.3.0-beta.2\n\nOld.\n")
-        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "")
-        self.assertIn("dev version", r.stderr)
-        # Named, as the release gate would, it still needs its notes.
-        r = run_program([CHANGELOG, "1.3.0-beta.2.dev"], cwd=d, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
-
-    def test_current_without_notes(self):
-        d = version_fixture(self, "1.3.0", "1.3.0", changelog="## v1.2.0\n\nOld.\n")
-        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("has no section '## v1.3.0'", r.stderr)
 
 
 class InstallVersionsTests(unittest.TestCase):

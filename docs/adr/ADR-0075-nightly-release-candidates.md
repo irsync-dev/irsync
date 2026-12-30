@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
 - **Issues:** [#1332](https://github.com/irsync-dev/irsync/issues/1332)
-- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333)
+- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345)
 - **Supersedes:** parts of four ADRs, each named under "What this changes in
   earlier ADRs"
 

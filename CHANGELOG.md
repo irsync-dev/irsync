@@ -17,6 +17,11 @@ the next release is prepared: then rename it to that version, such as
   `user:` in Compose) can now export folders mounted under `/data`.
   Before, `irsync export add` said "not a directory". [#1322]
 
+### Behind the scenes
+
+- The release archives no longer hold `CHANGELOG.md`. Each release's notes
+  are on its page on GitHub. [#1332]
+
 ## v0.1.0-beta.12
 
 This release adds the web admin panel, an app in the browser that manages a

@@ -272,9 +272,10 @@ Once a release is published, move `main` past it with
 `.github/scripts/bump-version.sh --dev`, in a pull request of its own
 (ADR-0047, "Main between releases" in `releasing.md`).
 
-When you prepare a release (`.github/scripts/bump-version.sh`, see
-`book/src/contributing/releasing.md`), write its notes too, on the bump
-branch, before you open the pull request:
+A release (`.github/scripts/bump-version.sh`, see
+`book/src/contributing/releasing.md`) needs its notes in `CHANGELOG.md` on
+`main` before the release gate starts. They are no part of the build
+(ADR-0075), so they can be written after the bump and the prerelease run:
 
 1. List what was merged since the last release: `gh pr list --state merged
    --base main --search "merged:>=DATE"`, with the date of the last
@@ -299,12 +300,13 @@ branch, before you open the pull request:
 4. Write it in the book's style: short sentences, plain words, for people
    who use irsync and have not read the code. For a security fix, say what
    is safer now, and leave out how the problem could have been used.
-5. Commit it on the bump branch (`git commit -m 'Release notes for vX.Y.Z'
-   -- CHANGELOG.md`) and say in the pull request that the section wants a
-   read. The maintainer reviews it there.
+5. Commit it (`git commit -m 'Release notes for vX.Y.Z' -- CHANGELOG.md`)
+   in a pull request to `main`, also for a patch of an older line. The bump's
+   pull request will do when that goes to `main`. Say in it that the section
+   wants a read. The maintainer reviews it there.
 
-A test and the release gate both refuse a version without its section
-(`.github/scripts/changelog-section.sh`).
+The release gate refuses a version without its section
+(`.github/scripts/changelog-section.sh`). CI does not check it.
 
 The bump script also sets the version that the READMEs and the book tell
 people to install (`.github/scripts/install-versions.sh`): they can't be

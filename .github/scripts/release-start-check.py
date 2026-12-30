@@ -12,7 +12,8 @@ $GITHUB_OUTPUT.
 It stops at the first failed check:
 - The version is valid and Cargo.toml and dist.toml hold it.
 - CHANGELOG.md has the release notes of the version (see
-  changelog-section.sh).
+  changelog-section.sh). The gate puts main's CHANGELOG.md into the checkout
+  first: the commit to release may lack its notes (ADR-0075).
 - The README files and the book tell people to install this version (see
   install-versions.sh): they can't be changed once it is published.
 - The run is on the right branch (see release-branch.sh).

@@ -142,9 +142,6 @@ jobs:
             # A prerelease run's call: always everything.
             printf 'code=true\nrelease=true\nsite=false\nscripts=true\n' >> "$GITHUB_OUTPUT"
           fi
-      - name: Check the release notes of this version
-        if: github.event_name == 'pull_request'
-        run: .github/scripts/changelog-section.sh --current > /dev/null
       - name: Check the versions the documentation tells people to install
         if: github.event_name == 'pull_request'
         run: .github/scripts/install-versions.sh check --current

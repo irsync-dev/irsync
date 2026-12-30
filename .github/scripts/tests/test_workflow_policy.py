@@ -614,13 +614,16 @@ class CiWorkflowTests(unittest.TestCase):
                 self.assertIn("changes", [needs] if isinstance(needs, str) else needs)
                 self.assertNotRegex(j[name].get("if", ""), r"(always|cancelled|failure)\(\)")
 
-    def test_every_pull_request_checks_the_release_notes(self):
-        # A Markdown-only pull request skips the builds, and with them the
-        # test that reads CHANGELOG.md. The `changes` job always runs.
-        steps = [s for s in jobs(self.ci)["changes"]["steps"]
-                 if ".github/scripts/changelog-section.sh --current" in s.get("run", "")]
-        self.assertEqual(len(steps), 1)
-        self.assertEqual(steps[0]["if"], "github.event_name == 'pull_request'")
+    def test_the_release_notes_are_no_part_of_the_build(self):
+        # They can be written after it (ADR-0075): CI doesn't ask for them,
+        # and dist would put CHANGELOG.md into the archives by itself.
+        self.assertNotIn("changelog-section", read("ci.yml"))
+        with open(os.path.join(ROOT, "dist-workspace.toml"), "rb") as f:
+            dist = tomllib.load(f)["dist"]
+        self.assertIs(dist["auto-includes"], False)
+        self.assertNotIn("CHANGELOG.md", dist["include"])
+        for name in ("README.md", "LICENSE"):
+            self.assertIn(name, dist["include"])
 
     def test_every_pull_request_checks_the_versions_to_install(self):
         # The README files and the book are Markdown too, and a release
@@ -2435,6 +2438,21 @@ class GateTests(unittest.TestCase):
             self.assertLess(names.index("Check the prerelease run"), i)
             self.assertEqual(steps[i]["with"]["run-id"], "${{ steps.run.outputs.run }}")
             self.assertEqual(steps[i]["with"]["pattern"], "artifacts-*")
+
+    def test_gate_takes_the_release_notes_from_main(self):
+        # The commit it releases may lack them (ADR-0075).
+        fetch = ('gh api -H "Accept: application/vnd.github.raw+json" '
+                 '"repos/$GH_REPO/contents/CHANGELOG.md?ref=main" > CHANGELOG.md')
+        for job, before in [("check", "Check the version, the branch and the tags"),
+                            ("promote", "Write the release manifest")]:
+            with self.subTest(job):
+                steps = jobs(self.gate())[job]["steps"]
+                names = [s.get("name") for s in steps]
+                notes = names.index("Take the release notes from main")
+                self.assertIn(fetch, steps[notes]["run"])
+                self.assertLess(notes, names.index(before))
+        # dist makes a release without notes when it finds none.
+        self.assertIn('changelog-section.sh "${TAG#v}"', steps[notes]["run"])
 
     def test_gate_installs_the_dist_release_yml_does(self):
         # The same archive and pin as release.yml's Linux runners.

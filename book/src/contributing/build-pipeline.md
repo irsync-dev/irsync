@@ -656,9 +656,7 @@ docs -> no: "every file is"
 A docs-only pull request still gets a green `CI result`: the skipped
 builds count as passed. The same job also prints `site=true` when the
 change touches what the site is built from (`book/`, `site/`, `crates/`,
-`tools/`, `docs/` and a few files), and the `site` job runs only then. The `changes` job also checks that `CHANGELOG.md`
-has a section for the current version, because that test lives in the
-skipped builds.
+`tools/`, `docs/` and a few files), and the `site` job runs only then.
 
 The release build runs on a pull request only when `code-changed.sh` also
 prints `release=true` (#1019): the change touches code and something the
