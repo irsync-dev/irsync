@@ -165,6 +165,24 @@ class FreezeTests(unittest.TestCase):
         self.assertIn("| 08:00:00 to 08:00:06 | 6 | 1 |", lines)
 
 
+class HeadingTests(unittest.TestCase):
+    INFO = {"system": "Linux", "machine": "x86_64", "cpu": "x", "cores": 2, "memory_bytes": 2**30}
+
+    def heading(self, **more):
+        return monitor.summary({**self.INFO, **more}, monitor.Peaks(), [], [], 0.0).splitlines()[0]
+
+    def test_the_heading_names_the_runner(self):
+        self.assertEqual(self.heading(github_job="check", runner_name="ci-deb-x64-l-5"),
+                         "### Machine use: Linux x86_64, check on ci-deb-x64-l-5")
+        self.assertEqual(self.heading(runner_name="ci-deb-x64-l-5"),
+                         "### Machine use: Linux x86_64 on ci-deb-x64-l-5")
+
+    def test_the_heading_without_a_runner(self):
+        # A developer's machine, and the FreeBSD VM, which gets none of GitHub's variables.
+        self.assertEqual(self.heading(github_job="check"), "### Machine use: Linux x86_64, check")
+        self.assertEqual(self.heading(), "### Machine use: Linux x86_64")
+
+
 class StallTests(unittest.TestCase):
     """The stalls the summary lists, from the time between samples."""
     START = FreezeTests.START
