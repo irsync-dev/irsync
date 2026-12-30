@@ -1,11 +1,12 @@
-# DRAFT: Sign releases with minisign 2's post-quantum format too
+# ADR-0076: Sign releases with minisign 2's post-quantum format too
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Date:** 2026-12-24
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:security`, `area:packaging`
 - **Issues:** [#767](https://github.com/irsync-dev/irsync/issues/767)
-- **Pull requests:** none yet
+- **Pull requests:** [#1161](https://github.com/irsync-dev/irsync/pull/1161) (this ADR),
+  [#1350](https://github.com/irsync-dev/irsync/pull/1350) (the key)
 - **Supersedes:** none; it adds to decision 18 of
   [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md)
 
