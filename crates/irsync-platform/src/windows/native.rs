@@ -924,6 +924,52 @@ pub(super) fn token_is_elevated() -> io::Result<bool> {
     Ok(elevation.TokenIsElevated != 0)
 }
 
+/// Runs `program` with the command line `params` through
+/// `ShellExecuteExW` with the verb `runas`: Windows asks the user for an
+/// admin's rights first. No window; waits for it and returns its exit
+/// code. A refused prompt is `ERROR_CANCELLED`.
+pub(super) fn run_as_admin(program: &std::path::Path, params: &str) -> io::Result<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    let verb: Vec<u16> = "runas".encode_utf16().chain([0]).collect();
+    let file: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
+    let params: Vec<u16> = params.encode_utf16().chain([0]).collect();
+    // SAFETY: an all-zero SHELLEXECUTEINFOW is a valid empty request; the
+    // fields that matter are set below.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = params.as_ptr();
+    // SW_HIDE: the elevated copy writes to a file, not to a window.
+    info.nShow = 0;
+    // SAFETY: `info` is filled in as the call expects, and the strings it
+    // points to outlive the call.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.hProcess.is_null() {
+        return Err(io::Error::other("Windows started no process"));
+    }
+    // SAFETY: `hProcess` is the started process's handle, ours to wait on.
+    unsafe { WaitForSingleObject(info.hProcess, INFINITE) };
+    let mut code = 0u32;
+    // SAFETY: the process has ended; `code` is written once.
+    let ok = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
+    let err = io::Error::last_os_error();
+    // SAFETY: the handle ShellExecuteExW gave, closed once.
+    unsafe { CloseHandle(info.hProcess) };
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(code)
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::{offset_of, size_of};

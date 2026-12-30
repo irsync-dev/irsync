@@ -117,6 +117,9 @@ pub fn main() {
                 }
             }
         }
+        Some(Command::ServiceAdmin { plan, result }) => {
+            std::process::exit(crate::service::scm::admin::run_files(plan, result))
+        }
         Some(Command::Panel(w)) => std::process::exit(run_panel(w, files)),
         Some(Command::Serve(s)) => std::process::exit(serve::run(s, log, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),

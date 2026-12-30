@@ -690,7 +690,8 @@ fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String
         )),
         ServiceOutcome::WindowsService(name) => Some(format!(
             "the daemon runs as the Windows service {name}, also after a reboot, before \
-             anyone signs in. Its log: {log}"
+             anyone signs in. Its firewall rule lets it receive connections on every \
+             network, public ones too. Its log: {log}"
         )),
         ServiceOutcome::ForeignService(name) => Some(format!(
             "the Windows service {name} was not set up by irsync; left it alone, and {UNTIL}. \

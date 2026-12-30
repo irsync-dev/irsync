@@ -248,6 +248,9 @@ mod service {
             // unless told.
             let out = crate::common::irsync_command(home.path())
                 .env("IRSYNC_TEST_SERVICE", "1")
+                // Through the plan file and `service-admin`, as without
+                // admin rights, but with no prompt.
+                .env("IRSYNC_TEST_ELEVATE", "spawn")
                 .args(&all)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -271,6 +274,7 @@ mod service {
         assert_eq!(service["name"], name.as_str(), "{service}");
         assert_eq!(service["written_by_irsync"], true, "{service}");
         assert_eq!(service["active"], true, "{service}");
+        assert!(irsync_cli::service::scm::admin::has_firewall_rule(&name));
 
         let said = run(&["setup", "--daemon=no", "--client=no"]);
         assert!(
@@ -278,6 +282,7 @@ mod service {
             "{said}"
         );
         assert_eq!(service_status(&name).unwrap(), None);
+        assert!(!irsync_cli::service::scm::admin::has_firewall_rule(&name));
         drop(cleanup);
     }
 }

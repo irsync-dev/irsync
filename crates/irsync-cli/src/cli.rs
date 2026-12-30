@@ -841,6 +841,16 @@ pub enum Command {
     /// events. Takes the options of `daemon`. Windows only.
     #[command(hide = true)]
     ServiceDaemon(ServiceDaemonArgs),
+    /// What `irsync setup` asks Windows to run with an admin's rights: the
+    /// steps of the daemon's service that need one, read from `--plan`,
+    /// with what happened written to `--result`. Windows only.
+    #[command(hide = true)]
+    ServiceAdmin {
+        #[arg(long, value_name = "FILE")]
+        plan: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        result: PathBuf,
+    },
     /// Run the panel: serve the page for managing this machine's
     /// daemon, until interrupted.
     ///

@@ -34,6 +34,8 @@ windows-sys = { workspace = true, features = [
     "Win32_Security_Authentication_Identity",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    # `ShellExecuteExW` with "runas": setup asks Windows for admin rights.
+    "Win32_UI_Shell",
     # `RegGetValueW`, for the Windows version (`os_info`).
     "Win32_System_Registry",
     "Win32_System_Ioctl",

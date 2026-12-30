@@ -15,10 +15,9 @@ use irsync_daemon::daemon_lock::LockInfo;
 use irsync_engine::build_info::LONG_VERSION;
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
-use irsync_engine::platform::service::{
-    install_service, remove_service, service_command_line, service_status, start_service,
-    wait_for_service, ServiceAccount, ServiceRunState, ServiceSpec,
-};
+use irsync_engine::platform::service::{service_command_line, service_status, ServiceRunState};
+
+pub mod admin;
 
 use super::daemon::DaemonOutcome;
 use super::{ServiceOutcome, MARKER};
@@ -207,18 +206,6 @@ pub fn allowed() -> bool {
     }
 }
 
-/// Refuses without an admin's rights, saying how to get them.
-fn need_admin() -> anyhow::Result<()> {
-    if !irsync_engine::platform::service::is_elevated() {
-        bail!(
-            "setting up the daemon as a Windows service needs an admin: run irsync setup \
-             again from a terminal opened with \"Run as administrator\", or add \
-             --no-service to run it in the background until you sign out"
-        );
-    }
-    Ok(())
-}
-
 /// The name of a service this user's would have, when one is there that
 /// irsync did not set up.
 pub fn foreign() -> anyhow::Result<Option<String>> {
@@ -274,11 +261,6 @@ pub fn run(
     if running && current && !reload {
         return Ok((DaemonOutcome::Running, ServiceOutcome::WindowsService(name)));
     }
-    need_admin()?;
-    if line.is_some() {
-        remove_service(&name, WAIT)?;
-    }
-    copy_program(&program)?;
     let mut args: Vec<OsString> = vec![
         "service-daemon".into(),
         "-vv".into(),
@@ -300,26 +282,24 @@ pub fn run(
     }
     irsync_engine::fs::private::create_dir_all(state)
         .with_context(|| format!("creating {}", state.display()))?;
-    install_service(&ServiceSpec {
-        name: &name,
-        display_name: &format!(
+    let left = admin::carry_out(&admin::Plan::Install {
+        display_name: format!(
             "irsync daemon ({})",
             std::env::var("USERNAME").unwrap_or_default()
         ),
-        description: &format!(
+        description: format!(
             "{MARKER} setup. Serves this user's irsync exports to the clients they are granted to."
         ),
-        program: &program,
+        program: program.into(),
         args,
-        account: ServiceAccount::Virtual,
+        account: account(&name),
+        folders: folders(paths, state).into_iter().map(Into::into).collect(),
+        replace: line.is_some(),
+        log: log.into(),
+        name: name.clone(),
     })?;
-    let who = account(&name);
-    for dir in folders(paths, state) {
-        grant(&dir, &who).with_context(|| format!("letting {who} use {}", dir.display()))?;
-    }
-    start_service(&name)?;
-    if let Err(e) = wait_for_service(&name, ServiceRunState::Running, WAIT) {
-        bail!("{e:#}; see {} and the System event log", log.display());
+    for l in left {
+        eprintln!("irsync: warning: {l}");
     }
     let outcome = match lock {
         Some(i) => DaemonOutcome::Restarted {
@@ -357,21 +337,15 @@ pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
         ));
         return Ok(r);
     }
-    need_admin()?;
     r.stopped = matches!(
         service_status(&name)?,
         Some(s) if s.state != ServiceRunState::Stopped
     );
-    remove_service(&name, WAIT)?;
-    let who = account(&name);
-    for dir in folders(paths, state) {
-        if let Err(e) = revoke(&dir, &who) {
-            r.left.push(format!(
-                "could not take {who}'s access to {} away: {e:#}",
-                dir.display()
-            ));
-        }
-    }
+    r.left.extend(admin::carry_out(&admin::Plan::Remove {
+        name: name.clone(),
+        account: account(&name),
+        folders: folders(paths, state).into_iter().map(Into::into).collect(),
+    })?);
     r.service = Some(name);
     Ok(r)
 }

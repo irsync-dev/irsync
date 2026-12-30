@@ -438,3 +438,68 @@ pub fn service_command_line(name: &str) -> anyhow::Result<Option<OsString>> {
 pub fn is_elevated() -> bool {
     super::native::token_is_elevated().unwrap_or(false)
 }
+
+/// `ERROR_CANCELLED`: the user said no to Windows' admin prompt.
+pub const PROMPT_REFUSED: i32 = 1223;
+
+/// Runs `program` with `args` with an admin's rights, which Windows asks
+/// the user for, and waits for it: its exit code. Needs a desktop to show
+/// the prompt on.
+pub fn run_as_admin(program: &std::path::Path, args: &[OsString]) -> std::io::Result<u32> {
+    super::native::run_as_admin(program, &command_line(args))
+}
+
+/// `args` as one Windows command line, each quoted the way programs
+/// built with the C runtime, Rust's included, split them again.
+pub fn command_line(args: &[OsString]) -> String {
+    let mut out = String::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let arg = arg.to_string_lossy();
+        if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '"']) {
+            out.push_str(&arg);
+            continue;
+        }
+        out.push('"');
+        let mut backslashes = 0;
+        for c in arg.chars() {
+            match c {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                c => {
+                    out.extend(std::iter::repeat_n('\\', backslashes));
+                    out.push(c);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes * 2));
+        out.push('"');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_line;
+    use std::ffi::OsString;
+
+    fn line(args: &[&str]) -> String {
+        command_line(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn command_lines_quote_what_needs_it() {
+        assert_eq!(line(&["a", "b"]), "a b");
+        assert_eq!(line(&["C:\\Program Files\\x"]), "\"C:\\Program Files\\x\"");
+        assert_eq!(line(&[""]), "\"\"");
+        assert_eq!(line(&["a\"b"]), "\"a\\\"b\"");
+        assert_eq!(line(&["d e\\"]), "\"d e\\\\\"");
+    }
+}
