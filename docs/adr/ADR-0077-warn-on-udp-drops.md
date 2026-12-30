@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-platform`, `irsync-engine`, `irsync-cli`, `area:client`, `area:network`, `area:platform`
 - **Issues:** [#1355](https://github.com/irsync-dev/irsync/issues/1355)
-- **Pull requests:** none yet
+- **Pull requests:** [#1373](https://github.com/irsync-dev/irsync/pull/1373)
 - **Supersedes:** in [ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 10, the goal that the client warns at the start of a sync; in [ADR-0058](ADR-0058-udp-buffer-use-in-the-live-block.md), that macOS shows no drops and FreeBSD is left out
 
 ## Summary
