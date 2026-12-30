@@ -12,6 +12,7 @@
 - [Send a shoot home from the road](how-to/send-a-shoot-home.md)
 - [Run the daemon](how-to/run-the-daemon.md)
 - [Run the daemon in a container](how-to/run-in-a-container.md)
+- [Run the daemon on TrueNAS](how-to/run-on-truenas.md)
 - [Pair with a server over ssh](how-to/pair.md)
 - [Pair a new device with a code](how-to/pair-with-a-code.md)
 - [Change exports and settings](how-to/change-exports.md)
