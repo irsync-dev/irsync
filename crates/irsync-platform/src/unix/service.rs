@@ -64,3 +64,11 @@ pub fn service_command_line(_name: &str) -> anyhow::Result<Option<OsString>> {
 pub fn is_elevated() -> bool {
     super::euid() == 0
 }
+
+/// Never refused here: there is no prompt.
+pub const PROMPT_REFUSED: i32 = 1223;
+
+/// Fails: only Windows asks for an admin's rights this way.
+pub fn run_as_admin(_program: &std::path::Path, _args: &[OsString]) -> std::io::Result<u32> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
