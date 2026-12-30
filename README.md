@@ -168,10 +168,13 @@ included, and it finds bitrot. See the
 ## Verify a download
 
 Every file on a release has a minisign signature (`FILE.minisig`), made with
-a key that is kept offline. The public key:
+a key that is kept offline. From v0.1.0-beta.13 on, every file also has a
+post-quantum one (`FILE.minisig2`), which minisign 2 checks. The public keys,
+first the one for `.minisig`, then the one for `.minisig2`:
 
 ```text
 RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
+U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2
 ```
 
 Check a file with `minisign -Vm FILE -P <key>`, and make sure the trusted
