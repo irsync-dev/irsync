@@ -58,7 +58,9 @@ pub fn parse_keys(text: &str) -> Result<Vec<PublicKey>, SignatureError> {
 
 /// Checks that `sig` is a good signature of `file` by one of `keys`.
 /// With `trusted_comment`, the signature must carry exactly that comment.
-/// Only the newer, prehashed signatures are accepted.
+/// Both kinds are checked: Ed25519 (`.minisig`) and minisign 2's
+/// post-quantum SLH-DSA (`.minisig2`), each against the keys of its own kind.
+/// Of the Ed25519 ones, only the newer, prehashed signatures are accepted.
 pub fn verify_file(
     file: &Path,
     sig: &Path,
@@ -83,7 +85,11 @@ pub fn verify_file(
                 verifier = Some(v);
                 break;
             }
-            Err(minisign_verify::Error::UnexpectedKeyId) => {}
+            // A key of the other kind, or another key of this kind.
+            Err(
+                minisign_verify::Error::UnexpectedAlgorithm
+                | minisign_verify::Error::UnexpectedKeyId,
+            ) => {}
             Err(minisign_verify::Error::UnsupportedLegacyMode) => {
                 return Err(SignatureError::Legacy);
             }
@@ -189,6 +195,47 @@ mod tests {
     }
 
     #[test]
+    fn accepts_post_quantum_signature() {
+        // The order of the keys does not matter: a key of the other kind is
+        // passed over, as release-keys.pub holds both kinds.
+        for keys in [[key("a.pub"), key("p.pub")], [key("p.pub"), key("a.pub")]] {
+            let v = check("data.txt.p.minisig2", &keys, Some("irsync v1.2.3")).unwrap();
+            assert_eq!(v.key_id, "D3730ECD9BC70A95");
+            assert_eq!(v.trusted_comment, "irsync v1.2.3");
+        }
+    }
+
+    #[test]
+    fn ed25519_signature_passes_over_post_quantum_key() {
+        let v = check(
+            "data.txt.a.minisig",
+            &[key("p.pub"), key("a.pub")],
+            Some("irsync v1.2.3"),
+        )
+        .unwrap();
+        assert_eq!(v.key_id, "C1DD76094F15E1FD");
+    }
+
+    #[test]
+    fn rejects_post_quantum_signature_without_its_key() {
+        let err = check("data.txt.p.minisig2", &[key("a.pub")], None).unwrap_err();
+        match err {
+            SignatureError::UnknownKey { key_id } => assert_eq!(key_id, "D3730ECD9BC70A95"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_changed_file_with_post_quantum_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let changed = dir.path().join("data.txt");
+        std::fs::write(&changed, "something else\n").unwrap();
+        let err = verify_file(&changed, &fx("data.txt.p.minisig2"), &[key("p.pub")], None)
+            .unwrap_err();
+        assert!(matches!(err, SignatureError::Bad), "{err:?}");
+    }
+
+    #[test]
     fn rejects_unknown_key() {
         let err = check("data.txt.b.minisig", &[key("a.pub")], None).unwrap_err();
         match err {
@@ -254,7 +301,16 @@ mod tests {
     }
 
     #[test]
-    fn release_keys_is_not_empty() {
-        assert!(!release_keys().is_empty());
+    fn release_keys_hold_both_kinds() {
+        // The Ed25519 key signs every release; the post-quantum key every
+        // release from v0.1.0-beta.12 on (ADR DRAFT-767-minisign2-signatures).
+        let text = include_str!("release-keys.pub");
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))
+            .collect();
+        assert!(lines.iter().any(|l| l.starts_with("RW")), "no Ed25519 key");
+        assert!(lines.iter().any(|l| l.starts_with("U0")), "no post-quantum key");
+        assert_eq!(release_keys().len(), lines.len());
     }
 }

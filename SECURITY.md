@@ -23,10 +23,18 @@ fixes.
 ## Release signing keys
 
 Every file on a release is signed with
-[minisign](https://jedisct1.github.io/minisign/). The public key:
+[minisign](https://jedisct1.github.io/minisign/). The public key, for
+`FILE.minisig`:
 
 ```text
 RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
+```
+
+From v0.1.0-beta.13 on, every file is also signed with a post-quantum key,
+for `FILE.minisig2`, which minisign 2 checks:
+
+```text
+U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2
 ```
 
 Check a file with `minisign -Vm FILE -P <key>`, and make sure the trusted
