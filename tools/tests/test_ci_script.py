@@ -1425,5 +1425,34 @@ class RemoveUnpackedCratesTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(keep))
 
 
+class RefuseLeftoversTests(unittest.TestCase):
+    """refuse_leftovers, after the tests of `tools/ci.sh check` passed."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        spec = importlib.util.spec_from_file_location("ci", CI_PY)
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+
+    def test_it_says_what_was_left_and_when_it_was_made(self):
+        os.makedirs(os.path.join(self.tmp, ".tmpA", "index"))
+        os.mkdir(os.path.join(self.tmp, ".tmpA", "root"))
+        with open(os.path.join(self.tmp, ".tmpA", "index", "x.sqlite"), "w"):
+            pass
+        os.mkdir(os.path.join(self.tmp, ".tmpB"))
+        with self.assertRaises(self.ci.Failed), contextlib.redirect_stderr(io.StringIO()) as e:
+            self.ci.refuse_leftovers(self.tmp)
+        self.assertRegex(e.getvalue(),
+                         r"\.tmpA, \d\d:\d\d:\d\d UTC: index/, index/x\.sqlite, root/\n")
+        self.assertRegex(e.getvalue(), r"\.tmpB, \d\d:\d\d:\d\d UTC: empty\n")
+
+    def test_it_removes_the_folder_when_nothing_was_left(self):
+        top = os.path.join(self.tmp, "t")
+        os.mkdir(top)
+        self.ci.refuse_leftovers(top)
+        self.assertFalse(os.path.exists(top))
+
+
 if __name__ == "__main__":
     unittest.main()

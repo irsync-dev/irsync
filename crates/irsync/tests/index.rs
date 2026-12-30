@@ -467,7 +467,7 @@ fn reads_neither_wait_for_nor_take_the_index_lock() {
     let held = h.lock().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = h.clone();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let _ = tx.send(reader.read(|r| r.find_chunk(&chunk)).unwrap());
     });
     let found = rx
@@ -475,6 +475,9 @@ fn reads_neither_wait_for_nor_take_the_index_lock() {
         .expect("a read waited for the index lock");
     assert_eq!(found.unwrap().0, rp("a"));
     drop(held);
+    // The thread lets go of the index only after it has sent the answer, and
+    // Windows does not remove the folder of an open index (#1343).
+    thread.join().unwrap();
 }
 
 #[test]
@@ -536,7 +539,7 @@ fn queueing_never_waits_for_the_index_lock() {
     let held = h.lock().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let queuer = h.clone();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         queuer.queue_entry(irsync_engine::index::NewEntry {
             path: rp("q"),
             entry: e,
@@ -548,6 +551,8 @@ fn queueing_never_waits_for_the_index_lock() {
     rx.recv_timeout(Duration::from_secs(10))
         .expect("queueing waited for the index lock");
     drop(held);
+    // As above: it still holds the index when it has sent its answer.
+    thread.join().unwrap();
     h.flush();
     assert!(h.read(|r| r.get_entry(&rp("q"))).unwrap().is_some());
 }
