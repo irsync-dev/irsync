@@ -1,7 +1,7 @@
 # The container image of irsync (ADR-0055). Built only from the files of a
 # published release: packaging/container/image.sh context lays out the
-# context (amd64/ and arm64/ from the release's Linux tarballs, volumes/ and
-# this file), and image.sh build builds it for each platform. Nothing is
+# context (amd64/ and arm64/ from the release's Linux tarballs, volumes/,
+# shared/ and this file), and image.sh build builds it for each platform. Nothing is
 # compiled and nothing runs here, so a build for arm64 needs no emulation.
 #
 # The base gives what a static binary needs: CA certificates (irsync checks
@@ -17,8 +17,11 @@ COPY --chmod=0755 ${TARGETARCH}/irsync ${TARGETARCH}/fileset /usr/local/bin/
 COPY --chmod=0644 ${TARGETARCH}/LICENSE /usr/share/doc/irsync/LICENSE
 
 # /config, /state and /data, empty and owned by the image's user, so a
-# named volume mounted there starts out writable for it.
+# named volume mounted there starts out writable for it. Any user may enter
+# /data: folders are mounted below it, and with `--user` the daemon is not
+# the image's user (#1322).
 COPY --chown=65532:65532 --chmod=0700 volumes/ /
+COPY --chown=65532:65532 --chmod=0755 shared/ /
 
 # irsync keeps its config in $XDG_CONFIG_HOME/irsync and its state in
 # $XDG_STATE_HOME/irsync, so in /config/irsync and /state/irsync here
