@@ -28,9 +28,10 @@ stopped syncing a directory for good.
   25 by default. Their partial files stay until the hourly check removes them.
 
 A partial file is kept as long as a stored session still plans to write it.
-An export that holds another export (such as a whole home exported
-automatically) leaves that inner export's tree to its own collection; `irsync
-gc` does the same for indexes whose roots lie inside one another.
+An export that holds another export (such as `~/Photos`, when
+`~/Photos/2026` is an export too) leaves that inner export's tree to its own
+collection; `irsync gc` does the same for indexes whose roots lie inside one
+another.
 
 ## Collect by hand
 

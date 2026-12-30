@@ -409,9 +409,13 @@ its parent exists; a client with `all_paths = "ro"` cannot push, so it
 creates no directory. When the directory of an automatic export is deleted
 on the server, the next push creates it again, as long as its parent still
 exists. A pull does not, and neither does a push to an export made by hand,
-whose missing directory may be a disk that is not mounted. A push to the home itself (`myserver:`) exports the whole
-home. `/` is never exported automatically; add that by hand. Remove an
+whose missing directory may be a disk that is not mounted. Remove an
 automatic export with `irsync export remove`.
+
+No export may hold irsync's own files, so the home directory itself
+(`myserver:`) and `/` cannot be exported, automatically or by hand. Use the
+folders inside them, such as `myserver:Photos` for `~/Photos`. See
+[`export add`](management.md#export).
 
 Access through an automatic export is always the client's current
 `all_paths` level, whatever the export file says. Lowering `all_paths`, or
