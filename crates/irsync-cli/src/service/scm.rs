@@ -75,6 +75,9 @@ fn is_ours(line: &std::ffi::OsStr, program: &Path) -> bool {
 
 /// The service irsync set up for this user, if there is one: its name.
 pub fn installed() -> bool {
+    if !allowed() {
+        return false;
+    }
     let (name, Ok(program)) = (service_name(), program_path()) else {
         return false;
     };
@@ -93,6 +96,9 @@ pub struct Found {
 
 /// Looks the service up, changing nothing.
 pub fn find() -> anyhow::Result<Found> {
+    if !allowed() {
+        bail!("Windows' service manager is off in this test build");
+    }
     let name = service_name();
     let program = program_path()?;
     let command_line = service_command_line(&name)?;
@@ -181,6 +187,24 @@ fn folders(paths: &Paths, state: &Path) -> Vec<PathBuf> {
     v.sort();
     v.dedup();
     v
+}
+
+/// Whether to use Windows' service manager at all. Always in a real
+/// build; in a test build only where `IRSYNC_TEST_SERVICE=1` allows it,
+/// so a test never touches the machine's real services, as on Unix
+/// (`IRSYNC_TEST_SERVICE_BIN_DIR`).
+pub fn allowed() -> bool {
+    if !irsync_engine::platform::service::SERVICES {
+        return false;
+    }
+    #[cfg(feature = "test-hooks")]
+    {
+        std::env::var_os("IRSYNC_TEST_SERVICE").is_some_and(|v| v == "1")
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    {
+        true
+    }
 }
 
 /// Refuses without an admin's rights, saying how to get them.

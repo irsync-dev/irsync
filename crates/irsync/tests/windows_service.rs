@@ -229,7 +229,15 @@ mod service {
         let run = |args: &[&str]| {
             let mut all = vec!["--config", cfg];
             all.extend_from_slice(args);
-            let out = crate::common::irsync_bin(home.path(), &all);
+            // The real service manager, which test builds leave alone
+            // unless told.
+            let on = Path::new("1");
+            let out = crate::common::irsync_bin_env(
+                home.path(),
+                None,
+                &[("IRSYNC_TEST_SERVICE", on)],
+                &all,
+            );
             let text = format!(
                 "{}{}",
                 String::from_utf8_lossy(&out.stdout),

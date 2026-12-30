@@ -507,7 +507,7 @@ impl<'a> Facts<'a> {
                     .with("path", Node::path(&path));
                 stat(n, &path).0
             };
-            if platform::service::SERVICES {
+            if service::scm::allowed() {
                 return windows_service(log_file());
             }
             let Some(m) = platform::service_manager() else {

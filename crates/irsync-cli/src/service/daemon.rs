@@ -105,7 +105,7 @@ pub fn installed(state: &Path) -> bool {
     if probe(state).is_some() {
         return true;
     }
-    if irsync_engine::platform::service::SERVICES {
+    if super::scm::allowed() {
         return super::scm::installed();
     }
     let home = usable_home(irsync_engine::config::paths::home_dir());
@@ -139,7 +139,7 @@ pub fn run(
     let config = std::path::absolute(&paths.config)
         .with_context(|| format!("finding {}", paths.config.display()))?;
     let bg = |lock| background(lock, &exe, paths, state, &log, reload, &ours);
-    let windows = irsync_engine::platform::service::SERVICES;
+    let windows = super::scm::allowed();
     let (daemon, service) = if windows && !no_service {
         // Windows: a service of the service manager, not a user service.
         match super::scm::foreign()? {
@@ -198,7 +198,7 @@ pub struct Removed {
 /// daemon from another executable, are left alone. The keys stay.
 pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
     let mut r = Removed::default();
-    if irsync_engine::platform::service::SERVICES {
+    if super::scm::allowed() {
         let w = super::scm::remove(paths, state)?;
         r.stopped = w.stopped;
         r.windows_service = w.service;
