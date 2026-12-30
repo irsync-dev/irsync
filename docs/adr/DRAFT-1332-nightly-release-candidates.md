@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
 - **Issues:** [#1332](https://github.com/irsync-dev/irsync/issues/1332)
-- **Pull requests:** [#  - See `gh event listen --help` for other event types.](https://github.com/irsync-dev/irsync/pull/  - See `gh event listen --help` for other event types.)
+- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333)
 - **Supersedes:** parts of four ADRs, each named under "What this changes in
   earlier ADRs"
 
