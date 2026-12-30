@@ -103,12 +103,21 @@ impl EndpointOpts {
     }
 }
 
+/// What most often keeps mDNS from starting.
+const MDNS_PORT_HINT: &str = "Another program probably holds UDP port 5353 for itself.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
     #[error("invalid bind address: {0}")]
     BindAddr(#[from] InvalidSocketAddr),
     #[error("binding endpoint: {0}")]
     Bind(#[from] BindError),
+    /// mDNS cannot start and no other lookup is on.
+    #[error(
+        "mDNS cannot start, and no other lookup is on: {why}. {MDNS_PORT_HINT} \
+         Free the port, or turn on another lookup: `irsync config set {table}.dns true`"
+    )]
+    OnlyMdns { why: String, table: &'static str },
     #[cfg(feature = "netsim")]
     #[error("{0:#}")]
     NetSim(anyhow::Error),
@@ -460,6 +469,29 @@ pub async fn retry_relay_until_online(ep: Endpoint, relays: RelayMap) {
     }
 }
 
+/// What to say when mDNS cannot start because of `why`. The endpoint does
+/// without it when it has another lookup (#1322: TrueNAS keeps mDNS's port to
+/// itself); with none, nobody would find the daemon, or the client nobody,
+/// so that is an error.
+fn without_mdns(opts: &EndpointOpts, why: &dyn std::fmt::Display) -> Result<String, NetError> {
+    // Only the daemon publishes.
+    let (table, effect) = if opts.publish {
+        ("daemon", "clients cannot find this daemon through mDNS")
+    } else {
+        ("defaults", "irsync cannot find servers through mDNS")
+    };
+    if !opts.dns && !opts.dht {
+        return Err(NetError::OnlyMdns {
+            why: why.to_string(),
+            table,
+        });
+    }
+    Ok(format!(
+        "going on without mDNS, so {effect}: {why}. {MDNS_PORT_HINT} \
+         To turn mDNS off and hide this warning: `irsync config set {table}.mdns false`"
+    ))
+}
+
 /// Whether `SSLKEYLOGFILE` (the value passed in) asks for a TLS key log:
 /// any non-empty value does.
 fn keylog_wanted(var: Option<&OsStr>) -> bool {
@@ -543,7 +575,14 @@ async fn build(
         builder = builder.address_lookup(dht);
     }
     if opts.mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder().advertise(opts.publish));
+        // Built here, not by iroh, for which a failure ends the endpoint.
+        match MdnsAddressLookup::builder()
+            .advertise(opts.publish)
+            .build(opts.secret.public())
+        {
+            Ok(mdns) => builder = builder.address_lookup(mdns),
+            Err(e) => tracing::warn!("{}", without_mdns(&opts, &format!("{e:#}"))?),
+        }
     }
     #[cfg(feature = "netsim")]
     if let Some(custom) = netsim {
@@ -643,6 +682,40 @@ mod tests {
         self, TLS13_AES_128_GCM_SHA256 as AES_128, TLS13_AES_256_GCM_SHA384 as AES_256,
         TLS13_CHACHA20_POLY1305_SHA256 as CHACHA20,
     };
+
+    /// Options with only the lookups named here.
+    fn lookups(dns: bool, dht: bool, publish: bool) -> EndpointOpts {
+        EndpointOpts {
+            dns,
+            dht,
+            mdns: true,
+            publish,
+            ..EndpointOpts::isolated(SecretKey::from_bytes(&[1; 32]))
+        }
+    }
+
+    #[test]
+    fn another_lookup_makes_up_for_mdns() {
+        for (dns, dht) in [(true, true), (true, false), (false, true)] {
+            let daemon = without_mdns(&lookups(dns, dht, true), &"Cannot bind").unwrap();
+            assert!(daemon.contains("Cannot bind"), "{daemon}");
+            assert!(daemon.contains("5353"), "{daemon}");
+            assert!(daemon.contains("config set daemon.mdns false"), "{daemon}");
+            let client = without_mdns(&lookups(dns, dht, false), &"Cannot bind").unwrap();
+            assert!(
+                client.contains("config set defaults.mdns false"),
+                "{client}"
+            );
+        }
+    }
+
+    #[test]
+    fn mdns_as_the_only_lookup_must_start() {
+        let e = without_mdns(&lookups(false, false, true), &"Cannot bind").unwrap_err();
+        let e = e.to_string();
+        assert!(e.contains("Cannot bind"), "{e}");
+        assert!(e.contains("config set daemon.dns true"), "{e}");
+    }
 
     /// The TLS 1.3 ciphers on offer, in order.
     fn offered(has_aes: bool, ciphers: Ciphers) -> Vec<CipherSuite> {

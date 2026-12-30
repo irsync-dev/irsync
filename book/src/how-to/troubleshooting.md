@@ -120,6 +120,25 @@ ends every session in it. If you do not need mDNS, turn it off:
 irsync config set defaults.mdns false
 ```
 
+## "going on without mDNS"
+
+```text
+WARN irsync_engine::net::endpoint: going on without mDNS, so clients cannot find this daemon through mDNS: Service 'mdns' error: Cannot bind to IPv4 or IPv6. Another program probably holds UDP port 5353 for itself. To turn mDNS off and hide this warning: `irsync config set daemon.mdns false`
+```
+
+**Cause.** irsync finds computers on the local network with mDNS, which uses
+UDP port 5353. Programs can share that port, but one on this machine keeps it
+to itself, as happens on TrueNAS.
+
+irsync still works: the two sides find each other through DNS or the DHT, which
+need the internet. If both are turned off, irsync stops with an error
+instead, since nothing else would find the other side.
+
+**Fix.** If you do not need mDNS, turn it off with the command in the warning
+(`defaults.mdns` on a client), and restart the daemon. If you do need it, find
+the program that holds the port with `sudo ss -ulnp | grep 5353` on Linux, and
+stop it or set it to share the port.
+
 ## A server paired with irsync pair did not answer
 
 The sync's error ends like this, after what it tried:

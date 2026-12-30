@@ -16,6 +16,9 @@ the next release is prepared: then rename it to that version, such as
 - In the container image, a daemon run as another user (`--user`, or
   `user:` in Compose) can now export folders mounted under `/data`.
   Before, `irsync export add` said "not a directory". [#1322]
+- When another program keeps the port of mDNS (UDP 5353) to itself, as on
+  TrueNAS, the daemon and the client now warn and go on without mDNS.
+  Before, they stopped with "Cannot bind to IPv4 or IPv6". [#1322]
 - On Windows, `irsync export add` refuses a path with a drive in the middle,
   such as `k:\\?\C:\Photos`, where `k:` is read as drive K. Before, it could
   export another folder than the one you typed. [#1238]
