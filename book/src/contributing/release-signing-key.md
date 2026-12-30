@@ -24,19 +24,19 @@ you have:
 
 ## What you need
 
-**minisign 0.10 or newer.** Older versions make signatures in an old format
-that irsync refuses. minisign 2 works too, but it makes post-quantum
-(SLH-DSA) keys and signatures by default, which irsync, `install.sh` and
-minisign 0.x can't check. With minisign 2, add `-E` to `minisign -G` below,
-for an Ed25519 key. [`sign-release.sh`](../../../.github/scripts/sign-release.sh)
-asks minisign 2 for the Ed25519 kind itself, and refuses any other
-signature.
+**minisign 2 or newer.** Releases are signed with two keys
+([ADR-0076](https://github.com/irsync-dev/irsync/blob/main/docs/adr/ADR-0076-minisign2-signatures.md)):
+an Ed25519 key, whose signatures (`FILE.minisig`) every irsync, `install.sh`
+and minisign 0.10 and newer check, and a post-quantum (SLH-DSA) key, whose
+signatures (`FILE.minisig2`) newer irsyncs and minisign 2 check. Only
+minisign 2 makes the second kind. It makes that kind by default; `-E` asks
+it for an Ed25519 key.
 
 ```sh
 sudo apt install minisign     # Debian, Ubuntu
 sudo dnf install minisign     # Fedora
 brew install minisign         # macOS
-minisign -v                   # minisign 0.11, 2.0.1 or similar
+minisign -v                   # minisign 2.0.1 or newer
 ```
 
 **Two USB sticks**, ideally encrypted (LUKS on Linux, an encrypted APFS
@@ -62,7 +62,7 @@ You type it once per release, so it doesn't need to be easy to remember.
 **3. Make the key pair.** minisign asks for the password twice:
 
 ```sh
-minisign -G -p "$KEYDIR/irsync-release.pub" -s "$KEYDIR/irsync-release.key"
+minisign -G -E -p "$KEYDIR/irsync-release.pub" -s "$KEYDIR/irsync-release.key"
 cat "$KEYDIR/irsync-release.pub"
 ```
 
@@ -117,15 +117,13 @@ cp "$KEYDIR/irsync-release.key" "$KEYDIR/irsync-release.pub" /media/$USER/irsync
 
 The password stays in the password manager, never on either stick.
 
-**6. Publish the public key.** In your irsync checkout, on a branch, copy
-the public key into the repository and open a pull request:
+**6. Publish the public key.** In your irsync checkout, on a branch, put
+the two lines of `$KEYDIR/irsync-release.pub` into
+[`release-keys.pub`](../../../packaging/signing/release-keys.pub), in place of the old Ed25519 key's two lines
+if there is one, and open a pull request.
 
-```sh
-cp "$KEYDIR/irsync-release.pub" packaging/signing/release-keys.pub
-```
-
-[`release-keys.pub`](../../../packaging/signing/release-keys.pub) is the one place the public key lives. irsync builds it
-in, and the tests check that [`install.sh`](../../../site/install.sh) holds the same key. Also
+[`release-keys.pub`](../../../packaging/signing/release-keys.pub) is the one place the public keys live. irsync builds them
+in, and the tests check that [`install.sh`](../../../site/install.sh) holds the same Ed25519 key. Also
 update the key shown in [`README.md`](../../../README.md), in
 [`SECURITY.md`](../../../SECURITY.md) and in
 [Verify a download](../how-to/verify-a-download.md) in the same pull
@@ -133,6 +131,45 @@ request. The tests check README.md and SECURITY.md too.
 
 **7. Put the stick away.** Unmount it and unplug it. It only needs to be
 plugged in while you sign a release.
+
+## The post-quantum key
+
+The second key is made the same way, with its own password: someone who
+learns one password and has one stick still can't make both signatures.
+
+**1. Open the stick** as in step 1 above.
+
+**2. Choose a second password** in your password manager, as long and
+random as the first, and save it as "irsync release key (post-quantum)".
+
+**3. Make the key pair**, without `-E`:
+
+```sh
+minisign -G -p "$KEYDIR/irsync-release-pq.pub" -s "$KEYDIR/irsync-release-pq.key"
+cat "$KEYDIR/irsync-release-pq.pub"
+```
+
+The first line says `minisign2 public key` and the key ID; the key line
+starts with `U0`.
+
+**4. Test it** the way a release uses it:
+
+```sh
+cd "$(mktemp -d)"
+echo test > test.txt
+minisign -S -s "$KEYDIR/irsync-release-pq.key" -t "irsync v0.0.0-test" -m test.txt
+minisign -V -p "$KEYDIR/irsync-release-pq.pub" -m test.txt     # checks test.txt.minisig2
+sed -n 2p test.txt.minisig2 | base64 --decode | head -c 2; echo   # SL
+echo changed >> test.txt
+minisign -V -p "$KEYDIR/irsync-release-pq.pub" -m test.txt     # Signature verification failed
+```
+
+**5. Make the backup** on the second stick, as for the first key.
+
+**6. Publish the public key** as in step 6 above, below the Ed25519 key in
+[`release-keys.pub`](../../../packaging/signing/release-keys.pub). Leave [`install.sh`](../../../site/install.sh) and
+[`install.ps1`](../../../site/install.ps1) alone: an older irsync given a post-quantum key stops
+with an error, so they hold only the Ed25519 key.
 
 ## Where the secret key must never go
 
@@ -149,10 +186,12 @@ Plug in the stick, then follow [Releasing](releasing.md). The signing step
 is:
 
 ```sh
-.github/scripts/sign-release.sh --key "$KEYDIR/irsync-release.key" 1.2.3
+.github/scripts/sign-release.sh --key "$KEYDIR/irsync-release.key" \
+  --pq-key "$KEYDIR/irsync-release-pq.key" 1.2.3
 ```
 
-It asks for the password once and signs every file on the draft release.
+It asks for each key's password once and signs every file on the draft
+release with both.
 Check the draft on GitHub, then run the same command with `--publish`
 before the version to publish it. Unplug the stick when it is done.
 

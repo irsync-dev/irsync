@@ -2,4 +2,9 @@ A minisign key pair for tests only. It has no password, and its secret key
 is public, so it proves nothing. Never sign a release with it, and never put
 its public key in a file that irsync or a user trusts.
 
-Made with: minisign -G -W -p test.pub -s test.key
+Made with minisign 2:
+
+    minisign -G -E -W -p test.pub -s test.key            # Ed25519
+    minisign -G -W -p test-pq.pub -s test-pq.key         # post-quantum (SLH-DSA)
+
+(test.key was made with minisign 0.x, where -G alone made an Ed25519 key.)

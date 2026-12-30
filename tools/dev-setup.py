@@ -1343,17 +1343,18 @@ def system_tools():
             warn(f"{shell}, for the tab completion tests", hint(shell))
 
     # minisign signs releases (.github/scripts/sign-release.sh) and makes the
-    # signature test files. 0.10 is the first to hash the file before signing
-    # by default; irsync refuses the older format. It prints "minisign 0.11",
-    # with two numbers or three.
+    # signature test files. Releases get an Ed25519 and a post-quantum
+    # signature, and only minisign 2 makes the second kind
+    # (ADR-0076-minisign2-signatures). It prints "minisign 2.0.1", with two
+    # numbers or three.
     minisign_v = ""
     if have("minisign"):
         out = output(["minisign", "-v"], stderr=subprocess.DEVNULL)[1].split("\n")[0]
         minisign_v = "\n".join(sed_p(out, r"^minisign *([0-9][0-9.]*).*"))
-    if minisign_v and version_ge(minisign_v, "0.10"):
+    if minisign_v and version_ge(minisign_v, "2.0"):
         ok(f"minisign {minisign_v}")
     else:
-        warn(f"minisign 0.10 or newer{f', have {minisign_v}' if minisign_v else ''}, to sign releases",
+        warn(f"minisign 2 or newer{f', have {minisign_v}' if minisign_v else ''}, to sign releases",
              hint("minisign"))
 
     if OS == "Linux":

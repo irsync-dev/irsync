@@ -4,8 +4,8 @@
 # dependencies = []
 # ///
 """Remake the test key, the fake installers and their signatures for
-site/tools/test_install.py and test_install_ps1.py. Needs minisign 0.10 or
-newer.
+site/tools/test_install.py and test_install_ps1.py. Needs minisign 2, told
+-E for an Ed25519 key.
 
 Test key only: no password, and the secret key is public. It is not a
 release key. The key and the signatures all change.
@@ -37,7 +37,7 @@ def main(argv):
             pass
     run = lambda *args: subprocess.run(["minisign", *args], cwd=HERE, check=True)
     try:
-        run("-G", "-W", "-f", "-p", "test.pub", "-s", "test.key")
+        run("-G", "-E", "-W", "-f", "-p", "test.pub", "-s", "test.key")
         for installer, text in INSTALLERS.items():
             with open(os.path.join(HERE, installer), "w", newline="\n") as f:
                 f.write(text)

@@ -3299,6 +3299,18 @@ SIGN = os.path.join(SCRIPTS, "sign-release.sh")
 MINISIGN_FIXTURES = os.path.join(HERE, "fixtures", "minisign")
 TEST_KEY = os.path.join(MINISIGN_FIXTURES, "test.key")
 TEST_PUB = os.path.join(MINISIGN_FIXTURES, "test.pub")
+TEST_PQ_KEY = os.path.join(MINISIGN_FIXTURES, "test-pq.key")
+TEST_PQ_PUB = os.path.join(MINISIGN_FIXTURES, "test-pq.pub")
+
+
+def read_fixture(path):
+    with open(path) as f:
+        return f.read()
+
+
+# The keys file of a release: an Ed25519 key and a post-quantum one
+# (ADR-0076-minisign2-signatures).
+TEST_KEYS = read_fixture(TEST_PUB) + read_fixture(TEST_PQ_PUB)
 # A public key nobody has the secret key for.
 OTHER_PUB = ("untrusted comment: some other key\n"
              "RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJico\n")
@@ -3329,7 +3341,10 @@ class SignTests(FakeGh):
         fake_from_file(bindir, "minisign", os.path.join(HERE, "fake_minisign.py"))
         self.minisign_log = os.path.join(self.tmp, "minisign.log")
         open(self.minisign_log, "w", encoding="utf-8", newline="\n").close()
-        self.env.update(FAKE_MINISIGN_LOG=self.minisign_log, IRSYNC_SIGN_KEYS_FILE=TEST_PUB)
+        keys_file = os.path.join(self.tmp, "release-keys.pub")
+        with open(keys_file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(TEST_KEYS)
+        self.env.update(FAKE_MINISIGN_LOG=self.minisign_log, IRSYNC_SIGN_KEYS_FILE=keys_file)
         if self.REAL_MINISIGN:
             self.env["FAKE_MINISIGN_REAL"] = self.REAL_MINISIGN
         self.files = {}
@@ -3350,9 +3365,8 @@ class SignTests(FakeGh):
                         "targetCommitish": COMMIT, "immutable": False,
                         "assets": dict(self.files)}
         self.tags = []
-        with open(TEST_PUB) as f:
-            self.extra_state = {"keys_at_commit": f.read(), "attested_commit": COMMIT,
-                                "attested_ref": "refs/heads/release-1.2"}
+        self.extra_state = {"keys_at_commit": TEST_KEYS, "attested_commit": COMMIT,
+                            "attested_ref": "refs/heads/release-1.2"}
 
     def sign(self, *opts, answer="y\n", version="1.2.3", keys=None, publish=True):
         self.set_state(releases={f"v{version}": self.release}, tags=self.tags,
@@ -3366,8 +3380,12 @@ class SignTests(FakeGh):
             self.set_state(**dict(self.state(), keys_at_commit=keys))
         if publish:
             opts = ("--publish", *opts)
-        return run_program([SIGN, "--key", TEST_KEY, *opts, version], env=self.env,
-                              input=answer, capture_output=True, text=True)
+        return run_program([SIGN, "--key", TEST_KEY, "--pq-key", TEST_PQ_KEY, *opts, version],
+                           env=self.env, input=answer, capture_output=True, text=True)
+
+    def signatures(self):
+        """The names of the signatures every release file must get."""
+        return sorted(n + s for n in self.files for s in (".minisig", ".minisig2"))
 
     def calls(self, *prefix):
         return [c for c in self.state().get("calls", []) if c[:len(prefix)] == list(prefix)]
@@ -3400,16 +3418,18 @@ class SignTests(FakeGh):
         self.assertIn(COMMIT, r.stdout)
         for name in self.files:
             self.assertIn(name, r.stdout)
+        # Twice: the post-quantum key first, then the Ed25519 one.
         signing = self.signing_calls()
-        self.assertEqual(len(signing), 1)
-        self.assertEqual(signing[0][signing[0].index("-t") + 1], "irsync v1.2.3")
-        self.assertEqual(sorted(os.path.basename(f) for f in signing[0][signing[0].index("-m") + 1:]),
-                         sorted(self.files))
+        self.assertEqual([c[c.index("-s") + 1] for c in signing], [TEST_PQ_KEY, TEST_KEY])
+        for call in signing:
+            self.assertEqual(call[call.index("-t") + 1], "irsync v1.2.3")
+            self.assertEqual(sorted(os.path.basename(f) for f in call[call.index("-m") + 1:]),
+                             sorted(self.files))
         upload = self.calls("release", "upload")
         self.assertEqual(len(upload), 1)
         self.assertEqual(upload[0][2], "v1.2.3")
         self.assertIn("--clobber", upload[0])
-        self.assertEqual(sorted(self.uploaded()), sorted(n + ".minisig" for n in self.files))
+        self.assertEqual(sorted(self.uploaded()), self.signatures())
         calls = self.state()["calls"]
         patch = calls.index(["api", "-X", "PATCH", "repos/irsync-dev/irsync/releases/42",
                              "-F", "draft=false", "-f", "make_latest=legacy"])
@@ -3484,7 +3504,7 @@ class SignTests(FakeGh):
 
     def test_refuses_missing_release(self):
         self.set_state(releases={}, tags=[])
-        r = run_program([SIGN, "1.2.3"], env=self.env, input="y\n",
+        r = run_program([SIGN, "--pq-key", TEST_PQ_KEY, "1.2.3"], env=self.env, input="y\n",
                            capture_output=True, text=True)
         self.assert_refused(r, "v1.2.3")
         self.assert_nothing_signed()
@@ -3641,8 +3661,9 @@ class SignTests(FakeGh):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # The key's path as bash's printf %q writes it: a backslash (Windows) doubled.
         key = TEST_KEY.replace("\\", "\\\\")
-        self.assertIn(f"--key {key} --publish 1.2.3", r.stdout)
-        self.assertEqual(sorted(self.uploaded()), sorted(n + ".minisig" for n in self.files))
+        pq_key = TEST_PQ_KEY.replace("\\", "\\\\")
+        self.assertIn(f"--key {key} --pq-key {pq_key} --publish 1.2.3", r.stdout)
+        self.assertEqual(sorted(self.uploaded()), self.signatures())
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
         self.assertTrue(self.state()["releases"]["v1.2.3"]["isDraft"])
@@ -3734,45 +3755,94 @@ class SignTests(FakeGh):
         home = os.path.join(self.tmp, "home")
         os.makedirs(os.path.join(home, ".minisign"), exist_ok=True)
         shutil.copy(TEST_KEY, os.path.join(home, ".minisign", "minisign.key"))
+        shutil.copy(TEST_PQ_KEY, os.path.join(home, ".minisign", "minisign2.key"))
         self.env.update(HOME=home, USERPROFILE=home, FAKE_MINISIGN_VERSION=minisign_version)
         self.set_state(releases={"v1.2.3": self.release}, tags=self.tags, generated="",
                        **self.extra_state)
         return run_program([SIGN, "--publish", "1.2.3"], env=self.env, input="y\n",
                            capture_output=True, text=True)
 
-    def test_minisign_2_is_told_to_use_the_ed25519_key(self):
-        # #767: minisign 2 signs with a post-quantum key unless told -E.
+    def test_default_keys(self):
+        # Without --key, minisign 2 is told -E, for its Ed25519 key. The
+        # post-quantum key is always named, its default too, so that a
+        # missing one can't quietly become the Ed25519 key.
         r = self.sign_without_key("minisign 2.0.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.signing_calls()), 1)
-        self.assertIn("-E", self.signing_calls()[0])
-        self.assertNotIn("-s", self.signing_calls()[0])
+        pq, ed = self.signing_calls()
+        self.assertEqual(os.path.basename(pq[pq.index("-s") + 1]), "minisign2.key")
+        self.assertNotIn("-E", pq)
+        self.assertIn("-E", ed)
+        self.assertNotIn("-s", ed)
+        self.assertEqual(sorted(self.uploaded()), self.signatures())
 
-    def test_minisign_0_gets_no_e_flag(self):
-        # 0.x has no -E and would refuse it.
-        r = self.sign_without_key("minisign 0.12")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("-E", self.signing_calls()[0])
-
-    def test_minisign_2_with_a_key_file_gets_no_e_flag(self):
-        # With -s the key file decides the kind; step 8 refuses a
-        # post-quantum one.
-        if self.REAL_MINISIGN:
-            self.skipTest("the fake minisign's version only")
-        self.env["FAKE_MINISIGN_VERSION"] = "minisign 2.0.1"
+    def test_a_key_file_gets_no_e_flag(self):
         r = self.sign()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        call = self.signing_calls()[0]
-        self.assertNotIn("-E", call)
-        self.assertEqual(call[call.index("-s") + 1], TEST_KEY)
+        for call in self.signing_calls():
+            self.assertNotIn("-E", call)
 
     def test_old_minisign_refused(self):
-        for version in ("minisign 0.9", "something else"):
+        # minisign 0.x can't make the post-quantum signatures.
+        for version in ("minisign 0.12", "minisign 0.9", "something else"):
             with self.subTest(version=version):
                 r = self.sign_without_key(version)
                 self.assertEqual(r.returncode, 1)
-                self.assertIn("needs minisign 0.10 or newer", r.stderr)
+                self.assertIn("needs minisign 2 or newer", r.stderr)
                 self.assertEqual(self.signing_calls(), [])
+
+    def test_missing_post_quantum_key_refused(self):
+        r = run_program([SIGN, "--key", TEST_KEY, "--pq-key", os.path.join(self.tmp, "none.key"),
+                         "1.2.3"], env=self.env, input="y\n", capture_output=True, text=True)
+        self.assert_refused(r, "none.key", "--pq-key")
+        self.assertEqual(self.signing_calls(), [])
+        self.assertEqual(self.state().get("calls", []), [])
+
+    def run_with_keys(self, key, pq_key):
+        self.set_state(releases={"v1.2.3": self.release}, tags=self.tags, generated="",
+                       **self.extra_state)
+        return run_program([SIGN, "--key", key, "--pq-key", pq_key, "--publish", "1.2.3"],
+                           env=self.env, input="y\n", capture_output=True, text=True)
+
+    def test_keys_given_the_wrong_way_round_still_sign_both_kinds(self):
+        # The key file decides what minisign writes, so each kind still
+        # gets its file, checked against a key of its kind.
+        r = self.run_with_keys(TEST_PQ_KEY, TEST_KEY)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(self.uploaded()), self.signatures())
+
+    def test_one_kind_of_key_alone_refused(self):
+        for key, missing in [(TEST_KEY, ".minisig2"), (TEST_PQ_KEY, ".minisig")]:
+            with self.subTest(missing=missing):
+                r = self.run_with_keys(key, key)
+                self.assert_refused(r, f"minisign wrote no irsync", missing,
+                                    "Nothing was uploaded")
+                self.assertEqual(self.calls("release", "upload"), [])
+                self.assertEqual(self.calls("api", "-X", "PATCH"), [])
+
+    def test_keys_file_without_the_post_quantum_key_refused(self):
+        r = self.sign(keys=read_fixture(TEST_PUB))
+        self.assert_refused(r, ".minisig2 does not verify", "--pq-key")
+        self.assertEqual(self.calls("release", "upload"), [])
+
+    def test_replaces_stale_post_quantum_signatures(self):
+        self.release["assets"]["irsync.rb.minisig2"] = "stale"
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        new = self.state()["releases"]["v1.2.3"]["assets"]["irsync.rb.minisig2"]
+        self.assertIn("trusted comment: irsync v1.2.3", new.splitlines())
+
+    def test_post_quantum_signature_of_a_stray_file_refused(self):
+        self.release["assets"]["notes.txt.minisig2"] = "old"
+        r = self.sign()
+        self.assert_refused(r, "notes.txt.minisig2")
+        self.assert_nothing_signed()
+
+    def test_refuses_publish_when_a_post_quantum_signature_is_missing(self):
+        self.extra_state["drop_upload"] = ["irsync.rb.minisig2"]
+        r = self.sign()
+        self.assert_refused(r, "irsync.rb.minisig2")
+        self.assertEqual(self.calls("api", "-X", "PATCH"), [])
+        self.assertEqual(self.calls("workflow"), [])
 
     def test_wrong_key_refused(self):
         r = self.sign(keys=OTHER_PUB)
@@ -3781,8 +3851,7 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
 
     def test_any_key_in_the_keys_file_will_do(self):
-        with open(TEST_PUB) as f:
-            r = self.sign(keys=OTHER_PUB + f.read())
+        r = self.sign(keys=OTHER_PUB + TEST_KEYS)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_refuses_publish_when_tag_exists(self):
@@ -3810,7 +3879,7 @@ class SignTests(FakeGh):
                 self.assertEqual(self.minisign_calls(), [])
 
     def test_usage(self):
-        for args in [[], ["--bogus", "1.2.3"], ["1.2.3", "1.2.4"], ["--key"],
+        for args in [[], ["--bogus", "1.2.3"], ["1.2.3", "1.2.4"], ["--key"], ["--pq-key"],
                      ["--no-publish", "1.2.3"]]:
             with self.subTest(args=args):
                 r = run_program([SIGN, *args], env=self.env, capture_output=True, text=True)
@@ -3823,15 +3892,15 @@ def real_minisign():
         return None
     r = run_program([path, "-v"], capture_output=True, text=True)
     m = re.match(r"minisign (\d+)\.(\d+)", r.stdout + r.stderr)
-    # 0.10 or newer. minisign 2 signs the classic Ed25519 kind with the
-    # tests' Ed25519 key (--key), as sign-release.sh needs (#767).
-    return path if m and (0, 10) <= (int(m[1]), int(m[2])) else None
+    # minisign 2 or newer: it makes both kinds of signature
+    # (ADR-0076-minisign2-signatures).
+    return path if m and int(m[1]) >= 2 else None
 
 
 class RealMinisignSignTests(SignTests):
     """The same tests, with the real minisign doing the signing and checking.
 
-    They skip without minisign 0.10 or newer, but fail when the CI
+    They skip without minisign 2 or newer, but fail when the CI
     environment variable is set, as on GitHub, so CI can't pass without
     running them.
     """
@@ -3841,9 +3910,9 @@ class RealMinisignSignTests(SignTests):
     def setUp(self):
         if not self.REAL_MINISIGN:
             if os.environ.get("CI"):
-                self.fail("needs minisign 0.10 or newer on PATH (CI is set, so this fails "
+                self.fail("needs minisign 2 or newer on PATH (CI is set, so this fails "
                           "instead of skipping)")
-            self.skipTest("needs minisign 0.10 or newer")
+            self.skipTest("needs minisign 2 or newer")
         super().setUp()
 
 

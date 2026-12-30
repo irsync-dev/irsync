@@ -257,7 +257,7 @@ class DevSetupCheckTests(unittest.TestCase):
     def test_minisign_is_optional_and_named(self):
         r, out = self.check()
         self.assertEqual(r.returncode, 0, out)
-        self.assertRegex(out, r"missing  minisign 0\.10 or newer, to sign releases \(optional\)\n"
+        self.assertRegex(out, r"missing  minisign 2 or newer, to sign releases \(optional\)\n"
                               r" {15}(sudo apt install minisign|brew install minisign|sudo pkg install minisign)\n")
 
     def test_the_shells_of_the_tab_tests_are_optional(self):
@@ -271,12 +271,13 @@ class DevSetupCheckTests(unittest.TestCase):
         self.assertRegex(out, r"ok +fish\n")
 
     def test_old_minisign_is_reported(self):
-        r, out = self.check(minisign="echo minisign 0.9")
+        # 0.x can't make the post-quantum signatures.
+        r, out = self.check(minisign="echo minisign 0.12")
         self.assertEqual(r.returncode, 0, out)
-        self.assertRegex(out, r"missing  minisign 0\.10 or newer, have 0\.9, to sign releases \(optional\)")
+        self.assertRegex(out, r"missing  minisign 2 or newer, have 0\.12, to sign releases \(optional\)")
 
     def test_minisign_found(self):
-        for line, version in [("minisign 0.11", "0.11"), ("minisign 0.12.1", "0.12.1")]:
+        for line, version in [("minisign 2.0", "2.0"), ("minisign 2.0.1", "2.0.1")]:
             r, out = self.check(minisign=f'[ "$1" = -v ] && echo {line}')
             self.assertRegex(out, rf"ok +minisign {re.escape(version)}\n", line)
 

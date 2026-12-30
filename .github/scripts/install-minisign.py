@@ -27,7 +27,7 @@ import releaselib as rl
 # in it ({arch} is the machine's folder). Each file's minisign signature was
 # checked with the author's key
 # (RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3) when it was
-# pinned. The tests need 0.10 or newer.
+# pinned. The tests need 2 or newer.
 MINISIGN_VERSION = "2.0.1"
 RELEASES = {
     "linux": ("linux.tar.gz",
