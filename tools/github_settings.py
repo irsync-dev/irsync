@@ -48,6 +48,10 @@ def desired(maintainer_id, candidate_app_id=None):
     """repo -> settings. Rules map a rule type to its parameters (or {}).
     Without candidate_app_id, nobody can make a candidate-* branch."""
     protect = {"deletion": {}, "non_fast_forward": {}}
+    # In our forks: the branches that hold the commits Cargo.toml pins, now or
+    # in an older release (book/src/contributing/forks.md). irsync-* is the old
+    # naming.
+    pinned = ruleset("branch", ["refs/heads/irsync-*", "refs/heads/v*-irsync"], dict(protect))
     return {
         MAIN: {
             "security": dict(SECURITY_ON, dependabot_security_updates="enabled"),
@@ -115,8 +119,10 @@ def desired(maintainer_id, candidate_app_id=None):
         },
         f"{ORG}/iroh": {
             "security": dict(SECURITY_ON),
-            "rulesets": {"Pinned branches": ruleset("branch", ["refs/heads/irsync-*"],
-                                                    dict(protect))},
+            "rulesets": {"Pinned branches": pinned},
+        },
+        f"{ORG}/noq-perf": {
+            "rulesets": {"Pinned branches": pinned},
         },
         # The release jobs push to these directly, so no pull request rule.
         f"{ORG}/homebrew-tap": {

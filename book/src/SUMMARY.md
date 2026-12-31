@@ -86,5 +86,6 @@
 - [Releasing](contributing/releasing.md)
   - [Testing a release](contributing/release-testing.md)
   - [Supply chain security](contributing/supply-chain.md)
+  - [Our forks of iroh and noq](contributing/forks.md)
   - [The release signing key](contributing/release-signing-key.md)
 - [This website](contributing/website.md)
