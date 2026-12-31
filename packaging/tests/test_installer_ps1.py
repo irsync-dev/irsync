@@ -229,8 +229,11 @@ class InstallTest(unittest.TestCase):
                    IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{self.subkey}",
                    IRSYNC_INSTALLER_DOCUMENTS=str(self.docs))
         # Windows PowerShell must not inherit PowerShell 7's module path.
+        # os.environ holds the name in upper case on Windows (PSMODULEPATH),
+        # so drop it whatever its case.
         if not shell.lower().endswith("pwsh.exe"):
-            env.pop("PSModulePath", None)
+            for k in [k for k in env if k.upper() == "PSMODULEPATH"]:
+                del env[k]
         return subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                "-File", str(self.installer), *args],
                               env=env, capture_output=True, text=True)
