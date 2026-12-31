@@ -103,6 +103,15 @@ resumed. To remove only what nobody is coming back for, see
 | The daemon's key | `%APPDATA%\irsync\daemon_ed25519` |
 | The client's key | `%USERPROFILE%\.irsync\id_ed25519` |
 | The state directory | `%LOCALAPPDATA%\irsync` |
+| The daemon's service runs | `%ProgramFiles%\irsync\irsync.exe` |
+
+The daemon's Windows service, `irsync-USER`, reads your config and state
+above (see [On Windows](../how-to/run-the-daemon.md#on-windows)). Setup
+lets its account, `NT SERVICE\irsync-USER`, open those two folders, the
+daemon key's folder and each export's folder, and `irsync setup
+--daemon=no` takes that back. It writes `daemon.log` in the state
+directory, and `daemon.err` beside it for what comes before that log is
+open.
 
 irsync on Windows never looks in `.ssh` and never writes there. Its keys
 usually have no passphrase, and they do not belong beside your ssh keys. The

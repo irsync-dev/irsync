@@ -302,6 +302,20 @@ pub fn run(
         .as_deref()
         .is_some_and(|a| is_virtual(a) != as_user);
     if running && current && !reload && same_account {
+        // An export added since needs its grant (ADR-0074). The user owns
+        // these folders, so this needs no admin; icacls keeps a grant
+        // that is there already.
+        if !as_user {
+            let who = account(&name);
+            for dir in folders(paths, state) {
+                if let Err(e) = grant(&dir, &who) {
+                    eprintln!(
+                        "irsync: warning: could not let {who} use {}: {e:#}",
+                        dir.display()
+                    );
+                }
+            }
+        }
         return Ok((DaemonOutcome::Running, ServiceOutcome::WindowsService(name)));
     }
     let user = if as_user { Some(user_account()?) } else { None };

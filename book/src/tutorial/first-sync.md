@@ -311,9 +311,9 @@ can find it. Leave it running for the rest of the tutorial. To keep it running
 after you close the terminal and after a reboot, stop it with Ctrl-C and run
 `irsync setup --daemon=yes` instead; see
 [Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service).
-On Windows irsync cannot make the daemon a service yet: keep its console
-window open, and start it again after a reboot (see
-[Known limitations](../reference/limitations.md#windows)).
+On Windows the same command makes it a Windows service, after asking
+for an administrator (see
+[On Windows](../how-to/run-the-daemon.md#on-windows)).
 
 ### 5. Name the server on the client
 

@@ -115,6 +115,9 @@ class PickTest(unittest.TestCase):
         r = self.run_install(["v0.2.1"], "-Client", "no", "-Yes")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.rstrip().endswith(" -Client no -Yes"), r.stdout)
+        r = self.run_install(["v0.2.1"], "-Daemon", "yes", "-NoService")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.rstrip().endswith(" -Daemon yes -NoService"), r.stdout)
 
     def test_a_bad_client_value_is_refused(self):
         r = self.run_install(["v0.2.1"], "-Client", "maybe")

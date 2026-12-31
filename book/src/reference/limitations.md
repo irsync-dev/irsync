@@ -133,9 +133,10 @@ macOS in both directions. What is different there:
   Exports, grants and clients still apply from the next connection, as on
   Unix. Ctrl-C, Ctrl-Break and closing the daemon's console window stop it
   cleanly.
-- **No service.** The daemon runs, but you start it yourself with
-  `irsync daemon` and keep its console open; nothing starts it when
-  Windows starts. `irsync setup --daemon=yes` is refused.
+- **The daemon's service needs an administrator** to set it up, change
+  it, remove it, and to stop or start it. Over ssh, setup cannot ask for
+  one: run it as an administrator there. The web admin panel cannot be
+  set up on Windows.
 - **Symlinks need the right to make them:** Developer Mode, an elevated
   process, or the privilege to create symbolic links. Without it, each
   symlink fails by itself and the rest of the sync goes on.

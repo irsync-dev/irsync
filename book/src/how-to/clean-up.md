@@ -106,8 +106,12 @@ It removes `irsync.exe` and `fileset.exe` from
 `%LOCALAPPDATA%\Programs\irsync`, the HTML manual pages in its `doc`
 folder, the tab completion in its `shell` folder, both folders once they
 are empty, that folder from your user `PATH`, and the line it added to
-your PowerShell profiles, as on Linux and macOS. There is no daemon service to stop on Windows, so it does not run
-`irsync setup` first. It leaves your config and the daemon's key
+your PowerShell profiles, as on Linux and macOS. First it runs
+`irsync setup --client=no --daemon=no`, which removes the daemon's
+Windows service, its firewall rule and what it was allowed to open; that
+asks for an administrator when there is a service. The copy in
+`%ProgramFiles%\irsync` stays, since another user's service may run it:
+delete that folder as an administrator once no irsync service is left. It leaves your config and the daemon's key
 (`%APPDATA%\irsync`), the client's key (`%USERPROFILE%\.irsync`) and your
 state (`%LOCALAPPDATA%\irsync`), and says so. Delete those by hand when you
 want them gone. If you installed with winget, `winget uninstall` removes

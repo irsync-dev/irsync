@@ -591,9 +591,10 @@ restarted on this one. A flag still adds a role or takes one away:
 stops the web admin panel and removes its service, the `panel` client, the
 web admin panel's key and password, and the certificate irsync made for it;
 while the web admin panel stays, `--daemon=no` is refused. On Windows
-`--daemon=yes` is refused: the daemon runs there, but you start it
-yourself with `irsync daemon`, as irsync cannot set it up as a service
-yet.
+the daemon becomes a Windows service, which needs an administrator: without
+admin rights, setup asks Windows, which shows its usual prompt (see
+[On Windows](../how-to/run-the-daemon.md#on-windows)). The web admin panel
+cannot be set up there yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
@@ -610,6 +611,7 @@ a passphrase.
 | `--reset-panel-password` | Forget the web admin panel's password. A running web admin panel is restarted and prints a new one-time code; the panel then asks for a new password. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
 | `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin panel. |
+| `--service-account=virtual\|user` | Windows: who the daemon's service runs as. `virtual`, the default, is an account of its own that needs no password; `user` is your own account, and setup asks for your password. Without it, a service keeps the account it has. |
 
 ### irsync update
 
