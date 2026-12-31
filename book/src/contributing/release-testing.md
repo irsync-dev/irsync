@@ -20,8 +20,8 @@ The examples use the version `1.2.3`. Use yours, without the `v`.
   on x86_64 and arm64 where you can. A FreeBSD machine helps if the
   release carries a FreeBSD tarball.
 - A second machine you can reach with ssh, for a real sync.
-- [minisign](https://jedisct1.github.io/minisign/), to check the
-  signatures.
+- [minisign](https://jedisct1.github.io/minisign/) 2 or newer, to check
+  both kinds of signature (`minisign -v` says which version you have).
 
 Use machines you can wipe. The draft is installed without a signature
 check, and the packages change the system's package sources.
@@ -44,8 +44,8 @@ It should be a draft, and a pre-release exactly when the version has
 (`irsync-installer.sh`, `irsync-installer.ps1`), a tarball for each
 Linux and Mac target, a zip for each Windows target, a `.sha256` file for
 each tarball and zip, `irsync.rb`, `dist-manifest.json`, `sha256.sum`
-and `source.tar.gz` with its `.sha256`. There are no `.minisig` files
-yet. Read the notes on the draft's page, too.
+and `source.tar.gz` with its `.sha256`. There are no `.minisig` or
+`.minisig2` files yet. Read the notes on the draft's page, too.
 
 ### 2. Install the draft on Linux and macOS
 
@@ -142,11 +142,17 @@ irsync on it for step 9.
 
 Sign without `--publish`, as in step 8 of
 [Cutting a release](releasing.md#cutting-a-release). The release stays a
-draft. Download a few files with their signatures and check them the way
-users will, as in [Verify a download](../how-to/verify-a-download.md):
+draft. Every file now has two signatures: `FILE.minisig` (Ed25519) and
+`FILE.minisig2` (post-quantum). Download a few files with both and check
+each kind the way users will, as in
+[Verify a download](../how-to/verify-a-download.md):
 
 ```sh
 gh release download v1.2.3 --repo irsync-dev/irsync --pattern 'irsync-x86_64-unknown-linux-musl.tar.xz*' --pattern 'irsync-installer.sh*'
+# post-quantum: minisign takes the .minisig2 for this key
+minisign -Vm irsync-x86_64-unknown-linux-musl.tar.xz -P U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2
+minisign -Vm irsync-installer.sh -P U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2
+# Ed25519: the .minisig
 minisign -Vm irsync-x86_64-unknown-linux-musl.tar.xz -P RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
 minisign -Vm irsync-installer.sh -P RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
 gh attestation verify irsync-x86_64-unknown-linux-musl.tar.xz \
@@ -155,7 +161,16 @@ gh attestation verify irsync-x86_64-unknown-linux-musl.tar.xz \
 ```
 
 Each `minisign` should print `Trusted comment: irsync v1.2.3`, with this
-version. `sign-release.sh` already checked every signature; this checks
+version. Then check the post-quantum one with the draft's own irsync, on a
+machine that still has it from step 2:
+
+```sh
+irsync verify-signature --trusted-comment "irsync v1.2.3" \
+  --signature irsync-x86_64-unknown-linux-musl.tar.xz.minisig2 \
+  irsync-x86_64-unknown-linux-musl.tar.xz
+```
+
+It should exit 0. `sign-release.sh` already checked every signature; this checks
 them from a user's side.
 
 Then publish, with `--publish`.
@@ -174,19 +189,24 @@ gh release view v1.2.3 --json isDraft,isPrerelease,tagName
 ```
 
 The release is no longer a draft, the tag `v1.2.3` exists, and every file
-has its `.minisig`. Once the notes step has run, the notes end with
+has its `.minisig` and `.minisig2`. Once the notes step has run, the notes end with
 `## What's changed`.
 
 Install with the normal script, with the flag of the release's channel:
 none for a stable release, `--beta` for a beta, `--alpha` for an alpha.
-On a Mac, install minisign first, so the signature is checked:
+Install minisign 2 first, so the script checks the post-quantum signature
+(on a Mac it would otherwise check none):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta
 ```
 
-It should print `good signature on irsync-installer.sh`, with the trusted
-comment `irsync v1.2.3`, and install `1.2.3`. A channel below the
+It should print `good post-quantum signature on irsync-installer.sh
+(checked with minisign)`, with the trusted comment `irsync v1.2.3`, and
+install `1.2.3`. Run it once more on a Linux machine that has neither
+minisign nor irsync: it checks the Ed25519 signature with OpenSSL, prints
+`good signature on irsync-installer.sh (checked with openssl)`, and adds
+that this release also has a post-quantum signature. A channel below the
 release's must not pick it up: after an alpha, the script with `--beta`
 still installs the last beta. Until the first stable release, the script
 without a flag should say there is no stable release yet. Do the same with
