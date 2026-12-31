@@ -162,8 +162,8 @@ cpu-time = "1"
 noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
-# iroh 1.7.0 plus three fixes, from irsync-dev's fork (branch
-# 1303-shared-port). iroh dropped a packet whenever tokio's
+# iroh 1.7.0 plus three fixes in four commits, from irsync-dev's fork
+# (branch v1.7.0-irsync). iroh dropped a packet whenever tokio's
 # cooperative budget made the socket look full, and QUIC counted it lost.
 # On a busy one-CPU daemon that was one packet in eight it sent, which kept
 # its congestion window tiny (#1111). And it kept sending on a socket whose
