@@ -149,13 +149,32 @@ class SignatureTest(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         self.test_key = (FIXTURES / "test.pub").read_text().splitlines()[1]
+        self.test_pq_key = (FIXTURES / "test-pq.pub").read_text().splitlines()[1]
 
-    def add_minisign(self):
+    def add_minisign(self, version=None):
+        """The real minisign, which must be 2 or newer. With `version`, it
+        says it is that version, as a minisign 0.x would: it then checks
+        only the Ed25519 signature."""
         real = shutil.which("minisign")
         if real is None:
             if os.environ.get("CI"):
                 self.fail("minisign is not installed, and CI is set")
             self.skipTest("minisign is not installed")
+        out = subprocess.run([real, "-v"], capture_output=True, text=True).stdout
+        if not re.match(r"minisign ([2-9]|\d\d)", out):
+            self.fail(f"these tests need minisign 2 or newer, not {out.strip()!r}")
+        if version is not None:
+            real = os.path.realpath(real)
+            if WINDOWS:
+                (self.bin / "minisign.cmd").write_text(
+                    f'@echo off\r\nif "%1"=="-v" (echo minisign {version}& exit /b 0)\r\n'
+                    f'"{real}" %*\r\nexit /b %errorlevel%\r\n')
+            else:
+                stub = self.bin / "minisign"
+                stub.write_text(f'#!/bin/sh\nif [ "$1" = -v ]; then echo "minisign {version}"; '
+                                f'exit 0; fi\nexec "{real}" "$@"\n')
+                stub.chmod(0o755)
+            return
         name = "minisign.exe" if WINDOWS else "minisign"
         # Contents only: on Windows the read-only flag would block the clean-up.
         shutil.copyfile(os.path.realpath(real), self.bin / name)
@@ -181,23 +200,26 @@ class SignatureTest(unittest.TestCase):
             stub.write_text("#!/bin/sh\n" + "\n".join(body) + "\n")
             stub.chmod(0o755)
 
-    def download_dir(self, sig, installer):
+    def download_dir(self, sig, sig2, installer):
         d = self.tmp / "dl"
         d.mkdir(exist_ok=True)
         text = installer if installer is not None else (FIXTURES / "irsync-installer.ps1").read_text()
         (d / "irsync-installer.ps1").write_text(text, newline="\n")
-        if sig is not None:
-            shutil.copy(FIXTURES / sig, d / "irsync-installer.ps1.minisig")
+        for name, ext in ((sig, ".minisig"), (sig2, ".minisig2")):
+            if name is not None:
+                shutil.copy(FIXTURES / name, d / f"irsync-installer.ps1{ext}")
         return d
 
-    def run_install(self, *args, tag="v9.9.9", sig="irsync-installer.ps1.minisig", keys=None,
+    def run_install(self, *args, tag="v9.9.9", sig="irsync-installer.ps1.minisig",
+                    sig2="irsync-installer.ps1.minisig2", keys=None, pq_keys=None,
                     installer=None):
         releases = self.tmp / "releases.json"
         releases.write_text(json.dumps([{"tag_name": tag, "draft": False}]))
         env = base_env(str(self.bin))
         env.update(IRSYNC_INSTALL_RELEASES_FILE=str(releases),
-                   IRSYNC_INSTALL_DOWNLOAD_DIR=str(self.download_dir(sig, installer)),
-                   IRSYNC_INSTALL_PUBLIC_KEYS=keys or self.test_key)
+                   IRSYNC_INSTALL_DOWNLOAD_DIR=str(self.download_dir(sig, sig2, installer)),
+                   IRSYNC_INSTALL_PUBLIC_KEYS=keys or self.test_key,
+                   IRSYNC_INSTALL_PQ_PUBLIC_KEYS=pq_keys or self.test_pq_key)
         return run_pwsh(args, env)
 
     def assert_ran(self, r):
@@ -217,11 +239,13 @@ class SignatureTest(unittest.TestCase):
         # irsync up to v0.1.0-beta.11 stops with an error, and v0.1.0-beta.12
         # gives up when it meets one first (ADR-0076-minisign2-signatures,
         # decision 4).
-        wanted = [l for l in lines if l.startswith("RW")]
-        self.assertTrue(any(l.startswith("U0") for l in lines), "no post-quantum key")
-        m = re.search(r"^\s*\$keys = '([^']*)'", SCRIPT.read_text(), re.MULTILINE)
-        self.assertIsNotNone(m, "no $keys = in install.ps1")
-        self.assertEqual(m.group(1).split(), wanted)
+        # The post-quantum keys ("U0") are a list of their own.
+        for name, prefix in (("keys", "RW"), ("pqKeys", "U0")):
+            wanted = [l for l in lines if l.startswith(prefix)]
+            self.assertTrue(wanted, f"no {prefix} key in release-keys.pub")
+            m = re.search(rf"^\s*\${name} = '([^']*)'", SCRIPT.read_text(), re.MULTILINE)
+            self.assertIsNotNone(m, f"no ${name} = in install.ps1")
+            self.assertEqual(m.group(1).split(), wanted)
 
     def test_ascii_only(self):
         # Windows PowerShell 5.1 reads a file without a byte order mark in the
@@ -229,11 +253,89 @@ class SignatureTest(unittest.TestCase):
         self.assertTrue(SCRIPT.read_bytes().isascii())
 
     def test_good_signature_with_minisign(self):
+        # minisign 2 checks the post-quantum signature of a release from
+        # v0.1.0-beta.13 on, and only that one.
         self.add_minisign()
-        r = self.run_install()
+        r = self.run_install(sig=None)
+        self.assert_ran(r)
+        self.assertIn("good post-quantum signature on irsync-installer.ps1 (checked with "
+                      "minisign), trusted comment: irsync v9.9.9", r.stderr)
+        self.assertNotIn("also has a post-quantum signature", r.stderr)
+
+    def test_good_signature_with_minisign_0(self):
+        self.add_minisign(version="0.12")
+        r = self.run_install(sig2=None)
         self.assert_ran(r)
         self.assertIn("good signature on irsync-installer.ps1 (checked with minisign), "
                       "trusted comment: irsync v9.9.9", r.stderr)
+        self.assertIn("this release also has a post-quantum signature; install minisign 2 "
+                      "or a newer irsync to check that one instead", r.stderr)
+
+    def test_missing_post_quantum_signature_fails(self):
+        # A good .minisig is no stand-in for a missing .minisig2.
+        self.add_minisign()
+        r = self.run_install(sig2=None)
+        self.assert_stopped(r, "missing signature: could not download "
+                               f"{BASE}/v9.9.9/irsync-installer.ps1.minisig2")
+
+    def test_ed25519_signature_as_post_quantum_fails(self):
+        self.add_minisign()
+        self.assert_stopped(self.run_install(sig2="irsync-installer.ps1.minisig"),
+                            "does not match")
+
+    def test_post_quantum_signature_by_another_key_fails(self):
+        self.add_minisign()
+        r = self.run_install(pq_keys="U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2")
+        self.assert_stopped(r, "does not match")
+
+    def test_post_quantum_wrong_tag_comment_fails(self):
+        self.add_minisign()
+        r = self.run_install(sig2="irsync-installer.ps1.v9.9.8.minisig2")
+        self.assert_stopped(r, "does not match")
+
+    def test_older_release_checks_the_ed25519_signature(self):
+        self.add_minisign()
+        tag = "v0.1.0-beta.12"
+        r = self.run_install("-Beta", tag=tag, sig="irsync-installer.ps1.v0.1.0-beta.12.minisig",
+                             sig2=None)
+        self.assert_ran(r)
+        self.assertIn("good signature on irsync-installer.ps1 (checked with minisign), "
+                      f"trusted comment: irsync {tag}", r.stderr)
+        self.assertNotIn("also has a post-quantum signature", r.stderr)
+
+    def test_which_releases_have_a_post_quantum_signature(self):
+        log = self.tmp / "irsync.log"
+        self.add_irsync("minisign signature, FILE.minisig2", 0, 0, log)
+        for tag, ext in [("v0.1.0-beta.8", ".minisig"), ("v0.1.0-beta.10", ".minisig"),
+                         ("v0.1.0-beta.12", ".minisig"), ("v0.1.0-beta.13", ".minisig2"),
+                         ("v0.1.0-beta.20", ".minisig2"), ("v0.1.0-beta.100", ".minisig2"),
+                         ("v0.1.0", ".minisig2"), ("v1.0.0", ".minisig2")]:
+            with self.subTest(tag=tag):
+                r = self.run_install("-Alpha", tag=tag)
+                self.assert_ran(r)
+                call = log.read_text()
+                self.assertRegex(call, rf"--signature \S+installer\.ps1{re.escape(ext)}\b")
+                self.assertNotRegex(call, rf"installer\.ps1{re.escape(ext)}2")
+                key = self.test_pq_key if ext == ".minisig2" else self.test_key
+                self.assertEqual(re.findall(r"--public-key (\S+)", call), [key])
+
+    def test_minisign_2_comes_before_an_older_irsync(self):
+        self.add_minisign()
+        self.add_irsync("check a minisign signature", 0, 99)
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("good post-quantum signature on irsync-installer.ps1 (checked with minisign)",
+                      r.stderr)
+
+    def test_good_post_quantum_signature_with_irsync(self):
+        log = self.tmp / "irsync.log"
+        self.add_irsync("minisign signature, FILE.minisig2", 0, 0, log)
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("good post-quantum signature on irsync-installer.ps1 (checked with irsync), "
+                      "trusted comment: irsync v9.9.9", r.stderr)
+        call = log.read_text()
+        self.assertEqual(re.findall(r"--public-key (\S+)", call), [self.test_pq_key])
 
     def test_flags_reach_the_installer(self):
         self.add_minisign()
@@ -248,13 +350,17 @@ class SignatureTest(unittest.TestCase):
         self.assert_ran(r)
         self.assertIn("good signature on irsync-installer.ps1 (checked with irsync), "
                       "trusted comment: irsync v9.9.9", r.stderr)
+        # This irsync does not name .minisig2 in its help: it gets the
+        # Ed25519 signature and keys alone, never a post-quantum key.
+        self.assertIn("also has a post-quantum signature", r.stderr)
         call = log.read_text()
         self.assertIn(f"--public-key {self.test_key}", call)
+        self.assertNotIn(self.test_pq_key, call)
         self.assertIn("irsync v9.9.9", call)
         self.assertIn("--signature", call)
 
     def test_bad_signature_fails(self):
-        self.add_minisign()
+        self.add_minisign(version="0.12")
         other = "RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ"
         self.assert_stopped(self.run_install(keys=other), "does not match")
 
@@ -274,17 +380,17 @@ class SignatureTest(unittest.TestCase):
         self.assertNotIn("does not match", r.stderr)
 
     def test_missing_signature_fails(self):
-        self.add_minisign()
+        self.add_minisign(version="0.12")
         r = self.run_install(sig=None)
         self.assert_stopped(r, "missing signature")
         self.assertIn("irsync-installer.ps1.minisig", r.stderr)
 
     def test_wrong_tag_comment_fails(self):
-        self.add_minisign()
+        self.add_minisign(version="0.12")
         self.assert_stopped(self.run_install(sig="irsync-installer.ps1.v9.9.8.minisig"), "does not match")
 
     def test_legacy_signature_fails(self):
-        self.add_minisign()
+        self.add_minisign(version="0.12")
         self.assert_stopped(self.run_install(sig="irsync-installer.ps1.legacy.minisig"), "does not match")
 
     def test_old_irsync_on_path_falls_through(self):

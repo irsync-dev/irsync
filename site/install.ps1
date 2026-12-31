@@ -25,9 +25,10 @@
 # For tests only: IRSYNC_INSTALL_RELEASES_FILE reads the releases JSON from a
 # file instead of GitHub, IRSYNC_INSTALL_DRY_RUN=1 prints what would be
 # installed instead of downloading it, IRSYNC_INSTALL_DOWNLOAD_DIR reads
-# irsync-installer.ps1 and irsync-installer.ps1.minisig from that directory
-# instead of downloading them, and IRSYNC_INSTALL_PUBLIC_KEYS (one key per
-# line) replaces the built-in public keys.
+# irsync-installer.ps1 and its signatures (.minisig, .minisig2) from that
+# directory instead of downloading them, and IRSYNC_INSTALL_PUBLIC_KEYS and
+# IRSYNC_INSTALL_PQ_PUBLIC_KEYS (one key per line) replace the built-in
+# Ed25519 and post-quantum public keys.
 [CmdletBinding()]
 param(
     [switch]$Beta,
@@ -145,8 +146,11 @@ function Install-IrsyncRelease {
     # lines of packaging/signing/release-keys.pub. A test keeps the two in
     # sync.
     $keys = 'RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ'
+    $pqKeys = 'U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2'
     if ($env:IRSYNC_INSTALL_PUBLIC_KEYS) { $keys = $env:IRSYNC_INSTALL_PUBLIC_KEYS }
+    if ($env:IRSYNC_INSTALL_PQ_PUBLIC_KEYS) { $pqKeys = $env:IRSYNC_INSTALL_PQ_PUBLIC_KEYS }
     $keys = @($keys -split '\s+' | Where-Object { $_ })
+    $pqKeys = @($pqKeys -split '\s+' | Where-Object { $_ })
 
     # rank: alpha 0 < beta 1 < stable 2
     $channel = 2
@@ -231,12 +235,34 @@ function Install-IrsyncRelease {
         Die "$tag has no Windows build; Windows builds start with the release after v0.1.0-beta.7. Releases are listed at $page"
     }
 
-    # Which tool checks the signature: irsync if it has verify-signature
-    # (older ones do not), else minisign, else none.
+    # Every release from v0.1.0-beta.13 on also has a post-quantum signature,
+    # .minisig2. The ones before it, by name: no arithmetic to get wrong.
+    $pqRelease = -not ($tag -match '^v0\.1\.0-alpha\.' -or $tag -match '^v0\.1\.0-beta\.([1-9]|1[0-2])$')
+
+    # Which tool checks the signature. First one that knows the post-quantum
+    # kind: an irsync whose verify-signature names .minisig2, or minisign 2.
+    # Then irsync if it has verify-signature (older ones do not), minisign
+    # 0.x, else none.
     $verifier = 'none'
+    $pqTool = $false
     $irsync = Get-Command irsync -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $minisign = Get-Command minisign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($irsync -and ((& $irsync.Source verify-signature --help 2>&1 | Out-String) -match 'minisign')) {
+    $irsyncHelp = ''
+    if ($irsync) { $irsyncHelp = & $irsync.Source verify-signature --help 2>&1 | Out-String }
+    $minisignMajor = -1
+    if ($minisign) {
+        # "minisign 2.0.1", or "minisign 0.11"
+        $minisignMajor = 0
+        $v = & $minisign.Source -v 2>$null | Select-Object -First 1
+        if ("$v" -match '^minisign ([0-9]+)\.') { $minisignMajor = [int]$Matches[1] }
+    }
+    if ($irsyncHelp -match '\.minisig2') {
+        $verifier = 'irsync'
+        $pqTool = $true
+    } elseif ($minisignMajor -ge 2) {
+        $verifier = 'minisign'
+        $pqTool = $true
+    } elseif ($irsyncHelp -match 'minisign') {
         $verifier = 'irsync'
     } elseif ($minisign) {
         $verifier = 'minisign'
@@ -257,23 +283,36 @@ function Install-IrsyncRelease {
                 [IO.File]::WriteAllBytes($file, (Get-IrsyncHttps $u))
             }
         }
+        # A tool that knows the post-quantum kind checks only the .minisig2 of
+        # a release that has one, against only the post-quantum keys: a good
+        # .minisig is no stand-in for it (ADR-0076-minisign2-signatures, "The
+        # rule every checker follows"). Everything else checks the .minisig.
+        if ($pqTool -and $pqRelease) {
+            $ext = '.minisig2'
+            $checkKeys = $pqKeys
+            $kind = 'post-quantum signature'
+        } else {
+            $ext = '.minisig'
+            $checkKeys = $keys
+            $kind = 'signature'
+        }
         $installer = Join-Path $tmp 'irsync-installer.ps1'
-        $sig = "$installer.minisig"
+        $sig = "$installer$ext"
         try { Get-Release $url $installer } catch { Die "could not download $url" }
 
         $bad = "the signature of $url does not match: not running it. Please report this at https://github.com/irsync-dev/irsync/blob/main/SECURITY.md"
         if ($verifier -ne 'none') {
-            try { Get-Release "$url.minisig" $sig } catch { Die "missing signature: could not download $url.minisig" }
+            try { Get-Release "$url$ext" $sig } catch { Die "missing signature: could not download $url$ext" }
             if ($verifier -eq 'irsync') {
                 $a = @('verify-signature')
-                foreach ($k in $keys) { $a += @('--public-key', $k) }
+                foreach ($k in $checkKeys) { $a += @('--public-key', $k) }
                 $a += @('--trusted-comment', "irsync $tag", '--signature', $sig, $installer)
                 # irsync's own message, if any, stays on stderr.
                 & $irsync.Source @a | Out-Null
                 $status = $LASTEXITCODE
             } else {
                 $status = 1
-                foreach ($k in $keys) {
+                foreach ($k in $checkKeys) {
                     # -H: only a prehashed signature passes. Not -q: it hides the comment.
                     $out = & $minisign.Source -V -H -P $k -x $sig -m $installer 2>$null
                     if ($LASTEXITCODE -eq 0) {
@@ -288,7 +327,10 @@ function Install-IrsyncRelease {
                 Die "irsync could not check the signature (see above); install minisign, or update irsync, and run again"
             }
             if ($status -ne 0) { Die $bad }
-            Say "good signature on irsync-installer.ps1 (checked with $verifier), trusted comment: irsync $tag"
+            Say "good $kind on irsync-installer.ps1 (checked with $verifier), trusted comment: irsync $tag"
+            if ($pqRelease -and -not $pqTool) {
+                Say "this release also has a post-quantum signature; install minisign 2 or a newer irsync to check that one instead"
+            }
         }
         $text = [IO.File]::ReadAllText($installer)
     } finally {
