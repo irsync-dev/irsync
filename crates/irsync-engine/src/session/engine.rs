@@ -430,6 +430,9 @@ pub(super) struct Ctx {
     pub rerequests: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// The session root: listing paths are relative to it.
     pub root: PathBuf,
+    /// Whether `root` is the top of a volume, where the system keeps names
+    /// for itself (see [`volume_top_of`]).
+    pub volume_top: bool,
     /// The root the index was opened for (`root` = `base` + `scope.prefix`).
     /// The hashers, `Sender` and `FileWriter` work on `base` + index keys.
     pub base: PathBuf,
@@ -458,7 +461,36 @@ pub(super) struct Ctx {
     pub bus: super::EventBus,
 }
 
+/// Whether the session root `root` is the top of a volume, judged as the
+/// walk judges it (`scan::run_walk`): on the root as written, before a
+/// link or a `subst` drive is resolved. Never on Unix.
+pub(super) fn volume_top_of(root: &Path) -> bool {
+    match crate::platform::native_path(root) {
+        Ok(native) => crate::platform::is_volume_top(&native),
+        Err(_) => crate::platform::is_volume_top(root),
+    }
+}
+
+/// Whether `local`, a path below a session root that is the top of a
+/// volume or not (`volume_top`), is or lies below a name the system keeps
+/// there for itself (Windows: `System Volume Information`,
+/// `$RECYCLE.BIN`). The walk leaves these out, so a path the peer names
+/// must be left out too: never written, read or sent.
+pub(super) fn system_keeps(volume_top: bool, local: &RelPath) -> bool {
+    volume_top
+        && local
+            .components()
+            .next()
+            .is_some_and(crate::platform::is_builtin_exclude)
+}
+
 impl Ctx {
+    /// Whether the system keeps the listing path `rel` for itself at this
+    /// side's root (see [`system_keeps`]).
+    pub fn system_keeps(&self, rel: &RelPath) -> bool {
+        system_keeps(self.volume_top, self.local(rel))
+    }
+
     /// A phase of this side's role, under the current span.
     pub fn phase(&self, kind: PhaseKind) -> Phase {
         phase(
@@ -927,6 +959,7 @@ pub(super) async fn run_client_inner(
         #[cfg(feature = "test-hooks")]
         rerequests: local.hooks.rerequests.clone(),
         base: local.root.clone(),
+        volume_top: volume_top_of(&local.root),
         root: local.root,
         scope: IndexScope::new(index, RelPath::root()),
         hasher,
@@ -1660,6 +1693,7 @@ fn daemon_ctx(
         fault: shared.fault.clone(),
         #[cfg(feature = "test-hooks")]
         rerequests: Some(shared.rerequests.clone()),
+        volume_top: volume_top_of(&root),
         root,
         base: export_root,
         scope: IndexScope::new(index, rel),
@@ -2480,6 +2514,7 @@ pub(super) async fn test_ctx_with(
         #[cfg(feature = "test-hooks")]
         rerequests: None,
         root: root.path().to_path_buf(),
+        volume_top: false,
         base: root.path().to_path_buf(),
         scope: IndexScope::new(index, RelPath::root()),
         hasher,

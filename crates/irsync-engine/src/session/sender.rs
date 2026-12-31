@@ -2107,12 +2107,14 @@ fn admits(ctx: &Ctx, path: &RelPath) -> bool {
     if ctx.single.as_ref().is_some_and(|s| *path != s.wire) {
         return false;
     }
-    walk_admits(&ctx.root, ctx.local(path), &ctx.filters)
+    walk_admits(&ctx.root, ctx.local(path), &ctx.filters, ctx.volume_top)
 }
 
 /// Whether the walk (from `root`, with `filters`) would list `path` as a
 /// regular file: no component is a symlink or excluded, the file is regular
-/// and is not one of irsync's own temporary files.
+/// and is not one of irsync's own temporary files, nor below a name the
+/// system keeps for itself when `root` is the top of a volume
+/// (`volume_top`, see `engine::system_keeps`).
 ///
 /// `path` comes from the receiver. It is never made into a path of this
 /// system: `root` is opened by name (a link in it is followed: a name this
@@ -2130,9 +2132,12 @@ fn admits(ctx: &Ctx, path: &RelPath) -> bool {
 /// that followed failed ("Permission denied"). Either way the file is not
 /// sent and the session goes on; only the message differs. The walk could
 /// never have listed such a path.
-fn walk_admits(root: &Path, path: &RelPath, filters: &FilterSet) -> bool {
+fn walk_admits(root: &Path, path: &RelPath, filters: &FilterSet, volume_top: bool) -> bool {
     use crate::platform::{Dir, Kind as FsKind};
-    if path.as_bytes().is_empty() || is_own_temp(path) {
+    if path.as_bytes().is_empty()
+        || is_own_temp(path)
+        || super::engine::system_keeps(volume_top, path)
+    {
         return false;
     }
     let comps: Vec<&[u8]> = path.components().collect();
@@ -3288,7 +3293,8 @@ mod tests {
             Rule::from_parts(false, b"ex/"),
             Rule::from_parts(false, b"*.skip"),
         ]);
-        let admits = |p: &str| walk_admits(r, &RelPath::new(p.as_bytes()).unwrap(), &filters);
+        let admits =
+            |p: &str| walk_admits(r, &RelPath::new(p.as_bytes()).unwrap(), &filters, false);
         for yes in ["f", "d/f", "d/sub/f"] {
             assert!(admits(yes), "{yes}");
         }
@@ -3315,8 +3321,43 @@ mod tests {
         assert!(!walk_admits(
             &gone,
             &RelPath::new(b"f").unwrap(),
-            &FilterSet::default()
+            &FilterSet::default(),
+            false
         ));
+    }
+
+    /// At the top of a volume the walk lists nothing of the names the
+    /// system keeps there, so a path the receiver names in or below one is
+    /// not admitted, in any case of its letters; below the top, and where
+    /// the root is a folder, the names are ordinary.
+    #[cfg(windows)]
+    #[test]
+    fn the_walk_admits_nothing_the_system_keeps_at_a_volume_top() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        for d in [
+            "$RECYCLE.BIN",
+            "$RECYCLE.BIN/sub",
+            "System Volume Information",
+            "d/$RECYCLE.BIN",
+        ] {
+            std::fs::create_dir_all(r.join(d)).unwrap();
+            std::fs::write(r.join(d).join("f"), b"f").unwrap();
+        }
+        let filters = FilterSet::default();
+        let admits =
+            |p: &str, top| walk_admits(r, &RelPath::new(p.as_bytes()).unwrap(), &filters, top);
+        for kept in [
+            "$RECYCLE.BIN/f",
+            "$Recycle.Bin/f",
+            "$RECYCLE.BIN/sub/f",
+            "System Volume Information/f",
+            "system volume information/f",
+        ] {
+            assert!(!admits(kept, true), "{kept}");
+            assert!(admits(kept, false), "{kept} in a folder");
+        }
+        assert!(admits("d/$RECYCLE.BIN/f", true));
     }
 
     /// On Windows a single component a receiver names can hold `\` and
@@ -3336,7 +3377,8 @@ mod tests {
             outside.path().file_name().unwrap().to_string_lossy()
         );
         let filters = FilterSet::default();
-        let admits = |p: &[u8]| walk_admits(root.path(), &RelPath::new(p).unwrap(), &filters);
+        let admits =
+            |p: &[u8]| walk_admits(root.path(), &RelPath::new(p).unwrap(), &filters, false);
         assert!(!admits(b"missing"));
         for p in [
             out_file.to_string_lossy().into_owned(),
@@ -3376,7 +3418,8 @@ mod tests {
         }
         let root = tempfile::tempdir().unwrap();
         let filters = FilterSet::default();
-        let admits = |p: &[u8]| walk_admits(root.path(), &RelPath::new(p).unwrap(), &filters);
+        let admits =
+            |p: &[u8]| walk_admits(root.path(), &RelPath::new(p).unwrap(), &filters, false);
         assert_eq!(admits(share.as_bytes()), admits(b"missing"));
         assert!(!admits(share.as_bytes()));
         let (mut s, _t) = role().await;

@@ -713,6 +713,70 @@ async fn roots() {
     }
 }
 
+/// A source that is not the top of a volume can hold the two names the
+/// system keeps there (a copy of a Windows drive does). Pulled to the top
+/// of a drive (a `subst` of a temporary directory), they are left out:
+/// nothing is written into the ones there, on the first run or the next,
+/// and the rest of the tree arrives without an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_drive_top_takes_no_system_folder_from_the_peer() {
+    let h = Harness::new().await;
+    let kept = ["System Volume Information", "$RECYCLE.BIN", "$Recycle.Bin"];
+    let backing = tempfile::tempdir().unwrap();
+    for d in &kept[..2] {
+        fs::create_dir(backing.path().join(d)).unwrap();
+        fs::write(backing.path().join(d).join("inside"), b"system").unwrap();
+    }
+    // The export is a folder, so its walk lists them like any other name.
+    for d in &kept[..2] {
+        fs::create_dir_all(h.export.path().join(d).join("sub")).unwrap();
+        fs::write(h.export.path().join(d).join("new"), b"peer").unwrap();
+        fs::write(h.export.path().join(d).join("inside"), b"peer").unwrap();
+        fs::write(h.export.path().join(d).join("sub").join("f"), b"peer").unwrap();
+    }
+    // Below the top the names are ordinary.
+    fs::create_dir_all(h.export.path().join("d").join("$RECYCLE.BIN")).unwrap();
+    fs::write(
+        h.export.path().join("d").join("$RECYCLE.BIN").join("f"),
+        b"f",
+    )
+    .unwrap();
+    fs::write(h.export.path().join("top"), b"top").unwrap();
+    let Some(drive) = common::subst_of(backing.path()) else {
+        eprintln!("skipping: no free drive letter takes a subst");
+        return;
+    };
+    let top = std::path::PathBuf::from(format!(r"{}:\", drive.0));
+    for run in 1..=2 {
+        let local = Harness::side_for(&top, h.client_state.path());
+        let out = within60(h.run_side(&opts(&["--delete"]), Flow::Pull, local))
+            .await
+            .expect("pull to a drive top");
+        assert!(out.errors.is_empty(), "run {run}: {:?}", out.errors);
+        assert!(out.deleted.is_empty(), "run {run}: {:?}", out.deleted);
+        assert_eq!(
+            names(backing.path()),
+            ["$RECYCLE.BIN", "System Volume Information", "d", "top"],
+            "run {run}"
+        );
+        for d in &kept[..2] {
+            assert_eq!(names(&backing.path().join(d)), ["inside"], "run {run}: {d}");
+            assert_eq!(
+                fs::read(backing.path().join(d).join("inside")).unwrap(),
+                b"system",
+                "run {run}: {d}"
+            );
+        }
+        assert_eq!(
+            fs::read(backing.path().join("d").join("$RECYCLE.BIN").join("f")).unwrap(),
+            b"f"
+        );
+        // The same under another case, as NTFS takes it for the same name.
+        fs::rename(h.export.path().join(kept[1]), h.export.path().join(kept[2])).unwrap();
+    }
+    drop(drive);
+}
+
 /// A junction in the source (a reparse point other than a symlink) is not
 /// followed and not sent; one warning gives the count, and the session
 /// ends well.
