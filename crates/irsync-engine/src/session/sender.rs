@@ -3280,6 +3280,8 @@ mod tests {
         std::fs::create_dir(r.join(".irsync-clones-1000")).unwrap();
         std::fs::write(r.join(".irsync-clones-1000/f"), b"f").unwrap();
         std::fs::write(r.join(".irsync.f.part"), b"f").unwrap();
+        std::fs::create_dir(r.join("up")).unwrap();
+        std::fs::write(r.join("up/.IRSYNC.g.PART"), b"g").unwrap();
         std::fs::write(outside.path().join("f"), b"outside").unwrap();
         symlink(outside.path(), &r.join("out")).unwrap();
         symlink(&r.join("d"), &r.join("dlink")).unwrap();
@@ -3307,6 +3309,13 @@ mod tests {
             ("d/f.skip", "an excluded file"),
             (".irsync-clones-1000/f", "inside a clone folder"),
             (".irsync.f.part", "irsync's own temporary file"),
+            // Where case is ignored this names the file above (#1233).
+            (
+                ".IRSYNC.f.PART",
+                "a temporary file, asked for in another case",
+            ),
+            ("up/.IRSYNC.g.PART", "a temporary name in another case"),
+            (".Irsync.d.Tmp/f", "below a temporary name in another case"),
         ] {
             assert!(!admits(no), "{no}: {why}");
         }
