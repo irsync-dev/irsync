@@ -550,6 +550,12 @@ an issue. [#175](https://github.com/irsync-dev/irsync/pull/175) was that follow-
   a container runs ([#581](https://github.com/irsync-dev/irsync/issues/581), [#582](https://github.com/irsync-dev/irsync/pull/582)). Both were real weaknesses
   (every job in the file got a token that could write; an installer ran
   unchecked), so they do not break the rule against chasing the score.
+- **2026-12-31, the forks.** irsync takes iroh from its fork again, and noq
+  from a fork too. The pinned commits now live on branches named after the
+  release they start from, with `-irsync` at the end, such as
+  `v1.7.0-irsync`, so they can't clash with a branch of upstream's. The
+  ruleset covers those as well as `irsync-*`, in both forks.
+  `book/src/contributing/forks.md` says how to work with them.
 
 ## Consequences
 

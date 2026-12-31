@@ -151,7 +151,8 @@ windows-service = "0.8"
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
 
-# noq 1.7.0 plus one fix, from irsync-dev's fork (branch irsync-1.7): a
+# noq 1.7.0 plus one fix, from irsync-dev's fork (branch v1.7.0-irsync,
+# see book/src/contributing/forks.md): a
 # path opened after the peer's ACK_FREQUENCY frame arrived kept noq's
 # default of an ACK for every second packet, so a connection that started
 # on a relay had its direct path acknowledged five times as often as

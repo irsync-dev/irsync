@@ -173,7 +173,8 @@ checks, so read the live result for the current numbers.
 ## Checking the settings
 
 [`github_settings.py`](../../../tools/github_settings.py) holds the settings for `irsync-dev/irsync`,
-`irsync-dev/iroh`, `irsync-dev/homebrew-tap` and `irsync-dev/packages`.
+`irsync-dev/iroh`, `irsync-dev/noq-perf`, `irsync-dev/homebrew-tap` and
+`irsync-dev/packages`.
 These are the rulesets, environments, deploy keys, secret scanning, SHA
 pinning, immutable releases and private vulnerability reporting. It also
 checks two settings of the `irsync-dev` organisation: two-factor login,

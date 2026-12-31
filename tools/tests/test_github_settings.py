@@ -322,8 +322,12 @@ class DesiredTests(unittest.TestCase):
 
     def test_desired_other_repos(self):
         want = gs.desired(1)
-        iroh = want["irsync-dev/iroh"]["rulesets"]["Pinned branches"]
-        self.assertEqual(iroh["include"], ["refs/heads/irsync-*"])
+        for repo in ["irsync-dev/iroh", "irsync-dev/noq-perf"]:
+            self.assertIn(repo, want)
+            pinned = want[repo]["rulesets"]["Pinned branches"]
+            self.assertEqual(pinned["include"],
+                             ["refs/heads/irsync-*", "refs/heads/v*-irsync"], repo)
+            self.assertEqual(set(pinned["rules"]), {"deletion", "non_fast_forward"}, repo)
         for repo in ["irsync-dev/homebrew-tap", "irsync-dev/packages"]:
             rules = want[repo]["rulesets"]["Default branch"]["rules"]
             self.assertEqual(set(rules), {"deletion", "non_fast_forward"}, repo)

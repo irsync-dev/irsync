@@ -245,6 +245,15 @@ The Actions pull request (#1251 is an example):
   `release.yml` again as above.
 - Check with `tools/ci.sh workflows`.
 
+### Our forks of iroh and noq
+
+Before you change `irsync-dev/iroh` or `irsync-dev/noq-perf`, or move to a
+new release of iroh or noq, read `book/src/contributing/forks.md`. In short:
+our commits live on `v1.7.0-irsync`, named after the release they start
+from, one commit for each fix; every branch we push there ends in
+`-irsync`; and nothing goes to n0-computer's repositories without the
+maintainer's yes to that very report.
+
 ### Upgrading a dependency by hand
 
 - **A newer version that fits `Cargo.toml`:** `cargo update -p NAME`, or
