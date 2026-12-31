@@ -102,6 +102,7 @@ mod unix {
         .env("PATH", format!("{}:{path}", bin.display()))
         .env("OUT", &out)
         .env("ZDOTDIR", home)
+        .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("TERM", "xterm")
         .env_remove("INPUTRC")
         .current_dir(home);
@@ -226,7 +227,15 @@ mod unix {
             "set -g fish_greeting\nfunction fish_prompt; echo -n 'READY>'; end\n",
         )
         .unwrap();
+        // A first fish in a new home starts a program that writes completions
+        // from the man pages into its cache, and does not wait for it: it
+        // would still write while the home is removed (#1380). fish leaves
+        // that out when the folder is there.
+        let cache = home.path().join(".cache").join("fish");
+        std::fs::create_dir_all(cache.join("generated_completions")).unwrap();
         cases(home.path(), &["fish", "-i"], true);
+        let left = std::fs::read_dir(cache.join("generated_completions")).unwrap();
+        assert_eq!(left.count(), 0, "fish wrote completions of its own");
     }
 }
 
