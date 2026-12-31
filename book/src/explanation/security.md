@@ -35,11 +35,20 @@ installer and package carries a signed attestation of the commit and
 workflow that built it, and a published release can't be changed.
 
 Every file on a release is also signed with
-[minisign](https://jedisct1.github.io/minisign/). The key that makes those
-signatures is kept offline, never on GitHub, and a maintainer signs each
-release on their own machine. So someone who takes over the GitHub
-organisation or a workflow still can't make a release that passes the
-check. irsync and `install.sh` check this signature themselves.
+[minisign](https://jedisct1.github.io/minisign/), twice: with an Ed25519
+key (`FILE.minisig`), and, from v0.1.0-beta.13 on, with a post-quantum key
+(`FILE.minisig2`), whose signatures stay safe even against a future quantum
+computer. The keys that make those signatures are kept offline, never on
+GitHub, and a maintainer signs each release on their own machine. So
+someone who takes over the GitHub organisation or a workflow still can't
+make a release that passes the check.
+
+irsync, `install.sh` and `install.ps1` check these signatures themselves.
+Where they can check the post-quantum one (an irsync from v0.1.0-beta.13
+on, or minisign 2), they require it for every release that has one, and
+don't fall back to the Ed25519 signature. Older tools check the Ed25519
+signature. Why there are two kinds, and for how long, is in
+[ADR-0076](https://github.com/irsync-dev/irsync/blob/main/docs/adr/ADR-0076-minisign2-signatures.md).
 
 The apt and dnf repositories at dist.irsync.org are signed with a different
 key, a GPG key whose primary key is also kept offline.
@@ -51,7 +60,7 @@ key, a GPG key whose primary key is also kept offline.
   [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync)
   checks we accept as low.
 - [The release signing key](../contributing/release-signing-key.md) says
-  how the minisign key is made and kept.
+  how the minisign keys are made and kept.
 
 ## Report a problem
 
