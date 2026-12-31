@@ -52,6 +52,9 @@ irsync-client = { workspace = true, features = ["test-hooks"] }
 irsync-daemon = { workspace = true, features = ["test-hooks"] }
 irsync-web = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
+# For tests/system_folder_lists.rs, which holds its list of the system's own
+# folders to irsync-platform's.
+fileset = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # What the otel tests and examples name themselves; the code that uses them
 # is in irsync-telemetry-sinks.

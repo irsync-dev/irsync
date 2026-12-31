@@ -1959,13 +1959,18 @@ pub fn is_datagram_too_large(e: &io::Error) -> bool {
     e.raw_os_error() == Some(WSAEMSGSIZE)
 }
 
+/// The names Windows keeps for itself at the top of a volume. `fileset`
+/// has a list of its own, which `tests/system_folder_lists.rs` of the
+/// `irsync` crate holds to this one.
+pub const BUILTIN_EXCLUDES: &[&str] = &["System Volume Information", "$RECYCLE.BIN"];
+
 /// Whether `name`, at the top of a volume, is one Windows keeps there for
-/// itself: `System Volume Information` and `$RECYCLE.BIN`, in any case. A
+/// itself: the [`BUILTIN_EXCLUDES`], in any case. A
 /// walk of a tree whose root is the top of a volume leaves them out.
 pub fn is_builtin_exclude(name: &[u8]) -> bool {
-    [&b"System Volume Information"[..], b"$RECYCLE.BIN"]
+    BUILTIN_EXCLUDES
         .iter()
-        .any(|n| name.eq_ignore_ascii_case(n))
+        .any(|n| name.eq_ignore_ascii_case(n.as_bytes()))
 }
 
 /// Whether `path`, which a listing gave as a directory, is a reparse
