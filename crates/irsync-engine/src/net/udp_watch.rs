@@ -20,6 +20,13 @@ const INTERVAL: Duration = Duration::from_millis(100);
 /// machine's drop counter is then this side's own (ADR-0077). A buffer
 /// that drops packets is emptied all the while, so a sample rarely finds
 /// it at 100%.
+///
+/// Measured on a Mac and on FreeBSD 14 (#1385, the platform crate's
+/// `measure_the_nearly_full_threshold`): a reader that stays too slow, or
+/// stalls for 80 ms, has all its drops counted up to 60, and loses some
+/// from 75 on. A burst the reader empties within one interval is mostly
+/// missed at any value, even 1, so a lower one buys little and takes in
+/// more of other programs' drops.
 const NEARLY_FULL: u8 = 50;
 
 /// How full a side's UDP receive buffer is. With several sockets (IPv4 and

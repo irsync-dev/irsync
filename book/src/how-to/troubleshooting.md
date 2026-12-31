@@ -415,7 +415,9 @@ without a count as soon as the sync runs.
 On Linux the count is exact. macOS and FreeBSD count such drops only for
 the whole machine, so irsync takes those that happen while its own buffer is
 at least half full; another program's drops in the same tenth of a second
-are counted with them.
+are counted with them. irsync looks ten times a second, so there it misses
+most drops of a burst that is over sooner, and the count can be too low. A
+machine that cannot keep up for longer has all of them counted.
 
 The daemon logs the warning at every start, without a count, about its own
 machine: `limits UDP buffers to 208 KiB; irsync asks for 7 MiB.` Windows does not

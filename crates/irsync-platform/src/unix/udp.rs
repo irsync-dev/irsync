@@ -524,10 +524,14 @@ mod tests {
         }
     }
 
-    /// A measurement, not a check (#1385): run by name with
-    /// `IRSYNC_MEASURE_UDP=1` and `--nocapture`. A reader that is too slow in
-    /// different ways, sampled as the watch does, and for each threshold
-    /// the share of the real drops it would count.
+    /// A measurement, not a check (#1385); it does nothing unless asked:
+    ///
+    /// `IRSYNC_MEASURE_UDP=1 cargo test -p irsync-platform --all-features -- measure_the_nearly_full --nocapture`
+    ///
+    /// A reader that is too slow in different ways, sampled as the engine's
+    /// watch does, and for each threshold the share of the real drops that
+    /// `NEARLY_FULL` there would count. On Linux the socket's own count
+    /// stands in for the machine's.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
     #[test]
     fn measure_the_nearly_full_threshold() {
