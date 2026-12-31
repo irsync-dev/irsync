@@ -160,9 +160,10 @@ until you allow local scripts
 (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`); the script says
 so when that is the case. `-NoModifyPath` leaves `PATH` and the profiles
 alone, and `-Uninstall` removes what it installed. Last, it runs
-`irsync setup`, which makes the client's key. It sets up no daemon: on
-Windows the daemon runs, but you start it yourself.
-`-Client yes|no` and `-Yes` answer its question ahead. Releases before
+`irsync setup`, which sets the machine up as a client, a daemon or both;
+on Windows the daemon becomes a Windows service.
+`-Client yes|no`, `-Daemon yes|no`, `-Yes` and `-NoService` answer its
+questions ahead, and `-Uninstall` first removes the daemon's service. Releases before
 v0.1.0-beta.8 have no Windows files.
 
 You can also download a tarball or a Windows zip from the

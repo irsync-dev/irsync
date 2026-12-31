@@ -13,8 +13,8 @@ systemd on Linux, launchd on macOS. This chapter covers both:
   [read its logs](#read-its-logs) and find out
   [why it does not run](#when-it-does-not-run), the same way for all of them.
 
-On Windows the daemon runs, but irsync cannot set it up as a service yet: you
-start it yourself; see [On Windows](#on-windows). To run it with Docker or
+On Windows `irsync setup --daemon=yes` makes it a Windows service; see
+[On Windows](#on-windows). To run it with Docker or
 Podman, or as an app on a NAS, see
 [Run the daemon in a container](run-in-a-container.md).
 Its flags are in [Command line](../reference/command-line.md#irsync-daemon).
@@ -508,9 +508,66 @@ hides names, paths and ids (see
 
 ## On Windows
 
-irsync cannot make the daemon a service on Windows yet, and nothing starts
-it when Windows starts. Start it yourself, in a PowerShell window that you
-leave open, and start it again after a reboot:
+`irsync setup --daemon=yes` sets the daemon up as a Windows service of
+its own, `irsync-USER`, where `USER` is your user name. It starts when
+Windows starts, before anyone signs in, and starts again 5, 30 and 60
+seconds after it fails.
+
+```powershell
+irsync setup --daemon=yes
+```
+
+Setting up a service needs an administrator. Run without admin rights,
+setup asks Windows, which shows its usual prompt. Over ssh Windows cannot
+show it: run setup there as an administrator.
+
+Setup:
+
+- copies `irsync.exe` to `%ProgramFiles%\irsync`, a folder only
+  administrators can change. Every irsync service on the machine runs
+  that copy. After an upgrade, setup copies the new one and restarts every
+  irsync service that ran the old one.
+- runs the service as an account of its own, `NT SERVICE\irsync-USER`. It
+  has no password, and it opens only what setup lets it: your config folder
+  `%APPDATA%\irsync`, your state folder `%LOCALAPPDATA%\irsync` and each
+  export's folder. It never gets your client's key in
+  `%USERPROFILE%\.irsync`. When you add an export later, run
+  `irsync setup --daemon=yes` again: it lets the service read the new
+  folder too. This needs no administrator.
+- adds a firewall rule with the service's name that lets the service
+  receive connections (UDP) on every network, public ones too. Relays only
+  help two machines find each other; the data goes directly between them.
+- logs to `daemon.log` in your state folder. When the service does not
+  start at all, Windows notes why in the System event log.
+
+With `--service-account=user` the service runs as your own account
+instead, and reads every file you can. Setup asks for your password
+without showing it, checks it with Windows and gives it to Windows, which
+keeps it; irsync does not. When you change your password, run setup with
+the flag again. This works for this computer's own accounts and for
+Microsoft accounts, not for an account of a company domain.
+`--service-account=virtual` goes back to the service's own account; setup
+otherwise keeps the account the service has.
+
+To stop or start the service, or to restart it after a change to the
+`[daemon]` settings, use an administrator's PowerShell:
+
+```powershell
+Restart-Service irsync-USER
+```
+
+`irsync setup --daemon=no` stops the service and removes it, with its
+firewall rule and what it was allowed to open. The copy in
+`%ProgramFiles%\irsync` stays, since another user's service may run it.
+
+`irsync show` reports the service: whether irsync set it up, whether it
+runs and how it last stopped.
+
+### Without a service
+
+`irsync setup --daemon=yes --no-service` starts the daemon in the
+background instead, and it runs until you sign out. Or start it yourself in
+a PowerShell window that you leave open:
 
 ```powershell
 irsync daemon
@@ -529,9 +586,8 @@ one begins.
 It reads `%APPDATA%\irsync\irsync.toml`, and its key is
 `%APPDATA%\irsync\daemon_ed25519` (see
 [Files and state](../reference/files-and-state.md#on-windows)). There is no
-account of its own as under systemd or launchd, and no check for
-administrator rights: an elevated daemon starts like any other. Run it as
-your own user, not elevated.
+check for administrator rights: an elevated daemon starts like any other.
+Run it as your own user, not elevated.
 
 Ctrl-C, Ctrl-Break or closing the window stops it. There is no reload:
 restart it to apply changed `[daemon]` settings. Exports, grants and
@@ -558,9 +614,10 @@ to stop a job. A session cut off this way resumes like any dropped
 connection. SIGHUP does not stop the daemon; it
 [reloads the settings](change-exports.md#reload-the-daemon-settings).
 
-On Windows, Ctrl-C, Ctrl-Break or closing the daemon's console window stops
-it cleanly. There is no SIGHUP and no reload: restart the daemon to apply
-changed `[daemon]` settings.
+On Windows, the service manager stops the service cleanly
+(`Stop-Service irsync-USER`), and so do Ctrl-C, Ctrl-Break or closing the
+console window of a daemon you started yourself. There is no SIGHUP and no
+reload: restart the daemon to apply changed `[daemon]` settings.
 
 ## See also
 

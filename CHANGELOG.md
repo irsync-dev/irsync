@@ -20,6 +20,16 @@ the next release is prepared: then rename it to that version, such as
 - The `udp` line of `-P` and the `network` lines of `-vv` show dropped
   packets on macOS and FreeBSD too, and how full the buffer is on FreeBSD.
   [#1355]
+- On Windows, `irsync setup --daemon=yes` sets the daemon up as a Windows
+  service, `irsync-USER`, that starts with Windows, before anyone signs
+  in. It runs as an account of its own, which opens only your irsync
+  folders and your exports, from a copy of irsync in
+  `%ProgramFiles%\irsync`. Setup asks Windows for an administrator when
+  it needs one, and adds a firewall rule that lets the service receive
+  connections on every network. `--service-account=user` runs it as your
+  own account instead, with your password. `install.ps1` takes
+  `-Daemon yes|no` and `-NoService`, and `-Uninstall` removes the
+  service first. [#791]
 
 ### Fixed
 

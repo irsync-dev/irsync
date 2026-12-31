@@ -411,6 +411,19 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(self.irsync_calls(), ["setup --client=no --yes"])
 
+    def test_passes_daemon_and_no_service_to_setup(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, "-Daemon", "yes", "-NoService")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.irsync_calls(), ["setup --daemon=yes --no-service"])
+
+    def test_a_bad_daemon_value_changes_nothing(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, "-Daemon", "maybe")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(self.dir.exists())
+            self.assertEqual(self.irsync_calls(), [])
+
     def test_a_bad_client_value_changes_nothing(self):
         for shell in self.each_shell():
             r = self.run_installer(shell, "-Client", "maybe")
@@ -426,16 +439,26 @@ class InstallTest(unittest.TestCase):
             self.assertIn("run it again: irsync setup", r.stderr)
             self.assertTrue((self.dir / "irsync.exe").is_file())
 
-    def test_uninstall_runs_no_setup_and_takes_no_setup_flags(self):
+    def test_uninstall_removes_the_daemon_first_and_takes_no_setup_flags(self):
         for shell in self.each_shell():
             self.assertEqual(self.run_installer(shell).returncode, 0)
             self.irsync_log.unlink()
             r = self.run_installer(shell, "-Uninstall")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.irsync_calls(), [])
-            r = self.run_installer(shell, "-Uninstall", "-Yes")
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("not with -Uninstall", r.stderr)
+            self.assertEqual(self.irsync_calls(), ["setup --client=no --daemon=no"])
+            self.assertFalse((self.dir / "irsync.exe").exists())
+            for flag in (["-Yes"], ["-Daemon", "no"], ["-NoService"]):
+                r = self.run_installer(shell, "-Uninstall", *flag)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("not with -Uninstall", r.stderr)
+
+    def test_a_failed_setup_only_warns_on_uninstall(self):
+        for shell in self.each_shell():
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            r = self.run_installer(shell, "-Uninstall", env={"FAKE_IRSYNC_SETUP_FAIL": "1"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warning: irsync setup --daemon=no failed", r.stderr)
+            self.assertFalse((self.dir / "irsync.exe").exists())
 
     def test_help(self):
         for shell in self.each_shell():
