@@ -25,8 +25,9 @@ const INTERVAL: Duration = Duration::from_millis(100);
 /// `measure_the_nearly_full_threshold`): a reader that stays too slow, or
 /// stalls for 80 ms, has all its drops counted up to 60, and loses some
 /// from 75 on. A burst the reader empties within one interval is mostly
-/// missed at any value, even 1, so a lower one buys little and takes in
-/// more of other programs' drops.
+/// missed at any value, even 1. One that takes a few intervals to empty
+/// is counted more fully at 20 than at 50, at the price of taking in
+/// more of other programs' drops; either value counts some of it.
 const NEARLY_FULL: u8 = 50;
 
 /// How full a side's UDP receive buffer is. With several sockets (IPv4 and
