@@ -38,6 +38,12 @@ the next release is prepared: then rename it to that version, such as
 - On Windows, `irsync export add` refuses a path with a drive in the middle,
   such as `k:\\?\C:\Photos`, where `k:` is read as drive K. Before, it could
   export another folder than the one you typed. [#1238]
+- On Windows, a sync into the top of a drive, such as `E:\`, no longer
+  writes into the drive's own `$RECYCLE.BIN` or `System Volume
+  Information` when the other side has folders of those names, as a copy
+  of a Windows drive does. They are left out, as the book says. Before,
+  such files landed in the Recycle Bin and were sent again on every run.
+  [#1234]
 
 ### Behind the scenes
 

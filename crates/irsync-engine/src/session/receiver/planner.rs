@@ -862,6 +862,15 @@ impl Planner {
             }
             return;
         }
+        if self.ctx.system_keeps(&path) {
+            // At the top of a volume the system keeps this name for itself,
+            // and this side's walk leaves it out. A sender whose root is a
+            // folder lists it like any other (a copy of a Windows drive
+            // holds one), so it is no error: left out with all below it,
+            // as the walk would. What is there stays as it is.
+            tracing::debug!(?path, "left out: the system's own at the top of a volume");
+            return;
+        }
         if let Some(single) = &self.ctx.single {
             // The session is for one file, under one name. Anything else a
             // sender lists is refused: it would land next to that file, in
