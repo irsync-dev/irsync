@@ -182,6 +182,18 @@ iroh-relay = { git = "https://github.com/irsync-dev/iroh", rev = "b43ed9a44cbbb2
 [profile.dev]
 debug = "line-tables-only"
 
+# The post-quantum (SLH-DSA) signatures the tests make and check take
+# seconds each without optimisation; with it, milliseconds
+# (ADR-0076-minisign2-signatures).
+[profile.dev.package.minisign]
+opt-level = 3
+
+[profile.dev.package.minisign-verify]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 opt-level = "s"
 strip = true

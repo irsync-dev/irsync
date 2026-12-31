@@ -1,7 +1,7 @@
 //! A fake release directory for the tests of the release download: a
-//! `.tar.xz`, a `sha256.sum` and its signature `sha256.sum.minisig`, laid
-//! out like a GitHub release, served through a `file://` URL. Needs the
-//! system `tar` with xz support.
+//! `.tar.xz`, a `sha256.sum` and its two signatures, `sha256.sum.minisig`
+//! and `sha256.sum.minisig2`, laid out like a GitHub release, served
+//! through a `file://` URL. Needs the system `tar` with xz support.
 //!
 //! The signatures are made here, with the test keys of `signing.rs`, which
 //! every test file that includes this one must include too. The download
@@ -34,18 +34,14 @@ pub fn tag() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Sign `dir/sha256.sum` into `dir/sha256.sum.minisig` with test key
-/// `key` (`"a"` or `"b"`), with the trusted comment `comment`.
+/// Sign `dir/sha256.sum` both ways, into `sha256.sum.minisig` with test
+/// key `key` (`"a"` or `"b"`) and into `sha256.sum.minisig2` with its
+/// post-quantum partner, with the trusted comment `comment`.
 pub fn sign_sums(dir: &Path, key: &str, comment: &str) {
-    crate::signing::sign(
-        &dir.join("sha256.sum"),
-        &dir.join("sha256.sum.minisig"),
-        key,
-        comment,
-    );
+    crate::signing::sign_both(&dir.join("sha256.sum"), key, comment);
 }
 
-/// The public key file the download should trust, test key `a`, written
+/// The public key file the download should trust, test keys `a` and `p`, written
 /// into `dir`; see [`crate::signing::keys_file`].
 pub fn keys_file(dir: &Path) -> PathBuf {
     crate::signing::keys_file(dir)
@@ -91,8 +87,8 @@ pub fn pack(dir: &Path, target: &str, fill: impl FnOnce(&Path)) -> String {
     url_of(dir)
 }
 
-/// (Re)write `dir/sha256.sum` for the file `name` in it, and sign it with
-/// test key `a` for [`tag`].
+/// (Re)write `dir/sha256.sum` for the file `name` in it, and sign it both
+/// ways with the trusted test keys for [`tag`].
 pub fn write_sums(dir: &Path, name: &str) {
     let digest = Sha256::digest(std::fs::read(dir.join(name)).unwrap());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -153,7 +149,8 @@ pub fn put_extras(dir: &Path) {
 
 /// Write `dir/irsync-installer.sh` as a release does, with the checksums
 /// of the tarballs in `dir` (a target without one gets a checksum nothing
-/// matches), and sign it with test key `key` for [`tag`]. Its download
+/// matches), and sign it both ways, with test key `key` and its
+/// post-quantum partner, for [`tag`]. Its download
 /// URL leads nowhere: the server reads the tarballs from `dir` through
 /// `IRSYNC_INSTALLER_ARCHIVE_DIR`, or fails to download.
 pub fn signed_installer(dir: &Path, key: &str) {
@@ -188,10 +185,5 @@ pub fn signed_installer_of(dir: &Path, key: &str, version: &str) {
     }
     let script = dir.join("irsync-installer.sh");
     std::fs::write(&script, text).unwrap();
-    crate::signing::sign(
-        &script,
-        &dir.join("irsync-installer.sh.minisig"),
-        key,
-        &format!("irsync v{version}"),
-    );
+    crate::signing::sign_both(&script, key, &format!("irsync v{version}"));
 }

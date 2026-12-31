@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use irsync_cli::ssh::release::fetch;
+use irsync_cli::ssh::release::{fetch, fetch_installer};
 
 #[path = "common/release.rs"]
 mod release;
@@ -152,24 +152,132 @@ fn fetch_accepts_signed_release() {
     let w = world();
     release::fake_release(w.rel.path(), w.target, this_irsync());
     assert!(w.rel.path().join("sha256.sum.minisig").exists());
+    assert!(w.rel.path().join("sha256.sum.minisig2").exists());
     let got = fetch(&release::tag(), w.target).unwrap();
     assert!(got.dir().join("irsync").is_file());
+}
+
+/// The tag of the last release signed with the Ed25519 key alone, and of
+/// the first signed both ways (ADR-0076-minisign2-signatures).
+const LAST_ED25519_ONLY: &str = "v0.1.0-beta.12";
+const FIRST_BOTH: &str = "v0.1.0-beta.13";
+
+/// A fake release whose sums are signed both ways for `tag`.
+fn release_for(w: &World, tag: &str) {
+    release::fake_release(w.rel.path(), w.target, this_irsync());
+    release::sign_sums(w.rel.path(), "a", &format!("irsync {tag}"));
+}
+
+fn missing_signature(tag: &str, sig: &str) -> String {
+    format!(
+        "the release {tag} has no {sig}, or GitHub answered with an error; \
+         refusing to use the download"
+    )
 }
 
 #[test]
 fn fetch_fails_without_signature() {
     let w = world();
-    release::fake_release(w.rel.path(), w.target, this_irsync());
+    release_for(&w, LAST_ED25519_ONLY);
     std::fs::remove_file(w.rel.path().join("sha256.sum.minisig")).unwrap();
-    let tag = release::tag();
-    let e = fetch(&tag, w.target).unwrap_err().to_string();
+    let e = fetch(LAST_ED25519_ONLY, w.target).unwrap_err().to_string();
     assert_eq!(
         e,
-        format!(
-            "the release {tag} has no signature for sha256.sum, or GitHub answered with an error; \
-             refusing to use the download"
-        )
+        missing_signature(LAST_ED25519_ONLY, "sha256.sum.minisig")
     );
+    assert_eq!(w.left_in_tmpdir(), 0);
+}
+
+#[test]
+fn an_older_release_needs_only_the_ed25519_signature() {
+    let w = world();
+    release_for(&w, LAST_ED25519_ONLY);
+    std::fs::remove_file(w.rel.path().join("sha256.sum.minisig2")).unwrap();
+    let got = fetch(LAST_ED25519_ONLY, w.target).unwrap();
+    assert!(got.dir().join("irsync").is_file());
+}
+
+#[test]
+fn a_newer_release_needs_only_the_post_quantum_signature() {
+    let w = world();
+    for tag in [FIRST_BOTH, "v0.1.0"] {
+        release_for(&w, tag);
+        std::fs::remove_file(w.rel.path().join("sha256.sum.minisig")).unwrap();
+        let got = fetch(tag, w.target).unwrap();
+        assert!(got.dir().join("irsync").is_file(), "{tag}");
+    }
+}
+
+#[test]
+fn a_newer_release_without_the_post_quantum_signature_is_refused() {
+    // A good Ed25519 signature is no stand-in: falling back to it would let
+    // whoever can forge one leave the post-quantum signature out.
+    let w = world();
+    release_for(&w, FIRST_BOTH);
+    std::fs::remove_file(w.rel.path().join("sha256.sum.minisig2")).unwrap();
+    let e = fetch(FIRST_BOTH, w.target).unwrap_err().to_string();
+    assert_eq!(e, missing_signature(FIRST_BOTH, "sha256.sum.minisig2"));
+    assert_eq!(w.left_in_tmpdir(), 0);
+}
+
+#[test]
+fn a_newer_release_with_a_bad_post_quantum_signature_is_refused() {
+    let w = world();
+    release_for(&w, FIRST_BOTH);
+    let sums = w.rel.path().join("sha256.sum");
+    let sig2 = w.rel.path().join("sha256.sum.minisig2");
+    let check = |want: &str| {
+        let e = fetch(FIRST_BOTH, w.target).unwrap_err().to_string();
+        assert!(
+            e.starts_with(&format!(
+                "the release {FIRST_BOTH} failed the signature check: "
+            )),
+            "{e}"
+        );
+        assert!(e.contains(want), "{e}");
+        assert_eq!(w.left_in_tmpdir(), 0);
+    };
+
+    // Made by a post-quantum key nobody trusts.
+    signing::sign(&sums, &sig2, "q", &format!("irsync {FIRST_BOTH}"));
+    check("which is not one of the trusted keys");
+
+    // Made by the trusted key, for other contents.
+    let other = w.rel.path().join("other");
+    std::fs::write(&other, "something else\n").unwrap();
+    signing::sign(&other, &sig2, "p", &format!("irsync {FIRST_BOTH}"));
+    check("the signature does not match the file");
+
+    // Made for another release.
+    signing::sign(&sums, &sig2, "p", "irsync v0.1.0-beta.14");
+    check("not \"irsync v0.1.0-beta.13\"");
+
+    // The good Ed25519 signature under the post-quantum name.
+    std::fs::copy(w.rel.path().join("sha256.sum.minisig"), &sig2).unwrap();
+    check("holds no post-quantum signature");
+}
+
+#[test]
+fn a_newer_release_needs_the_post_quantum_signature_of_its_installer() {
+    let w = world();
+    let version = FIRST_BOTH.strip_prefix('v').unwrap();
+    release::signed_installer_of(w.rel.path(), "a", version);
+    std::fs::remove_file(w.rel.path().join("irsync-installer.sh.minisig")).unwrap();
+    let got = fetch_installer(FIRST_BOTH).unwrap();
+    assert!(got.path().is_file());
+    drop(got);
+
+    std::fs::remove_file(w.rel.path().join("irsync-installer.sh.minisig2")).unwrap();
+    let e = fetch_installer(FIRST_BOTH).unwrap_err().to_string();
+    assert!(e.contains("irsync-installer.sh.minisig2"), "{e}");
+
+    // An older release's installer has only the Ed25519 signature.
+    let version = LAST_ED25519_ONLY.strip_prefix('v').unwrap();
+    release::signed_installer_of(w.rel.path(), "a", version);
+    std::fs::remove_file(w.rel.path().join("irsync-installer.sh.minisig2")).unwrap();
+    let got = fetch_installer(LAST_ED25519_ONLY).unwrap();
+    assert!(got.path().is_file());
+    drop(got);
     assert_eq!(w.left_in_tmpdir(), 0);
 }
 

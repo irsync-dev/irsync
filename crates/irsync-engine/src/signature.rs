@@ -29,6 +29,36 @@ pub enum SignatureError {
     CommentMismatch { want: String, got: String },
     #[error("the signature is in the old format, which irsync does not accept")]
     Legacy,
+    #[error("{} holds no {} signature", path.display(), want.name())]
+    WrongKind { path: PathBuf, want: Kind },
+}
+
+/// The two kinds of minisign signature (ADR-0076-minisign2-signatures).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Ed25519, in `FILE.minisig`: every release.
+    Ed25519,
+    /// minisign 2's SLH-DSA, in `FILE.minisig2`: every release from
+    /// v0.1.0-beta.13 on.
+    PostQuantum,
+}
+
+impl Kind {
+    /// What a signature file of this kind adds to the name of the file.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Kind::Ed25519 => ".minisig",
+            Kind::PostQuantum => ".minisig2",
+        }
+    }
+
+    /// The kind's name, for messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Ed25519 => "Ed25519",
+            Kind::PostQuantum => "post-quantum",
+        }
+    }
 }
 
 /// The keys that sign irsync releases, built into the binary.
@@ -67,6 +97,29 @@ pub fn verify_file(
     keys: &[PublicKey],
     trusted_comment: Option<&str>,
 ) -> Result<Verified, SignatureError> {
+    verify(file, sig, keys, trusted_comment, None)
+}
+
+/// As [`verify_file`], but `sig` must be a signature of the kind `kind`.
+/// A checker that requires the post-quantum signature uses this, so an
+/// Ed25519 signature saved under the name `FILE.minisig2` is refused.
+pub fn verify_file_of_kind(
+    file: &Path,
+    sig: &Path,
+    keys: &[PublicKey],
+    trusted_comment: Option<&str>,
+    kind: Kind,
+) -> Result<Verified, SignatureError> {
+    verify(file, sig, keys, trusted_comment, Some(kind))
+}
+
+fn verify(
+    file: &Path,
+    sig: &Path,
+    keys: &[PublicKey],
+    trusted_comment: Option<&str>,
+    kind: Option<Kind>,
+) -> Result<Verified, SignatureError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| SignatureError::Io { path, source }
@@ -77,6 +130,14 @@ pub fn verify_file(
     // minisign-verify does not expose key ids, so read it from the text.
     let key_id = signature_key_id(&sig_text)
         .ok_or_else(|| SignatureError::Malformed("signature: bad key id".into()))?;
+    if let Some(want) = kind {
+        if signature_kind(&sig_text) != Some(want) {
+            return Err(SignatureError::WrongKind {
+                path: sig.to_path_buf(),
+                want,
+            });
+        }
+    }
 
     let mut verifier = None;
     for key in keys {
@@ -127,8 +188,32 @@ pub fn verify_file(
 }
 
 /// The key id in a signature file, as uppercase hex. The id is bytes 2 to 9
-/// of the decoded second line, so only the first 16 base64 characters matter.
+/// of the decoded second line.
 fn signature_key_id(sig_text: &str) -> Option<String> {
+    let bytes = signature_head(sig_text)?;
+    // The key id is stored little-endian; minisign prints it reversed.
+    Some(
+        bytes[2..10]
+            .iter()
+            .rev()
+            .map(|b| format!("{b:02X}"))
+            .collect(),
+    )
+}
+
+/// The kind of a signature file, from the algorithm in the first two bytes
+/// of its decoded second line: `ED` (and the old `Ed`) or `SL`.
+fn signature_kind(sig_text: &str) -> Option<Kind> {
+    match &signature_head(sig_text)?[..2] {
+        b"ED" | b"Ed" => Some(Kind::Ed25519),
+        b"SL" => Some(Kind::PostQuantum),
+        _ => None,
+    }
+}
+
+/// The first 12 bytes of a signature file's decoded second line: the
+/// algorithm and the key id. Only the first 16 base64 characters matter.
+fn signature_head(sig_text: &str) -> Option<[u8; 12]> {
     let line = sig_text.lines().nth(1)?.as_bytes();
     let mut bytes = Vec::with_capacity(12);
     for chunk in line.get(..16)?.chunks(4) {
@@ -146,9 +231,7 @@ fn signature_key_id(sig_text: &str) -> Option<String> {
         }
         bytes.extend_from_slice(&n.to_be_bytes()[1..]);
     }
-    // The key id is stored little-endian; minisign prints it reversed.
-    let id = bytes.get(2..10)?;
-    Some(id.iter().rev().map(|b| format!("{b:02X}")).collect())
+    bytes.try_into().ok()
 }
 
 #[cfg(test)]
@@ -236,6 +319,69 @@ mod tests {
     }
 
     #[test]
+    fn a_signature_of_the_wanted_kind_passes() {
+        let keys = [key("a.pub"), key("p.pub")];
+        let pq =
+            |sig| verify_file_of_kind(&fx("data.txt"), &fx(sig), &keys, None, Kind::PostQuantum);
+        assert_eq!(
+            pq("data.txt.p.minisig2").unwrap().key_id,
+            "D3730ECD9BC70A95"
+        );
+        let ed = verify_file_of_kind(
+            &fx("data.txt"),
+            &fx("data.txt.a.minisig"),
+            &keys,
+            None,
+            Kind::Ed25519,
+        );
+        assert_eq!(ed.unwrap().key_id, "C1DD76094F15E1FD");
+    }
+
+    #[test]
+    fn a_signature_of_the_other_kind_is_refused() {
+        // A good Ed25519 signature under the post-quantum name: a checker
+        // that requires the post-quantum signature must not take it.
+        let dir = tempfile::tempdir().unwrap();
+        let renamed = dir.path().join("data.txt.minisig2");
+        std::fs::copy(fx("data.txt.a.minisig"), &renamed).unwrap();
+        let keys = [key("a.pub"), key("p.pub")];
+        let err = verify_file_of_kind(&fx("data.txt"), &renamed, &keys, None, Kind::PostQuantum)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SignatureError::WrongKind {
+                    want: Kind::PostQuantum,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(
+            err.to_string().ends_with("holds no post-quantum signature"),
+            "{err}"
+        );
+        let err = verify_file_of_kind(
+            &fx("data.txt"),
+            &fx("data.txt.p.minisig2"),
+            &keys,
+            None,
+            Kind::Ed25519,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SignatureError::WrongKind {
+                    want: Kind::Ed25519,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
     fn rejects_unknown_key() {
         let err = check("data.txt.b.minisig", &[key("a.pub")], None).unwrap_err();
         match err {
@@ -303,7 +449,7 @@ mod tests {
     #[test]
     fn release_keys_hold_both_kinds() {
         // The Ed25519 key signs every release; the post-quantum key every
-        // release from v0.1.0-beta.12 on (ADR-0076-minisign2-signatures).
+        // release from v0.1.0-beta.13 on (ADR-0076-minisign2-signatures).
         let text = include_str!("release-keys.pub");
         let lines: Vec<&str> = text
             .lines()
