@@ -523,4 +523,151 @@ mod tests {
             }
         }
     }
+
+    /// A measurement, not a check (#1385); it does nothing unless asked:
+    ///
+    /// `IRSYNC_MEASURE_UDP=1 cargo test -p irsync-platform --all-features -- measure_the_nearly_full --nocapture`
+    ///
+    /// A reader that is too slow in different ways, sampled as the engine's
+    /// watch does, and for each threshold the share of the real drops that
+    /// `NEARLY_FULL` there would count. On Linux the socket's own count
+    /// stands in for the machine's.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
+    #[test]
+    fn measure_the_nearly_full_threshold() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        if std::env::var_os("IRSYNC_MEASURE_UDP").is_none() {
+            return;
+        }
+        const SIZE: usize = 1200;
+        const THRESHOLDS: [u64; 10] = [1, 5, 10, 20, 30, 40, 50, 60, 75, 90];
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        sock.set_nonblocking(true).unwrap();
+        let addr = sock.local_addr().unwrap();
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let look = || {
+            let s = udp_socket_use(&[addr]).unwrap()[0];
+            (s, udp_full_drops().or(s.drops).unwrap())
+        };
+        // How many packets fit: fill it once and count what comes out.
+        for _ in 0..20_000 {
+            let _ = sender.send_to(&[7; SIZE], addr);
+        }
+        let (full, _) = look();
+        let limit = full.limit.unwrap_or(full.queued);
+        let mut b = [0u8; 2048];
+        let mut cap = 0u64;
+        while sock.recv_from(&mut b).is_ok() {
+            cap += 1;
+        }
+        println!("buffer: limit {limit} bytes, holds {cap} packets of {SIZE} bytes");
+
+        // (name, the reader empties a full buffer in this many ms, packets
+        // per burst as a share of the buffer in percent, ms between bursts
+        // (0: a steady stream of that share per 100 ms), the reader stops
+        // for this many ms in every 400).
+        let cases: [(&str, u64, u64, u64, u64); 8] = [
+            ("steady, twice what is read", 100, 200, 0, 0),
+            ("steady, 10% more than is read", 100, 110, 0, 0),
+            ("burst of 3 buffers, emptied in 20 ms", 20, 300, 250, 0),
+            ("burst of 3 buffers, emptied in 100 ms", 100, 300, 250, 0),
+            ("burst of 3 buffers, emptied in 300 ms", 300, 300, 500, 0),
+            ("burst of 1.2 buffers, emptied in 20 ms", 20, 120, 250, 0),
+            ("burst of 1.2 buffers, emptied in 5 ms", 5, 120, 250, 0),
+            ("80% of what is read, reader stalls 80 ms", 50, 160, 0, 80),
+        ];
+        for (name, empty_ms, share, every, stall) in cases {
+            let stop = Arc::new(AtomicBool::new(false));
+            let got = Arc::new(AtomicU64::new(0));
+            let reader = {
+                let (sock, stop, got) = (sock.try_clone().unwrap(), stop.clone(), got.clone());
+                std::thread::spawn(move || {
+                    let start = Instant::now();
+                    let mut b = [0u8; 2048];
+                    let mut allowed = 0f64;
+                    let mut last = 0f64;
+                    loop {
+                        let ms = start.elapsed().as_secs_f64() * 1000.0;
+                        let stalled = stall > 0 && (ms as u64 % 400) < stall;
+                        if !stalled {
+                            allowed += (ms - last) * cap as f64 / empty_ms as f64;
+                        }
+                        // What it could not read while empty is not saved up.
+                        allowed = allowed.min(cap as f64 / 4.0 + 8.0);
+                        last = ms;
+                        while allowed >= 1.0 {
+                            if sock.recv_from(&mut b).is_err() {
+                                break;
+                            }
+                            allowed -= 1.0;
+                            got.fetch_add(1, Ordering::Relaxed);
+                        }
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_micros(500));
+                    }
+                })
+            };
+            let samples = {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    let mut v = Vec::new();
+                    while !stop.load(Ordering::Relaxed) {
+                        let s = udp_socket_use(&[addr]).unwrap()[0];
+                        let n = udp_full_drops().or(s.drops).unwrap();
+                        v.push((s.queued * 100 / s.limit.unwrap_or(limit).max(1), n));
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    v
+                })
+            };
+            let (_, before) = look();
+            let start = Instant::now();
+            let mut sent = 0u64;
+            let mut due = 0f64;
+            let mut bursts = 0u64;
+            while start.elapsed() < Duration::from_secs(3) {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                if every == 0 {
+                    due = ms * (cap * share) as f64 / 100.0 / 100.0;
+                } else if ms as u64 / every >= bursts {
+                    bursts += 1;
+                    due += (cap * share) as f64 / 100.0;
+                }
+                while (sent as f64) < due {
+                    let _ = sender.send_to(&[7; SIZE], addr);
+                    sent += 1;
+                }
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            std::thread::sleep(Duration::from_millis(350));
+            stop.store(true, Ordering::Relaxed);
+            reader.join().unwrap();
+            let samples = samples.join().unwrap();
+            let (_, after) = look();
+            while sock.recv_from(&mut b).is_ok() {
+                got.fetch_add(1, Ordering::Relaxed);
+            }
+            let lost = sent - got.load(Ordering::Relaxed);
+            let counter = after - before;
+            let mut line = String::new();
+            for t in THRESHOLDS {
+                let mut counted = 0;
+                for w in samples.windows(2) {
+                    if w[0].0.max(w[1].0) >= t {
+                        counted += w[1].1 - w[0].1;
+                    }
+                }
+                line += &format!(" {t}%:{}", counted * 100 / counter.max(1));
+            }
+            let fills: Vec<String> = samples.iter().map(|s| s.0.to_string()).collect();
+            println!("\n{name}\n  sent {sent}, lost {lost}, the counter rose by {counter}");
+            println!("  share of the counter's rise counted, by threshold:{line}");
+            println!("  fill at each sample: {}", fills.join(" "));
+        }
+    }
 }
