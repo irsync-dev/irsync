@@ -2319,7 +2319,9 @@ digits of a BLAKE3 hash of the whole name is put before the suffix, so two
 long names with the same beginning still get different temporary files.
 
 Names that start with .irsync. and end in .part or .tmp are never listed,
-never accepted from a peer and never created as destinations.
+never accepted from a peer and never created as destinations. That holds in
+any mix of upper and lower case, such as .IRSYNC.x.TMP, and on every system:
+Windows and most Mac volumes take such a name for the temporary file itself.
 
 With a --delete flag, a directory that the source removed and that holds
 nothing but such files is removed together with them, unless another process

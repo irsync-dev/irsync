@@ -90,6 +90,42 @@ async fn peer_listing_temp_name_is_rejected() {
     assert_eq!(out.exit_code(), 23);
 }
 
+/// A temporary name in another case is refused like the name itself: a
+/// directory that ignores case takes `.IRSYNC.x.PART` for the `.part` of
+/// `x` (#1233).
+#[tokio::test]
+async fn peer_listing_temp_name_in_another_case_is_rejected() {
+    let h = Harness::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("victim");
+    fs::write(&victim, b"keep me").unwrap();
+    fs::write(h.local.path().join("x"), b"real content").unwrap();
+    let target = victim.as_os_str().as_encoded_bytes().to_vec();
+    let out = push_with(
+        &h,
+        b"",
+        vec![
+            entry(b".IRSYNC.x.PART", Kind::Symlink, 0, &target),
+            entry(b".Irsync.y.Tmp", Kind::Regular, 3, b""),
+        ],
+    )
+    .await;
+    assert!(
+        has_error(&out, b".IRSYNC.x.PART", "reserved"),
+        "{:?}",
+        out.errors
+    );
+    assert!(has_error(&out, b".Irsync.y.Tmp", "reserved"));
+    assert!(fs::symlink_metadata(h.export.path().join(".IRSYNC.x.PART")).is_err());
+    assert!(fs::symlink_metadata(h.export.path().join(".Irsync.y.Tmp")).is_err());
+    assert_eq!(
+        fs::read(h.export.path().join("x")).unwrap(),
+        b"real content"
+    );
+    assert_eq!(fs::read(&victim).unwrap(), b"keep me");
+    assert_eq!(out.exit_code(), 23);
+}
+
 #[tokio::test]
 async fn hardlink_target_outside_root_rejected() {
     let h = Harness::new().await;

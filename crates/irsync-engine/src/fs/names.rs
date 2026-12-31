@@ -181,7 +181,7 @@ pub(crate) fn form_key(name: &[u8]) -> Vec<u8> {
 
 /// `c` with its case folded in full, as APFS does: `ß` and `ẞ` become
 /// `ss`. A dotless `ı` stays apart from `i`, whose uppercase it shares.
-fn fold_full(c: char) -> impl Iterator<Item = char> {
+pub(crate) fn fold_full(c: char) -> impl Iterator<Item = char> {
     let dotless = (c == 'ı').then_some(c);
     let folded = c
         .to_lowercase()
