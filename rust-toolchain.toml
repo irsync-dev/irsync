@@ -1,5 +1,5 @@
 # The Rust version for local builds, CI and releases. Raise it on purpose
 # (and run the full regression), not whenever a new stable comes out.
 [toolchain]
-channel = "1.100.0"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
