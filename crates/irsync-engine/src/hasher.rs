@@ -7,7 +7,7 @@
 //! run is quick again.
 
 use crate::fs::paths::RelPath;
-use crate::index::{IndexHandle, NewEntry};
+use crate::index::{BatchReader, IndexHandle, NewEntry};
 use crate::scan::ScanItem;
 use crate::telemetry::meter::{Activity, Counter, Meter};
 use irsync_proto::chunk::{digest_reader, FileDigest};
@@ -201,7 +201,12 @@ pub(crate) fn check_unchanged(
 
 fn lookup(index: &IndexHandle, path: &RelPath, want: Freshness) -> io::Result<Option<FileDigest>> {
     let found = index.read(|r| r.get_entry(path)).map_err(io_err)?;
-    let Some(ie) = found else { return Ok(None) };
+    Ok(fresh_digest(found, want))
+}
+
+/// The digest of index row `found`, if its stat matches `want`.
+fn fresh_digest(found: Option<crate::index::IndexEntry>, want: Freshness) -> Option<FileDigest> {
+    let ie = found?;
     let a = &ie.entry;
     // The digest depends on the content only: mode and ids are not
     // compared (a change to them moves the change time anyway).
@@ -212,7 +217,37 @@ fn lookup(index: &IndexHandle, path: &RelPath, want: Freshness) -> io::Result<Op
         inode: a.inode,
         ..want
     };
-    Ok(if have == want { ie.digest } else { None })
+    if have == want {
+        ie.digest
+    } else {
+        None
+    }
+}
+
+/// [`Hasher::cached`] for a run of files, such as a walk's, sharing read
+/// transactions (see [`BatchReader`]).
+pub struct CachedLookups {
+    reader: BatchReader,
+    force: bool,
+}
+
+impl CachedLookups {
+    /// As [`Hasher::cached`].
+    pub fn cached(&mut self, item: &ScanItem) -> io::Result<Option<FileDigest>> {
+        if self.force {
+            return Ok(None);
+        }
+        let found = self
+            .reader
+            .read(|r| r.get_entry(&item.path))
+            .map_err(io_err)?;
+        Ok(fresh_digest(found, freshness_of(item)))
+    }
+
+    /// Call before a wait: ends the shared read transaction.
+    pub fn pause(&mut self) {
+        self.reader.pause();
+    }
 }
 
 impl Hasher {
@@ -292,6 +327,14 @@ impl Hasher {
             return Ok(None);
         }
         lookup(&self.index, &item.path, freshness_of(item))
+    }
+
+    /// [`Hasher::cached`] for a run of files, in shared read transactions.
+    pub fn cached_lookups(&self) -> CachedLookups {
+        CachedLookups {
+            reader: self.index.batch_reader(),
+            force: self.force,
+        }
     }
 
     /// Waits until the digests stored so far are in the index (they are
