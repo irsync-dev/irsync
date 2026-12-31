@@ -339,7 +339,7 @@ Run `tools/dev-setup.sh --check` before any `tools/ci.sh` job, and do
 not run the job unless the tools are in shape: the check must end with
 `Ready.` (exit 0), and no line marked `missing ... (optional)` may name
 a tool that job needs. Such a line says what the tool is for; the pinned
-pandoc (`pandoc 3.14, for the text man pages`), for example, is optional
+pandoc (`pandoc 3.15, for the text man pages`), for example, is optional
 for setup but `check` fails without it. When something is missing, run
 `tools/dev-setup.sh` to install it, then check again. If it cannot
 install it (a system tool, or no network), stop and tell the user what is

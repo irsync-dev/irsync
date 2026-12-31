@@ -29,14 +29,14 @@ rules:
       - prerelease.yml # on purpose: the Mac build's macos-signing secrets reach release.yml only with inherit, and none is stored repo-wide
   self-repository:
     # zizmor suggests calling our own workflows as `uses: $/.github/workflows/X.yml`
-    # instead of `uses: ./.github/workflows/X.yml`. actionlint 1.7.7, which CI
+    # instead of `uses: ./.github/workflows/X.yml`. actionlint 1.7.12, which CI
     # pins, reports the `$/` form as an error, so the files keep `./`.
     ignore:
-      - release-gate.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - release-distribute.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - ci.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - macos.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - prerelease.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - prerelease-extra.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - freebsd.yml # file-wide on purpose: keeps uses ./.github/workflows/book.yml, because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - release.yml # file-wide on purpose: keeps uses ./.github/workflows/book.yml (release-yml.sh), because actionlint 1.7.7 rejects the $/ form zizmor suggests
+      - release-gate.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - release-distribute.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - ci.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - macos.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - prerelease.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - prerelease-extra.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - freebsd.yml # file-wide on purpose: keeps uses ./.github/workflows/book.yml, because actionlint 1.7.12 rejects the $/ form zizmor suggests
+      - release.yml # file-wide on purpose: keeps uses ./.github/workflows/book.yml (release-yml.sh), because actionlint 1.7.12 rejects the $/ form zizmor suggests

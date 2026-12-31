@@ -221,15 +221,15 @@ tool_target() {
 # in ci.yml and here, and take the hashes from the .sha256 file next to each
 # archive on the release page; tools/tests/test_dev_setup.py holds the two together.
 uv_pin=$(sed -n 's/.*[ ,:]uv@\([0-9.]*\).*/\1/p' "$root/.github/workflows/ci.yml" | sed -n 1p)
-uv_hashes_for=0.13.8
+uv_hashes_for=0.14.0
 uv_sha256() {
     case $1 in
-        x86_64-unknown-linux-musl) echo 61fb26dabc4f0cf1d050fc6c67d40e43e4fae2994af21ebc1e050b233bf2b5ed ;;
-        aarch64-unknown-linux-musl) echo 0c6f8593fcf1eadfc60e663b685c408267559d7c5d61c689bbb9f3a7e369ba32 ;;
-        x86_64-apple-darwin) echo a04c2ffeac28b2003a2c13caf538ab425fcd7def3e4a41571f4a8fb370a66af3 ;;
-        aarch64-apple-darwin) echo 6b71028a6b904f2ae3340ef52e595512de807d06c0a20eaef2f692581b246558 ;;
-        x86_64-pc-windows-msvc) echo 529e78a9cec6cd7e3e014f7ecd8bda0c113969d4ed0f2efeedb85c30943325b8 ;;
-        aarch64-pc-windows-msvc) echo 59e6d919bed1f72035e622a7c930058f08a8931c4c78ceaf9f56e7fb74dd2c48 ;;
+        x86_64-unknown-linux-musl) echo faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08 ;;
+        aarch64-unknown-linux-musl) echo b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c ;;
+        x86_64-apple-darwin) echo 07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45 ;;
+        aarch64-apple-darwin) echo 9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1 ;;
+        x86_64-pc-windows-msvc) echo 4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f ;;
+        aarch64-pc-windows-msvc) echo 8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404 ;;
     esac
 }
 uv_for="for the Python programs (tools/*.py)"
