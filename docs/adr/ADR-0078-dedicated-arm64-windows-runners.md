@@ -1,11 +1,11 @@
-# DRAFT: Core maintainers' arm64 Windows jobs on dedicated runners too
+# ADR-0078: Core maintainers' arm64 Windows jobs on dedicated runners too
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-31
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
 - **Issues:** [#1391](https://github.com/irsync-dev/irsync/issues/1391)
-- **Pull requests:** none yet
+- **Pull requests:** [#1397](https://github.com/irsync-dev/irsync/pull/1397)
 - **Supersedes:** none. It amends
   [ADR-0069](ADR-0069-dedicated-arm64-runners.md), which stays in force for
   everything this record does not change.

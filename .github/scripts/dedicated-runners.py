@@ -6,7 +6,7 @@
 """Says whether this run may use the dedicated runners
 (docs/adr/ADR-0066-dedicated-runners.md,
 docs/adr/ADR-0069-dedicated-arm64-runners.md and
-docs/adr/DRAFT-1391-dedicated-arm64-windows-runners.md), as eight lines ready
+docs/adr/ADR-0078-dedicated-arm64-windows-runners.md), as eight lines ready
 for $GITHUB_OUTPUT:
 
     dedicated=true or dedicated=false

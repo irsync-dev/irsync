@@ -129,7 +129,7 @@ gh pr ready N    # fewer than eight: start its CI
   (x86_64 and arm64), arm64 Windows, the short checks, the Mac and a FreeBSD
   build started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
   ADR-0069-dedicated-arm64-runners,
-  DRAFT-1391-dedicated-arm64-windows-runners): the repository
+  ADR-0078-dedicated-arm64-windows-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
   on GitHub's runners as above. Those runs take fewer of GitHub's slots,
   but the limit of eight still holds. When the dedicated runners are down,

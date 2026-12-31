@@ -187,7 +187,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     # ARM64 on a dedicated runner for a core maintainer's run
-    # (DRAFT-1391-dedicated-arm64-windows-runners).
+    # (ADR-0078-dedicated-arm64-windows-runners).
     runs-on: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'aarch64-pc-windows-msvc' && fromJSON(needs.changes.outputs.windows_arm64) || matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -463,7 +463,7 @@ jobs:
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
     # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners), and
-    # arm64 Windows (DRAFT-1391-dedicated-arm64-windows-runners).
+    # arm64 Windows (ADR-0078-dedicated-arm64-windows-runners).
     runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64) || matrix.target == 'aarch64-pc-windows-msvc' && fromJSON(needs.changes.outputs.windows_arm64)) || matrix.runner }}
     timeout-minutes: 40
     strategy:
