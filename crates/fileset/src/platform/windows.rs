@@ -334,6 +334,10 @@ pub fn path_to_rel(rel: &Path) -> Vec<u8> {
 /// Names Windows keeps at the top of an NTFS volume: `System Volume
 /// Information` cannot be read, and `$RECYCLE.BIN` holds every user's
 /// deleted files. The walk neither records nor descends them.
+///
+/// irsync has a list of its own (`BUILTIN_EXCLUDES` in `irsync-platform`),
+/// and `tests/system_folder_lists.rs` of the `irsync` crate fails when the
+/// two differ: change both together.
 pub const BUILTIN_EXCLUDES: &[&str] = &["$RECYCLE.BIN", "System Volume Information"];
 
 /// Whether the name `name` is one of the [`BUILTIN_EXCLUDES`], ignoring

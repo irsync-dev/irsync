@@ -252,6 +252,10 @@ fn fat_volume(_: &OwnedFd) -> Option<crate::Volume> {
     None
 }
 
+/// The names the system keeps for itself at the top of a volume: on Unix
+/// none.
+pub const BUILTIN_EXCLUDES: &[&str] = &[];
+
 /// Whether `name` at the top of a volume is one the system keeps there for
 /// itself, which a walk leaves out: on Unix no name is.
 pub fn is_builtin_exclude(_name: &[u8]) -> bool {

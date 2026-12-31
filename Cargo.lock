@@ -2329,6 +2329,7 @@ dependencies = [
  "blake3",
  "console",
  "dirs",
+ "fileset",
  "futures-util",
  "iroh",
  "irsync-cli",
