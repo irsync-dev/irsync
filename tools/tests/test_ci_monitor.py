@@ -245,6 +245,80 @@ class StallTests(unittest.TestCase):
         self.assertEqual([(s[0] - self.START, s[2]) for s in peaks.stalls()], [(11, 6.0)])
 
 
+class FactsTests(unittest.TestCase):
+    """summary.json: what the Markdown tells, as numbers."""
+    START = FreezeTests.START
+
+    def peaks(self):
+        peaks = monitor.Peaks()
+        rustc = {"time": 0, "pid": 7, "name": "rustc", "crate": "irsync", "rss_bytes": 3 * 2**30, "top_by": "rss"}
+        for i, (gap, memory, kind) in enumerate([(1.0, 100, "."), (1.0, 300, "."), (1.0, 200, "."),
+                                                 *[(1.0, 200, "F")] * 6, (7.0, 200, "."), (1.0, 200, ".")]):
+            peaks.add({"time": self.time(i, gap), "job": "check", "step": "1" if i < 3 else "2",
+                       "cpu_percent": 5.0 if kind == "F" else 50.0, "memory_used_bytes": memory,
+                       "stalled_io_percent": 99.0 if kind == "F" else 2.0,
+                       "disk_read_bytes_per_s": 10, "net_sent_bytes_per_s": 4, "cpu0": 50.0,
+                       "disk_used_bytes:/": 1000 + 10 * i, "disk_free_bytes:/": 9000 - 10 * i},
+                      [rustc] if i == 1 else [], gap)
+        return peaks
+
+    def time(self, i, gap):
+        self.now = (self.now if i else self.START) + gap
+        return self.now
+
+    def facts(self):
+        sizes = [{"kind": "target", "path": ".", "bytes": 5000, "complete": False},
+                 {"kind": "target", "path": "debug", "bytes": 4000, "complete": False},
+                 {"kind": "cargo", "path": ".", "bytes": 700, "complete": True},
+                 {"kind": "program", "path": "irsync", "bytes": 60, "complete": True}]
+        return monitor.facts(self.peaks(), sizes, 1.25)
+
+    def test_the_numbers(self):
+        f = self.facts()
+        self.assertEqual((f["version"], f["samples"], f["seconds"], f["monitor_cpu_seconds"]), (1, 11, 17.0, 1.25))
+        self.assertEqual(f["peak"]["memory_used_bytes"], 300)
+        self.assertEqual(f["peak"]["cpu_percent"], 50.0)
+        # Not each core: system.csv has them.
+        self.assertNotIn("cpu0", f["peak"])
+        self.assertAlmostEqual(f["average"]["memory_used_bytes"], (100 + 300 + 200 * 15) / 17)
+        # What a rate adds up to over the run, without the "per second".
+        self.assertEqual(f["total"], {"disk_read_bytes": 170, "net_sent_bytes": 68})
+        # A drive is told of once, not as a column of its own in the peaks.
+        self.assertEqual(f["drives"], [{"drive": "/", "least_free_bytes": 8900, "grown_bytes": 100}])
+        self.assertFalse([k for part in ("peak", "average") for k in f[part] if ":" in k])
+        self.assertEqual(f["sizes"], {"target": {"bytes": 5000, "complete": False},
+                                      "cargo": {"bytes": 700, "complete": True}})
+
+    def test_processes_by_name_only(self):
+        f = self.facts()
+        rustc = {"name": "rustc", "crate": "irsync", "rss_bytes": 3 * 2**30}
+        self.assertEqual(f["at_memory_peak"], {"step": "1", "processes": [rustc]})
+        self.assertEqual(f["largest_process"], rustc)
+        self.assertIsNone(monitor.facts(monitor.Peaks(), [], 0.0)["largest_process"])
+
+    def test_freezes_and_stalls(self):
+        f = self.facts()
+        self.assertEqual(f["freezes"], [{"start": self.START + 3, "end": self.START + 9, "job": "check",
+                                         "step": "2", "still_going": False}])
+        self.assertEqual(f["stalls"], [{"start": self.START + 9, "end": self.START + 16, "seconds_lost": 6.0,
+                                        "job": "check", "step": "2", "still_going": False}])
+
+    def test_the_markdown_tells_the_same(self):
+        info = {"cpu": "x", "cores": 2, "memory_bytes": 2**30}
+        text = monitor.summary(info, self.peaks(), [], [], 1.25)
+        self.assertIn("| 08:00:03 to 08:00:09 | 6 | 2 |", text)
+        self.assertIn("| 08:00:09 to 08:00:16 | 6 of 7 | 2 |", text)
+        self.assertIn("- At the memory peak, in step 1: rustc (irsync) 3.0 GiB", text)
+        self.assertIn("- The monitor itself: 1.2 s of CPU time, 11 samples", text)
+
+    def test_it_is_plain_json(self):
+        # No NaN, no endless digits, and nothing of an empty run breaks it.
+        for peaks in (self.peaks(), monitor.Peaks()):
+            text = monitor.as_json(monitor.facts(peaks, [], 1 / 3))
+            self.assertEqual(json.loads(text, parse_constant=self.fail)["monitor_cpu_seconds"], 0.333)
+        self.assertNotIn("NaN", monitor.as_json({"a": float("nan"), "b": [float("inf")]}))
+
+
 @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class RecordTests(unittest.TestCase):
     def setUp(self):
@@ -299,6 +373,11 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(info["runner_name"], "ci-test-1")
         with open(self.page) as f:
             self.assertIn("| Memory |", f.read())
+        with open(os.path.join(self.out, "summary.json")) as f:
+            facts = json.load(f)
+        self.assertEqual(facts["version"], 1)
+        self.assertGreater(facts["samples"], 2)
+        self.assertGreater(facts["peak"]["memory_used_bytes"], 0)
 
     def test_start_and_stop_in_two_commands(self):
         script = os.path.join(ROOT, "tools", "ci-monitor.sh")
