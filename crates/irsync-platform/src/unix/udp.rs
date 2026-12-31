@@ -37,15 +37,82 @@ pub fn udp_socket_use(addrs: &[SocketAddr]) -> Option<Vec<UdpSocketUse>> {
     )
 }
 
+/// The receive queues of this process's UDP sockets bound to `addrs`.
+/// `None` where the system does not report them, or the report cannot be
+/// read.
+#[cfg(target_os = "freebsd")]
+pub fn udp_socket_use(addrs: &[SocketAddr]) -> Option<Vec<UdpSocketUse>> {
+    Some(
+        freebsd::socket_fds()?
+            .into_iter()
+            .filter_map(freebsd::udp_use)
+            .filter(|u| addrs.iter().any(|a| same_addr(a, &u.addr)))
+            .collect(),
+    )
+}
+
 /// Not read on this system yet.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]
 pub fn udp_socket_use(_addrs: &[SocketAddr]) -> Option<Vec<UdpSocketUse>> {
+    None
+}
+
+/// The datagrams this machine did not deliver because a socket's receive
+/// queue was full, since it started: the kernel's `udps_fullsock`. It
+/// counts every program's sockets together, so a rise is this process's
+/// only while its own queue is full (ADR-0077).
+/// `None` when the kernel's answer is too short to hold it.
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+pub fn udp_full_drops() -> Option<u64> {
+    use nix::libc;
+
+    // `struct udpstat` in `<netinet/udp_var.h>`: `udps_fullsock` is the
+    // seventh field of 32 bits on macOS, and the eighth of 64 on FreeBSD.
+    #[cfg(target_os = "macos")]
+    const AT: usize = 6 * 4;
+    #[cfg(target_os = "macos")]
+    const WIDTH: usize = 4;
+    #[cfg(target_os = "freebsd")]
+    const AT: usize = 7 * 8;
+    #[cfg(target_os = "freebsd")]
+    const WIDTH: usize = 8;
+
+    let mut b = [0u8; 1024];
+    let mut len = b.len();
+    // SAFETY: `b` is writable for `len` bytes, the name is a C string, and
+    // no new value is set. The kernel copies bytes out, so `b` needs no
+    // alignment, and it sets `len` to what it wrote.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"net.inet.udp.stats".as_ptr(),
+            b.as_mut_ptr().cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || len < AT + WIDTH {
+        return None;
+    }
+    let mut n = [0u8; 8];
+    n[..WIDTH].copy_from_slice(&b[AT..AT + WIDTH]);
+    Some(if WIDTH == 4 {
+        u64::from(u32::from_ne_bytes([n[0], n[1], n[2], n[3]]))
+    } else {
+        u64::from_ne_bytes(n)
+    })
+}
+
+/// `None`: Linux counts the drops of each socket, and the others are not
+/// read.
+#[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
+pub fn udp_full_drops() -> Option<u64> {
     None
 }
 
 /// The same address and port; an IPv6 scope or flow label does not count,
 /// since the kernel's report has none.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
 fn same_addr(a: &SocketAddr, b: &SocketAddr) -> bool {
     a.ip() == b.ip() && a.port() == b.port()
 }
@@ -195,6 +262,193 @@ mod macos {
     }
 }
 
+#[cfg(target_os = "freebsd")]
+mod freebsd {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    use nix::libc;
+
+    use crate::UdpSocketUse;
+
+    /// This process's descriptors that are sockets, from the
+    /// `kern.proc.filedesc` sysctl: a row of `struct kinfo_file`, each as
+    /// long as its first field says.
+    pub fn socket_fds() -> Option<Vec<libc::c_int>> {
+        let pid = libc::c_int::try_from(std::process::id()).ok()?;
+        let mib = [
+            libc::CTL_KERN,
+            libc::KERN_PROC,
+            libc::KERN_PROC_FILEDESC,
+            pid,
+        ];
+        let mut need: libc::size_t = 0;
+        // SAFETY: a null buffer asks for the size needed, which goes into
+        // `need`; nothing else is written.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_ptr(),
+                mib.len() as libc::c_uint,
+                std::ptr::null_mut(),
+                &raw mut need,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        // Some room for descriptors opened in between; the rest wait for
+        // the next call.
+        let mut b = vec![0u8; need + need / 3 + 4096];
+        let mut len: libc::size_t = b.len();
+        // SAFETY: `b` is writable for `len` bytes. The kernel copies bytes
+        // out, so `b` needs no alignment, and sets `len` to what it wrote.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_ptr(),
+                mib.len() as libc::c_uint,
+                b.as_mut_ptr().cast(),
+                &raw mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        Some(socket_fds_in(b.get(..len)?))
+    }
+
+    /// The socket descriptors in a row of `struct kinfo_file`, which starts
+    /// with `kf_structsize`, `kf_type` and `kf_fd`, an `int` each.
+    pub(super) fn socket_fds_in(mut rows: &[u8]) -> Vec<libc::c_int> {
+        let int = |b: &[u8], at: usize| {
+            let four: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
+            Some(libc::c_int::from_ne_bytes(four))
+        };
+        let mut fds = Vec::new();
+        while let (Some(size), Some(kind), Some(fd)) = (int(rows, 0), int(rows, 4), int(rows, 8)) {
+            // A descriptor below zero is not one: the working directory,
+            // the program's text and the like.
+            if kind == libc::KF_TYPE_SOCKET && fd >= 0 {
+                fds.push(fd);
+            }
+            let Some(rest) = usize::try_from(size)
+                .ok()
+                .filter(|n| *n >= 12)
+                .and_then(|n| rows.get(n..))
+            else {
+                break;
+            };
+            rows = rest;
+        }
+        fds
+    }
+
+    /// An `int` socket option of `fd`.
+    fn option(fd: libc::c_int, name: libc::c_int) -> Option<libc::c_int> {
+        let mut v: libc::c_int = 0;
+        let mut len = size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: `v` is writable for `len` bytes, the size of the `int`
+        // these options hold. A descriptor closed or reused meanwhile gives
+        // an error or another socket's value, which the caller tells apart
+        // by the address.
+        let rc = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                name,
+                (&raw mut v).cast(),
+                &raw mut len,
+            )
+        };
+        (rc == 0).then_some(v)
+    }
+
+    /// The address `fd` is bound to, when it is an IPv4 or IPv6 socket.
+    fn bound_to(fd: libc::c_int) -> Option<SocketAddr> {
+        // SAFETY: all zeros is a valid `sockaddr_storage`.
+        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let mut len = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+        // SAFETY: `ss` is writable for `len` bytes and large enough for
+        // any address.
+        let rc = unsafe { libc::getsockname(fd, (&raw mut ss).cast(), &raw mut len) };
+        if rc != 0 {
+            return None;
+        }
+        match libc::c_int::from(ss.ss_family) {
+            libc::AF_INET => {
+                // SAFETY: the kernel wrote a `sockaddr_in` for this family,
+                // and `sockaddr_storage` is at least as large and as
+                // strictly aligned.
+                let a: libc::sockaddr_in = unsafe { std::ptr::read((&raw const ss).cast()) };
+                let ip = Ipv4Addr::from(a.sin_addr.s_addr.to_ne_bytes());
+                Some(SocketAddr::new(ip.into(), u16::from_be(a.sin_port)))
+            }
+            libc::AF_INET6 => {
+                // SAFETY: as above, for a `sockaddr_in6`.
+                let a: libc::sockaddr_in6 = unsafe { std::ptr::read((&raw const ss).cast()) };
+                let ip = Ipv6Addr::from(a.sin6_addr.s6_addr);
+                Some(SocketAddr::new(ip.into(), u16::from_be(a.sin6_port)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The receive queue of `fd`, when it is (still) a UDP socket.
+    pub fn udp_use(fd: libc::c_int) -> Option<UdpSocketUse> {
+        if option(fd, libc::SO_TYPE)? != libc::SOCK_DGRAM {
+            return None;
+        }
+        let addr = bound_to(fd)?;
+        let mut queued: libc::c_int = 0;
+        // SAFETY: `FIONREAD` writes one `int`, into `queued`.
+        let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut queued) };
+        if rc != 0 {
+            return None;
+        }
+        Some(UdpSocketUse {
+            addr,
+            // The descriptor: a socket bound again gets its drops from the
+            // machine's counter, which needs no socket told apart.
+            id: u64::try_from(fd).ok()?,
+            queued: u64::try_from(queued).ok()?,
+            limit: Some(u64::try_from(option(fd, libc::SO_RCVBUF)?).ok()?),
+            drops: None,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_socket_descriptors_are_listed() {
+            let row = |size: i32, kind: i32, fd: i32| {
+                let mut b = vec![0u8; size as usize];
+                for (at, v) in [(0, size), (4, kind), (8, fd)] {
+                    b[at..at + 4].copy_from_slice(&v.to_ne_bytes());
+                }
+                b
+            };
+            let rows = [
+                row(64, 1, 0),
+                row(200, libc::KF_TYPE_SOCKET, 7),
+                row(16, libc::KF_TYPE_SOCKET, -1),
+                row(12, libc::KF_TYPE_SOCKET, 9),
+            ]
+            .concat();
+            assert_eq!(socket_fds_in(&rows), [7, 9]);
+            // A row cut short, or one that claims no length, ends the list.
+            assert_eq!(socket_fds_in(&rows[..70]), []);
+            assert_eq!(socket_fds_in(&row(12, libc::KF_TYPE_SOCKET, 3)[..11]), []);
+            let mut endless = row(12, libc::KF_TYPE_SOCKET, 3);
+            endless[..4].copy_from_slice(&0i32.to_ne_bytes());
+            assert_eq!(socket_fds_in(&endless), [3]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,9 +483,9 @@ mod tests {
     }
 
     /// A socket nobody reads, sent more than it can hold, reads as full;
-    /// where the system counts them, with drops. Another socket is not
-    /// reported.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// where the system counts them, with drops, of the socket or of the
+    /// machine. Another socket is not reported.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
     #[test]
     fn an_overfilled_socket_reads_as_full() {
         for local in ["127.0.0.1:0", "[::1]:0"] {
@@ -248,18 +502,24 @@ mod tests {
             };
             let empty = one("empty");
             assert_eq!((empty.addr, empty.queued), (addr, 0));
+            let machine = udp_full_drops();
+            assert_eq!(machine.is_some(), cfg!(not(target_os = "linux")));
             for _ in 0..20_000 {
                 // A full buffer may refuse on some systems; that is full too.
                 let _ = sender.send_to(&[7; 1200], addr);
             }
             let full = one("full");
             assert_eq!(full.id, empty.id);
-            assert!(full.queued > 100_000, "{full:?}");
+            // FreeBSD's sockets start at 42,080 bytes.
+            assert!(full.queued > 30_000, "{full:?}");
             if let Some(limit) = full.limit {
                 assert!(full.queued * 10 >= limit * 9, "{full:?}");
             }
             if let Some(drops) = full.drops {
                 assert!(drops > 0, "{full:?}");
+            }
+            if let Some(before) = machine {
+                assert!(udp_full_drops() > Some(before), "{before}");
             }
         }
     }

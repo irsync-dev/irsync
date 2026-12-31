@@ -119,6 +119,8 @@ pub struct Reporter {
     last_draw: Option<Instant>,
     /// The server as typed, for its UDP buffer warning.
     server_name: String,
+    /// What each kernel granted the UDP sockets: [this client, the server].
+    buffers: [Option<irsync_engine::net::udp_buffers::BufferProbe>; 2],
     /// Whether the UDP buffer warning was printed: [this client, the server].
     warned_buffers: [bool; 2],
 }
@@ -237,6 +239,7 @@ impl Reporter {
             lagged: 0,
             last_draw: None,
             server_name: "the server".to_string(),
+            buffers: [None; 2],
             warned_buffers: [false; 2],
         }
     }
@@ -466,8 +469,7 @@ impl Reporter {
             | Event::PeerSkipped(_)
             | Event::Settled(_)
             | Event::PlacedBefore(_)
-            | Event::Delete { .. }
-            | Event::UdpBuffers { .. } => {}
+            | Event::Delete { .. } => {}
             // On a terminal with the block, the block's `errors` section
             // shows it and main lists every failure once the block is gone.
             Event::Failed(p, msg) => {
@@ -479,25 +481,38 @@ impl Reporter {
                     *self.shown.entry((p, msg)).or_default() += 1;
                 }
             }
-            Event::SocketBuffers { server, probe } => self.warn_buffers(server, &probe),
+            // Kept for the warning, which waits for a dropped packet.
+            Event::SocketBuffers { server, probe } => {
+                self.buffers[usize::from(server)] = Some(probe)
+            }
+            Event::UdpBuffers { party, used } => {
+                self.warn_buffers(party == irsync_engine::session::Party::Peer, used.dropped);
+            }
         }
     }
 
     /// The warning for a kernel that caps the UDP buffers, once per
-    /// machine, on stderr like every other warning; above the block on a
-    /// terminal, so that someone who sends stderr elsewhere (`2>log`) finds
-    /// it there too (#380). None under `-q`.
-    fn warn_buffers(&mut self, server: bool, probe: &irsync_engine::net::udp_buffers::BufferProbe) {
+    /// machine, when that machine has dropped packets for a full buffer
+    /// (`dropped` above zero), or cannot tell (`None`): a cap that loses
+    /// nothing is no trouble (ADR-0077). On stderr
+    /// like every other warning; above the block on a terminal, so that
+    /// someone who sends stderr elsewhere (`2>log`) finds it there too
+    /// (#380). None under `-q`.
+    fn warn_buffers(&mut self, server: bool, dropped: Option<u64>) {
         use irsync_engine::net::udp_buffers::{warning_lines, Machine};
-        if self.quiet || std::mem::replace(&mut self.warned_buffers[usize::from(server)], true) {
+        let Some(probe) = self.buffers[usize::from(server)].filter(|p| p.capped()) else {
+            return;
+        };
+        if self.quiet || dropped == Some(0) || self.warned_buffers[usize::from(server)] {
             return;
         }
+        self.warned_buffers[usize::from(server)] = true;
         let machine = if server {
             Machine::Server(&self.server_name)
         } else {
             Machine::ThisClient
         };
-        let lines = warning_lines(probe, machine);
+        let lines = warning_lines(&probe, machine, dropped);
         let errors = &mut self.errors;
         self.screen.suspend(|| {
             for l in &lines {

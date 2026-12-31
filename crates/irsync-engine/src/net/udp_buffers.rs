@@ -174,7 +174,9 @@ const FIX: u64 = 16 << 20;
 
 /// The warning for a capped probe, one line each, without the
 /// `irsync: warning: ` prefix; empty when the kernel granted enough.
-pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
+/// `dropped` is how many packets that machine has lost to a full buffer,
+/// where the warning is about them (ADR-0077).
+pub fn warning_lines(p: &BufferProbe, m: Machine<'_>, dropped: Option<u64>) -> Vec<String> {
     if !p.capped() {
         return Vec::new();
     }
@@ -190,8 +192,13 @@ pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
         ProbeOs::Linux => format!("the kernel on {on} limits UDP buffers to {got}"),
         _ => format!("the kernel on {on} gives UDP buffers only {got}"),
     };
+    let lost = match dropped {
+        None => String::new(),
+        Some(1) => " and has dropped 1 packet".to_string(),
+        Some(n) => format!(" and has dropped {} packets", grouped(n)),
+    };
     let mut lines = vec![
-        format!("{first}; irsync asks for {}.", size(REQUESTED)),
+        format!("{first}{lost}; irsync asks for {}.", size(REQUESTED)),
         format!(
             "On a link with a long round trip, such as across an ocean, that loses \
              packets and slows the sync down. To fix it on {on}:"
@@ -219,6 +226,19 @@ pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
     }
     lines.push("see \"Tune the kernel for long-distance links\" in the manual".to_string());
     lines
+}
+
+/// `n` with a comma between each three digits: `1,204`.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `n` bytes in KiB below 1 MiB and in MiB from there, rounded down.
@@ -292,7 +312,7 @@ mod tests {
     #[test]
     fn server_on_linux() {
         assert_eq!(
-            warning_lines(&capped_on(ProbeOs::Linux), Machine::Server("aragorn")),
+            warning_lines(&capped_on(ProbeOs::Linux), Machine::Server("aragorn"), None),
             [
                 "the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.",
                 "On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on aragorn:",
@@ -306,7 +326,7 @@ mod tests {
     #[test]
     fn this_client_on_linux() {
         assert_eq!(
-            warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisClient),
+            warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisClient, None),
             [
                 "the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB.",
                 "On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on this machine:",
@@ -318,7 +338,7 @@ mod tests {
 
     #[test]
     fn this_daemon_on_linux() {
-        let lines = warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisDaemon);
+        let lines = warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisDaemon, None);
         assert_eq!(
             lines[0],
             "the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB."
@@ -330,7 +350,7 @@ mod tests {
     #[test]
     fn server_on_macos_and_freebsd() {
         for os in [ProbeOs::MacOs, ProbeOs::FreeBsd] {
-            let lines = warning_lines(&capped_on(os), Machine::Server("aragorn"));
+            let lines = warning_lines(&capped_on(os), Machine::Server("aragorn"), None);
             // What was read back is the socket's default, not the limit.
             assert_eq!(
                 lines[0],
@@ -342,13 +362,30 @@ mod tests {
     }
 
     #[test]
+    fn the_first_line_tells_the_drops() {
+        let first = |os, dropped| {
+            warning_lines(&capped_on(os), Machine::Server("aragorn"), Some(dropped)).remove(0)
+        };
+        assert_eq!(
+            first(ProbeOs::Linux, 1_240_003),
+            "the kernel on aragorn limits UDP buffers to 208 KiB and has dropped 1,240,003 packets; irsync asks for 7 MiB."
+        );
+        assert_eq!(
+            first(ProbeOs::FreeBsd, 1),
+            "the kernel on aragorn gives UDP buffers only 208 KiB and has dropped 1 packet; irsync asks for 7 MiB."
+        );
+        assert!(first(ProbeOs::MacOs, 999).contains(" dropped 999 packets;"));
+        assert!(first(ProbeOs::MacOs, 1000).contains(" dropped 1,000 packets;"));
+    }
+
+    #[test]
     fn size_is_the_smaller_and_rounds_down() {
         let p = BufferProbe {
             recv: 3 << 20 | 5,
             send: REQUESTED,
             os: ProbeOs::Linux,
         };
-        let lines = warning_lines(&p, Machine::ThisClient);
+        let lines = warning_lines(&p, Machine::ThisClient, None);
         assert!(
             lines[0].contains("limits UDP buffers to 3 MiB;"),
             "{}",
@@ -363,7 +400,7 @@ mod tests {
             send: REQUESTED,
             os: ProbeOs::Linux,
         };
-        assert!(warning_lines(&p, Machine::Server("aragorn")).is_empty());
+        assert!(warning_lines(&p, Machine::Server("aragorn"), Some(3)).is_empty());
     }
 
     #[test]

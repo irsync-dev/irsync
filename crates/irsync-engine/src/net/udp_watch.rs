@@ -11,10 +11,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::udp_buffers::{BufferProbe, ProbeOs};
-use crate::platform::{udp_socket_use, UdpSocketUse};
+use crate::platform::{udp_full_drops, udp_socket_use, UdpSocketUse};
 
 /// How often the buffers are sampled.
 const INTERVAL: Duration = Duration::from_millis(100);
+
+/// From this share on, a buffer counts as nearly full: a rise of the
+/// machine's drop counter is then this side's own (ADR-0077). A buffer
+/// that drops packets is emptied all the while, so a sample rarely finds
+/// it at 100%.
+const NEARLY_FULL: u8 = 50;
 
 /// How full a side's UDP receive buffer is. With several sockets (IPv4 and
 /// IPv6), the fullest one counts, and the drops of all.
@@ -62,6 +68,11 @@ struct Tally {
     dropped: u64,
     /// The drop count each socket had at the last sample.
     seen: HashMap<u64, u64>,
+    /// The machine's drop counter at the last sample, where no socket
+    /// counts its own.
+    machine: Option<u64>,
+    /// How full the buffer was at the last sample.
+    was: u8,
     started: bool,
 }
 
@@ -72,12 +83,19 @@ impl Tally {
             peak: 0,
             dropped: 0,
             seen: HashMap::new(),
+            machine: None,
+            was: 0,
             started: false,
         }
     }
 
-    /// `None` when no socket was found.
-    fn add<'a>(&mut self, sockets: impl Iterator<Item = &'a UdpSocketUse>) -> Option<UdpUse> {
+    /// `None` when no socket was found. `machine` is the drop counter of
+    /// the whole machine, where it has one and no socket counts its own.
+    fn add<'a>(
+        &mut self,
+        sockets: impl Iterator<Item = &'a UdpSocketUse>,
+        machine: Option<u64>,
+    ) -> Option<UdpUse> {
         // Linux counts its bookkeeping in the queue, and doubles the limit
         // to make room for it.
         let granted = match self.probe.os {
@@ -106,6 +124,27 @@ impl Tally {
         if !found {
             return None;
         }
+        if let (false, Some(now)) = (counted, machine) {
+            counted = true;
+            // Every program's drops are in it: they are this side's only
+            // when its own buffer was nearly full around then. A counter
+            // that went back has wrapped, and counts from there.
+            let rise = now.saturating_sub(self.machine.unwrap_or(now));
+            if percent.max(self.was) >= NEARLY_FULL {
+                self.dropped += rise;
+            }
+            self.machine = Some(now);
+        }
+        self.was = percent;
+        #[cfg(feature = "test-hooks")]
+        let (counted, forced) = match test_drops() {
+            Some(forced) => (forced.is_some(), forced),
+            None => (counted, None),
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Some(n) = forced {
+            self.dropped = n;
+        }
         self.started = true;
         self.peak = self.peak.max(percent);
         Some(UdpUse {
@@ -115,6 +154,17 @@ impl Tally {
             dropped: counted.then_some(self.dropped),
         })
     }
+}
+
+/// `IRSYNC_TEST_UDP_DROPS`: the drops every watch of this process reports,
+/// or `none` for a system that counts none. The outer `None`: not set.
+#[cfg(feature = "test-hooks")]
+fn test_drops() -> Option<Option<u64>> {
+    static DROPS: std::sync::OnceLock<Option<Option<u64>>> = std::sync::OnceLock::new();
+    *DROPS.get_or_init(|| {
+        let v = std::env::var("IRSYNC_TEST_UDP_DROPS").ok()?;
+        Some(v.trim().parse().ok())
+    })
 }
 
 /// Called with each new figure.
@@ -129,7 +179,7 @@ struct Watched {
 }
 
 impl Watched {
-    fn sample(&mut self, sockets: &[UdpSocketUse]) {
+    fn sample(&mut self, sockets: &[UdpSocketUse], machine: Option<u64>) {
         let same = |a: &SocketAddr, b: &SocketAddr| a.ip() == b.ip() && a.port() == b.port();
         let addrs = &self.addrs;
         let mine = sockets
@@ -138,7 +188,7 @@ impl Watched {
         // With no socket (closed, or being bound again), nothing waits.
         let now = self
             .tally
-            .add(mine)
+            .add(mine, machine)
             .or(lock(&self.last).map(|u| UdpUse { percent: 0, ..u }));
         let was = std::mem::replace(&mut *lock(&self.last), now);
         if let (Some(f), Some(now)) = (&self.on_change, now.filter(|n| Some(*n) != was)) {
@@ -182,10 +232,12 @@ fn run() {
         let Some(sockets) = udp_socket_use(&addrs) else {
             continue;
         };
+        // After the sockets: a drop it counts was of a buffer already full.
+        let machine = udp_full_drops();
         // A watch that started meanwhile has a newer sample of its own, and
         // its sockets may not be in this one.
         for w in lock(&WATCHES).list.iter_mut().filter(|w| w.id < upto) {
-            w.sample(&sockets);
+            w.sample(&sockets, machine);
         }
     }
 }
@@ -212,6 +264,7 @@ impl UdpWatch {
         }
         // The first sample is taken here: drops count from now.
         let sockets = udp_socket_use(&addrs).filter(|s| !s.is_empty())?;
+        let machine = udp_full_drops();
         let last = Arc::default();
         let mut w = lock(&WATCHES);
         if !w.running {
@@ -231,7 +284,7 @@ impl UdpWatch {
             last: Arc::clone(&last),
             on_change,
         };
-        watched.sample(&sockets);
+        watched.sample(&sockets, machine);
         w.list.push(watched);
         Some(UdpWatch { id, last })
     }
@@ -281,17 +334,21 @@ mod tests {
             socket(1, 7 * MIB, Some(0)),
             socket(2, 14 * MIB - 2048, Some(0)),
         ];
-        let u = t.add(full.iter()).unwrap();
+        let u = t.add(full.iter(), None).unwrap();
         assert_eq!((u.size, u.percent, u.peak), (7 * MIB, 100, 100));
-        let u = t.add([socket(1, 7 * MIB, Some(0))].iter()).unwrap();
+        let u = t.add([socket(1, 7 * MIB, Some(0))].iter(), None).unwrap();
         assert_eq!((u.percent, u.peak), (50, 100));
-        assert_eq!(t.add([].iter()), None);
+        assert_eq!(t.add([].iter(), None), None);
     }
 
     #[test]
     fn drops_count_from_the_first_sample_and_over_a_new_socket() {
         let mut t = Tally::new(probe(ProbeOs::Linux));
-        let mut dropped = |id, drops| t.add([socket(id, 0, Some(drops))].iter()).unwrap().dropped;
+        let mut dropped = |id, drops| {
+            let s = [socket(id, 0, Some(drops))];
+            // A socket that counts its own drops leaves the machine's alone.
+            t.add(s.iter(), Some(drops * 1000)).unwrap().dropped
+        };
         assert_eq!(dropped(1, 500), Some(0));
         assert_eq!(dropped(1, 520), Some(20));
         // Bound again after a network change.
@@ -306,8 +363,34 @@ mod tests {
             limit: Some(MIB),
             ..socket(1, MIB / 4, None)
         };
-        let u = t.add([s].iter()).unwrap();
+        let u = t.add([s].iter(), None).unwrap();
         assert_eq!((u.size, u.percent, u.dropped), (MIB, 25, None));
+    }
+
+    /// Where only the machine counts drops, a rise is this side's own when
+    /// its buffer was nearly full at this sample or the one before.
+    #[test]
+    fn the_machines_drops_count_only_beside_a_nearly_full_buffer() {
+        let mut t = Tally::new(probe(ProbeOs::MacOs));
+        let mut dropped = |percent: u64, machine: u64| {
+            let s = UdpSocketUse {
+                limit: Some(MIB),
+                ..socket(1, MIB * percent / 100, None)
+            };
+            t.add([s].iter(), Some(machine)).unwrap().dropped
+        };
+        // What the machine dropped before the watch began is not counted.
+        assert_eq!(dropped(10, 9000), Some(0));
+        // Another program's: this buffer is all but empty, now and before.
+        assert_eq!(dropped(3, 9040), Some(0));
+        assert_eq!(dropped(49, 9050), Some(0));
+        assert_eq!(dropped(50, 9057), Some(7));
+        // Emptied since, but full a sample ago.
+        assert_eq!(dropped(0, 9060), Some(10));
+        assert_eq!(dropped(0, 9100), Some(10));
+        // A counter of 32 bits that wrapped counts on from there.
+        assert_eq!(dropped(100, 5), Some(10));
+        assert_eq!(dropped(100, 8), Some(13));
     }
 
     #[test]
