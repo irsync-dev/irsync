@@ -126,9 +126,10 @@ gh pr ready N    # fewer than eight: start its CI
   first the macOS run's failed job, then `CI result`. A prerelease run does
   need its Mac.
 - **A core maintainer's runs use dedicated runners** for the Linux jobs
-  (x86_64 and arm64), the short checks, the Mac and a FreeBSD build
-  started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
-  ADR-0069-dedicated-arm64-runners): the repository
+  (x86_64 and arm64), arm64 Windows, the short checks, the Mac and a FreeBSD
+  build started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
+  ADR-0069-dedicated-arm64-runners,
+  DRAFT-1391-dedicated-arm64-windows-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
   on GitHub's runners as above. Those runs take fewer of GitHub's slots,
   but the limit of eight still holds. When the dedicated runners are down,

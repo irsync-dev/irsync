@@ -13,10 +13,12 @@ NAME is the job's own (and its target's), so two jobs never share a build
 folder. FOLDER is the build folder in the checkout, such as target.
 
 Between jobs the build folder lies in ~/.cache/irsync-ci/builds/NAME, where
-the checkout's cleanup does not reach it. take moves it into the checkout
-and keep moves it back, so every path in the build is the one it has on
-GitHub's runners. When a job dies before keep, the next checkout deletes
-the folder, and the next build starts afresh.
+the checkout's cleanup does not reach it. On Windows, when the build is on
+another drive than the home, it is DRIVE:\\irsync-ci instead: a folder cannot
+be moved to another drive. take moves the folder into place and keep moves it
+back, so every path in the build is the one it has on GitHub's runners. When a
+job dies before keep, the next checkout or take deletes the folder, and the
+next build starts afresh.
 
 take first makes room. It deletes
 
@@ -51,8 +53,13 @@ def say(msg):
     print(f"kept-rust: {msg}", flush=True)
 
 
-def store():
-    return os.path.join(os.path.expanduser("~"), ".cache", "irsync-ci")
+def store(folder, path=os.path):
+    """Where everything lies between jobs, on the drive of folder."""
+    home = path.expanduser("~")
+    drive = path.splitdrive(path.abspath(folder))[0]
+    if drive.lower() != path.splitdrive(home)[0].lower():
+        return path.join(drive + path.sep, "irsync-ci")
+    return path.join(home, ".cache", "irsync-ci")
 
 
 def size(folder):
@@ -112,11 +119,15 @@ def free_disk(builds, name):
 
 
 def take(name, folder):
-    root = store()
+    root = store(folder)
     builds = os.path.join(root, "builds")
     mine = os.path.join(builds, name)
     build, born = os.path.join(mine, "build"), os.path.join(mine, "born")
     os.makedirs(mine, exist_ok=True)
+    if os.path.isdir(folder):
+        # Only one outside the checkout is still there.
+        say(f"deleting the {folder} that a job that died left")
+        shutil.rmtree(folder)
     if os.path.isdir(build):
         reason = why_delete(build, born, shutil.disk_usage(root).total)
         if reason:
@@ -124,7 +135,6 @@ def take(name, folder):
             shutil.rmtree(build)
     free_disk(builds, name)
     if os.path.isdir(build):
-        # The checkout has removed what an earlier job left there.
         os.rename(build, folder)
         say(f"{folder} is the one of the last job")
     else:
@@ -132,9 +142,9 @@ def take(name, folder):
         say(f"{folder} starts empty")
 
 
-def toolchains():
+def toolchains(folder):
     """The folder for the toolchains, emptied once a week."""
-    home = os.path.join(store(), "rustup")
+    home = os.path.join(store(folder), "rustup")
     born = home + ".born"
     if too_old(born, MAX_TOOLCHAIN_AGE):
         if os.path.isdir(home):
@@ -151,7 +161,7 @@ def keep(name, folder):
         return
     # The finished archives: the next job must not find old ones.
     shutil.rmtree(os.path.join(folder, "distrib"), ignore_errors=True)
-    build = os.path.join(store(), "builds", name, "build")
+    build = os.path.join(store(folder), "builds", name, "build")
     if os.path.isdir(build):
         shutil.rmtree(build)
     os.rename(folder, build)
@@ -185,7 +195,7 @@ def main():
         return 0
     attempt(take, a.name, a.folder)
     settings = ["CARGO_INCREMENTAL=0"]
-    home = attempt(toolchains)
+    home = attempt(toolchains, a.folder)
     if home is not None:
         settings.append(f"KEPT_RUSTUP_HOME={home}")
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:

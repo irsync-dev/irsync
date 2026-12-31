@@ -687,22 +687,24 @@ SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
 restores `main`'s cache but never saves its own, because those would push
 `main`'s out of the repository's 10 GB.
 
-A core maintainer's runs use dedicated runners of our own (ADR-0066 and
-ADR-0069-dedicated-arm64-runners) for the x86_64 and arm64 Linux jobs, the
-short checks, the Mac and `freebsd.yml` started by hand, which there builds
-arm64 FreeBSD natively too; Windows, the prerelease runs and the releases
-stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is
+A core maintainer's runs use dedicated runners of our own (ADR-0066,
+ADR-0069-dedicated-arm64-runners and
+DRAFT-1391-dedicated-arm64-windows-runners) for the x86_64 and arm64 Linux
+jobs, arm64 Windows, the short checks, the Mac and `freebsd.yml` started by
+hand, which there builds arm64 FreeBSD natively too; x86_64 Windows, the
+prerelease runs and the releases stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is
 GitHub's own Mac.
 
 The dedicated runners do not use GitHub's cache. They keep their
 disks from job to job, so each keeps the toolchains and one build folder per
-job and target in `~/.cache/irsync-ci`, and Cargo's downloads in `~/.cargo`.
-`.github/scripts/kept-rust.sh` moves the build folder into the checkout
+job and target in `~/.cache/irsync-ci` (on Windows in `D:\irsync-ci`, on the
+drive of the builds), and Cargo's downloads in `~/.cargo`.
+`.github/scripts/kept-rust.sh` moves the build folder into place
 before the build and back out at the end. It deletes a build folder that is
 older than 30 days or takes more than 30 % of the disk, other jobs' folders
 when the disk fills up, and the toolchains after a week. The first job on each runner builds from scratch, and
 so does the job after one that died. If a build folder is ever broken,
-delete `~/.cache/irsync-ci` on that runner.
+delete that folder on that runner.
 
 ### What a `check` job spends its time on
 

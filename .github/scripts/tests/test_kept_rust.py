@@ -3,7 +3,9 @@ import collections
 import contextlib
 import importlib.util
 import io
+import ntpath
 import os
+import posixpath
 import shutil
 import tempfile
 import time
@@ -26,6 +28,7 @@ def load():
 class KeptRustScriptTests(unittest.TestCase):
     def setUp(self):
         self.kept = load()
+        self.real_store = self.kept.store
         self.tmp = tempfile.mkdtemp(prefix="kept-rust-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = os.path.join(self.tmp, "store")
@@ -34,7 +37,7 @@ class KeptRustScriptTests(unittest.TestCase):
         self.env = os.path.join(self.tmp, "env")
         # A disk with room, until a test says otherwise.
         self.disk = lambda: Usage(10**9, 0, 10**9)
-        for p in (mock.patch.object(self.kept, "store", lambda: self.store),
+        for p in (mock.patch.object(self.kept, "store", lambda _: self.store),
                   mock.patch.object(self.kept.shutil, "disk_usage", lambda _: self.disk()),
                   mock.patch.dict(os.environ, GITHUB_ENV=self.env)):
             p.start()
@@ -133,6 +136,28 @@ class KeptRustScriptTests(unittest.TestCase):
         self.age("rustup.born", 8)
         self.run_it("take", "other")
         self.assertFalse(os.path.exists(toolchain))
+
+    def test_the_store_is_on_the_drive_of_the_build_folder(self):
+        # A folder cannot be moved to another drive. On our Windows runners
+        # the home is on C: and the builds are on D:.
+        home = {"USERPROFILE": "C:\\Users\\runner", "HOME": "/home/runner"}
+        with mock.patch.dict(os.environ, home):
+            for path, folder, store in (
+                    (ntpath, "D:\\t", "D:\\irsync-ci"),
+                    (ntpath, "c:\\a\\target", "C:\\Users\\runner\\.cache\\irsync-ci"),
+                    (posixpath, "/work/target", "/home/runner/.cache/irsync-ci")):
+                with self.subTest(folder):
+                    self.assertEqual(self.real_store(folder, path), store)
+
+    def test_a_folder_a_dead_job_left_goes(self):
+        # Outside the checkout (CARGO_TARGET_DIR), no checkout removes it.
+        self.build(text="kept")
+        self.put(os.path.join(self.target, "debug", "half"))
+        self.assertIn("a job that died left", self.run_it("take"))
+        self.assertEqual(os.listdir(os.path.join(self.target, "debug")), ["irsync"])
+        # And with nothing kept, the next build starts afresh.
+        self.assertIn("starts empty", self.run_it("take"))
+        self.assertFalse(os.path.exists(self.target))
 
     def test_nothing_to_keep(self):
         self.run_it("take")

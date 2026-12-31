@@ -96,6 +96,7 @@ jobs:
       large: ${{ steps.runners.outputs.large }}
       small: ${{ steps.runners.outputs.small }}
       arm64: ${{ steps.runners.outputs.arm64 }}
+      windows_arm64: ${{ steps.runners.outputs.windows_arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -185,7 +186,9 @@ jobs:
     name: ${{ matrix.target }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
+    # ARM64 on a dedicated runner for a core maintainer's run
+    # (DRAFT-1391-dedicated-arm64-windows-runners).
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'aarch64-pc-windows-msvc' && fromJSON(needs.changes.outputs.windows_arm64) || matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -205,16 +208,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Newer Windows runner images have no unzip, which install-action needs
+      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
+      - name: Put an unzip on PATH
+        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
+      # No fallback: cargo-binstall would be handed the GitHub token, and a
+      # runner without a prebuilt cargo-nextest should fail loudly.
+      - name: Install cargo-nextest and uv
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-nextest@0.9.154,uv@0.14.0
+          fallback: none
+      # A dedicated runner keeps its build folder and toolchains on its own
+      # disk, not in GitHub's cache (#1139). The job's last step puts the
+      # build folder back.
+      - name: Take the build folder of the last job
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh take "windows-${{ matrix.target }}" "$CARGO_TARGET_DIR"
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
           # rustup's own folder, new and empty, for this and every later step:
           # only the toolchain installed here exists, not the runner image's,
           # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          # A dedicated runner has no rust-cache and keeps the folder.
+          export RUSTUP_HOME="${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}"
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           # Saved on main only: a pull request restores main's caches, but
           # nothing else can use its own, and over the repo's 10 GB they push
@@ -238,23 +260,13 @@ jobs:
       # With it back, cargo needs no network here. The file is crates.io's
       # fixed settings, as cargo itself saves them.
       - name: Put back the crates.io index settings rust-cache deletes
+        if: runner.environment != 'self-hosted'
         run: |
           for index in "${CARGO_HOME:-$HOME/.cargo}"/registry/index/index.crates.io-*/; do
             [ -d "$index" ] && [ ! -e "$index/config.json" ] || continue
             printf '{\n  "dl": "https://static.crates.io/crates",\n  "api": "https://crates.io"\n}' > "$index/config.json"
             echo "wrote $index/config.json"
           done
-      # Newer Windows runner images have no unzip, which install-action needs
-      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
-      - name: Put an unzip on PATH
-        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
-      # No fallback: cargo-binstall would be handed the GitHub token, and a
-      # runner without a prebuilt cargo-nextest should fail loudly.
-      - name: Install cargo-nextest and uv
-        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
-        with:
-          tool: cargo-nextest@0.9.154,uv@0.14.0
-          fallback: none
       # The ReFS tests run only when IRSYNC_TEST_REFS names a folder on a
       # ReFS volume. The runner images have none so far (D: is NTFS), so
       # look for one with room, use it if there is, and else let those
@@ -312,6 +324,9 @@ jobs:
             ${{ runner.temp }}/netstress-failed/*/run/DST/config/state/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Keep the build folder for the next job
+        if: always() && runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh keep "windows-${{ matrix.target }}" "$CARGO_TARGET_DIR"
 
   # The tests in .github/scripts/tests on Windows (#720), which the workflows
   # job runs on Linux and check on macOS. In a job of their own, next to the
@@ -447,8 +462,9 @@ jobs:
     needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
-    # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners).
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64)) || matrix.runner }}
+    # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners), and
+    # arm64 Windows (DRAFT-1391-dedicated-arm64-windows-runners).
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64) || matrix.target == 'aarch64-pc-windows-msvc' && fromJSON(needs.changes.outputs.windows_arm64)) || matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -545,6 +561,8 @@ jobs:
           # Where pandoc's own installer puts it, which tools/ci.sh and
           # packaging/dist/build.py look in, so CI builds like a developer's
           # machine and this job's PATH stays as it was.
+          # A dedicated runner still has the last job's.
+          rm -rf "$LOCALAPPDATA/Pandoc"
           pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/$f\" -DestinationPath \"$RUNNER_TEMP\"; Move-Item \"$RUNNER_TEMP/pandoc-$v\" \"$LOCALAPPDATA/Pandoc\""
           "$LOCALAPPDATA/Pandoc/pandoc.exe" --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
