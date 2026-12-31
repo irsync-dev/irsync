@@ -56,7 +56,7 @@ fn name_for(user: &str) -> String {
 }
 
 /// Its virtual account, as Windows names it in a grant.
-fn account(name: &str) -> String {
+fn virtual_name(name: &str) -> String {
     format!(r"NT SERVICE\{name}")
 }
 
@@ -306,7 +306,7 @@ pub fn run(
         // these folders, so this needs no admin; icacls keeps a grant
         // that is there already.
         if !as_user {
-            let who = account(&name);
+            let who = virtual_name(&name);
             for dir in folders(paths, state) {
                 if let Err(e) = grant(&dir, &who) {
                     eprintln!(
@@ -356,7 +356,7 @@ pub fn run(
         ),
         program: program.into(),
         args,
-        account: account(&name),
+        account: virtual_name(&name),
         user,
         folders: grants,
         replace: line.is_some(),
@@ -419,7 +419,7 @@ pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
     r.left.extend(
         admin::carry_out(&admin::Plan::Remove {
             name: name.clone(),
-            account: account(&name),
+            account: virtual_name(&name),
             folders: grants,
         })?
         .left,
