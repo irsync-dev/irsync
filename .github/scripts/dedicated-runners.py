@@ -4,12 +4,14 @@
 # dependencies = []
 # ///
 """Says whether this run may use the dedicated runners
-(docs/adr/ADR-0066-dedicated-runners.md and
-docs/adr/ADR-0069-dedicated-arm64-runners.md), as seven lines ready for
-$GITHUB_OUTPUT:
+(docs/adr/ADR-0066-dedicated-runners.md,
+docs/adr/ADR-0069-dedicated-arm64-runners.md and
+docs/adr/ADR-0078-dedicated-arm64-windows-runners.md), as eight lines ready
+for $GITHUB_OUTPUT:
 
     dedicated=true or dedicated=false
-    large=, small=, freebsd=, arm64=, macos=, freebsd_arm64=
+    large=, small=, freebsd=, arm64=, macos=, freebsd_arm64=,
+    windows_arm64=
                     the runners' labels, as JSON lists for runs-on
 
 Our Mac's label is macosx-26, not macos-26: that one is GitHub's own Mac,
@@ -47,6 +49,7 @@ LABELS = {
     "arm64": ["self-hosted", "zrh", "debian-13", "arm64", "large"],
     "macos": ["self-hosted", "zrh", "macosx-26", "arm64", "large"],
     "freebsd_arm64": ["self-hosted", "zrh", "freebsd-14", "arm64", "large"],
+    "windows_arm64": ["self-hosted", "zrh", "windows-11", "arm64", "large"],
 }
 EVENTS = ("push", "pull_request", "workflow_dispatch")
 

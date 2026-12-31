@@ -307,6 +307,7 @@ class KeptRustTests(unittest.TestCase):
     # Each job's name for its build folder, and that folder.
     JOBS = {("check.yml", "check"): '"check-$TARGET" target',
             ("ci.yml", "release-build"): '"release-build-${{ matrix.target }}" target',
+            ("ci.yml", "windows"): '"windows-${{ matrix.target }}" "$CARGO_TARGET_DIR"',
             ("ci.yml", "typecheck"): "typecheck target",
             ("ci.yml", "fuzz-build"): "fuzz-build fuzz/target",
             ("ci.yml", "web-app"): "web-app web/target"}
@@ -503,7 +504,8 @@ class CiWorkflowTests(unittest.TestCase):
                           "aarch64-pc-windows-msvc": "windows-11-arm"})
         self.assertNotIn("continue-on-error", win)
         self.assertIs(win["strategy"]["fail-fast"], False)
-        self.assertEqual(win["runs-on"], "${{ matrix.os }}")
+        # ARM64 on a dedicated runner for a core maintainer's run.
+        self.assertEqual(win["runs-on"], DedicatedRunnerTests.WINDOWS_RUNS_ON)
         self.assertEqual(win["defaults"]["run"]["shell"], "bash")
         # A short target dir, on the checkout's drive, and cached (#498).
         self.assertEqual(win["env"]["CARGO_TARGET_DIR"], "D:\\t")
@@ -1153,9 +1155,10 @@ class DedicatedRunnerTests(unittest.TestCase):
     MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("large", "ubuntu-26.04"),
              "workflows": ("small", "ubuntu-latest"), "deny": ("small", "ubuntu-latest"),
              "web-app": ("small", "ubuntu-latest")}
-    # The matrix jobs move their two musl Linux entries only: x86_64 to a
-    # large runner, arm64 to an arm64 one. A prerelease run's other entries
-    # (gnu, the Mac) stay on GitHub, as dedicated is false there.
+    # The matrix jobs move their two musl Linux entries, x86_64 to a large
+    # runner and arm64 to an arm64 one, and ARM64 Windows. x86_64 Windows
+    # stays on GitHub. So do a prerelease run's other entries (gnu, the Mac),
+    # as dedicated is false there.
     CHECK_RUNNER = ("${{ needs.changes.outputs.dedicated == 'true' && ("
                     "matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || "
                     "matrix.target == 'aarch64-unknown-linux-musl' && needs.changes.outputs.arm64"
@@ -1164,13 +1167,18 @@ class DedicatedRunnerTests(unittest.TestCase):
                              "matrix.target == 'x86_64-unknown-linux-musl' && "
                              "fromJSON(needs.changes.outputs.large) || "
                              "matrix.target == 'aarch64-unknown-linux-musl' && "
-                             "fromJSON(needs.changes.outputs.arm64)"
+                             "fromJSON(needs.changes.outputs.arm64) || "
+                             "matrix.target == 'aarch64-pc-windows-msvc' && "
+                             "fromJSON(needs.changes.outputs.windows_arm64)"
                              ") || matrix.runner }}")
+    WINDOWS_RUNS_ON = ("${{ needs.changes.outputs.dedicated == 'true' && "
+                       "matrix.target == 'aarch64-pc-windows-msvc' && "
+                       "fromJSON(needs.changes.outputs.windows_arm64) || matrix.os }}")
     # macos.yml's check: our Mac's labels, else GitHub's.
     MAC_RUNNER = "${{ needs.changes.outputs.dedicated == 'true' && needs.changes.outputs.macos || 'macos-26' }}"
     CHECK_YML_RUNS_ON = ("${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) "
                          "|| inputs.runner }}")
-    WORDS = re.compile(r"self-hosted|macosx-26|outputs\.(dedicated|large|small|freebsd|freebsd_arm64|arm64|macos)\b")
+    WORDS = re.compile(r"self-hosted|macosx-26|outputs\.(dedicated|large|small|freebsd|freebsd_arm64|arm64|macos|windows_arm64)\b")
 
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
@@ -1189,7 +1197,7 @@ class DedicatedRunnerTests(unittest.TestCase):
                                      "github.event_name == 'push'")
         ids = [s.get("id") for s in changes["steps"]]
         self.assertLess(ids.index("runners"), ids.index("changes"))
-        for name in ("dedicated", "large", "small", "arm64"):
+        for name in ("dedicated", "large", "small", "arm64", "windows_arm64"):
             self.assertEqual(changes["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
 
     def test_macos_yml_runs_the_rule(self):
@@ -1231,9 +1239,16 @@ class DedicatedRunnerTests(unittest.TestCase):
                 self.assertIn("changes", job["needs"] if isinstance(job["needs"], list)
                               else [job["needs"]])
 
-    def test_matrix_jobs_move_musl_linux_only(self):
+    def test_matrix_jobs_move_musl_linux_and_arm64_windows_only(self):
         self.assertEqual(jobs(self.ci)["check"]["with"]["runner"], self.CHECK_RUNNER)
         self.assertEqual(jobs(self.ci)["release-build"]["runs-on"], self.RELEASE_BUILD_RUNS_ON)
+        self.assertEqual(jobs(self.ci)["windows"]["runs-on"], self.WINDOWS_RUNS_ON)
+
+    def test_pandoc_installs_on_a_long_lived_windows(self):
+        # Move-Item puts the new folder inside one that an earlier job left.
+        steps = {s.get("name"): s for s in jobs(self.ci)["release-build"]["steps"]}
+        run = steps["Install pandoc"]["run"]
+        self.assertLess(run.index('rm -rf "$LOCALAPPDATA/Pandoc"'), run.index("Move-Item"))
 
     def test_check_yml_takes_a_list_or_a_name(self):
         # A JSON list from ci.yml, a plain name from macos.yml.
@@ -1280,7 +1295,7 @@ class DedicatedRunnerTests(unittest.TestCase):
         self.assertIn('unzip -oq "$RUNNER_TEMP/$f" -d "$RUNNER_TEMP"', pandoc)
 
     def test_no_other_job_uses_the_dedicated_runners(self):
-        allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build")}
+        allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build", "windows")}
         allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd"),
                     ("macos.yml", "changes"), ("macos.yml", "check")}
         for wf_name, wf in load_workflows().items():

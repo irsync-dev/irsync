@@ -1,6 +1,8 @@
 # ADR-0069: Core maintainers' arm64 Linux, Mac and FreeBSD jobs on dedicated runners too
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by
+  [ADR-0078-dedicated-arm64-windows-runners](ADR-0078-dedicated-arm64-windows-runners.md):
+  arm64 Windows jobs move to dedicated runners too.
 - **Date:** 2026-12-24
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
