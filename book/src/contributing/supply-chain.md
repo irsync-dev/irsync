@@ -98,13 +98,18 @@ maintainer can do. Why each choice was made is in
 - Every archive, installer and package gets an attestation. Users can check
   one with `gh attestation verify`, see
   [Verify a download](../how-to/verify-a-download.md).
-- Every file on a release is signed with a minisign key that is kept
-  offline, on a USB stick, and never goes into GitHub. A maintainer signs
-  the draft on their own computer and then publishes it
+- Every file on a release is signed with minisign keys that are kept
+  offline, on a USB stick, and never go into GitHub: an Ed25519 key
+  (`FILE.minisig`) and, from v0.1.0-beta.13 on, a post-quantum key
+  (`FILE.minisig2`), each with a password of its own
+  ([ADR-0076](../../../docs/adr/ADR-0076-minisign2-signatures.md)). irsync,
+  `install.sh` and `install.ps1` require the post-quantum signature
+  wherever their tool can check it; older tools check the Ed25519 one.
+  A maintainer signs the draft on their own computer and then publishes it
   ([`sign-release.sh`](../../../.github/scripts/sign-release.sh), see
   [Releasing](releasing.md#signing-the-release)). Someone who takes over
   the organisation, a token or a workflow can build a release, but can't
-  make a signature that passes. Users check it as in
+  make a signature that passes. Users check them as in
   [Verify a download](../how-to/verify-a-download.md). The one-off key setup
   is in [The release signing key](release-signing-key.md).
 - Releases are immutable once published: no file can be replaced or added.
