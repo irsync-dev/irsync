@@ -119,7 +119,7 @@ class Monitor:
         self.warned = False
         os.makedirs(out, exist_ok=True)
         for name in ("system.csv", "processes.csv", "crates.csv", "tests.csv", "sizes.csv",
-                     "machine.json", "summary.md", "stop", "done"):
+                     "machine.json", "summary.md", "summary.json", "stop", "done"):
             if os.path.exists(os.path.join(out, name)):
                 os.remove(os.path.join(out, name))
         with open(os.path.join(out, "steps.csv"), "w", newline="", encoding="utf-8") as f:

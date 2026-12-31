@@ -28,6 +28,7 @@ workflows do. Into DIR go:
   sizes.csv      the build folders, the cargo cache and the programs
   machine.json   processor, cores, memory, runner image, the run and the runner
   summary.md     the peaks
+  summary.json   the same as numbers, for a program to read
 
 Command lines may hold secrets and anyone can download the files, so only a
 process's name is recorded, and for rustc the crate it builds.
@@ -37,6 +38,7 @@ import csv
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -48,7 +50,7 @@ import psutil
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 FILES = ["system.csv", "processes.csv", "steps.csv", "crates.csv", "tests.csv", "sizes.csv",
-         "machine.json", "summary.md", "step", "stop", "done", "pid"]
+         "machine.json", "summary.md", "summary.json", "step", "stop", "done", "pid"]
 TOP = 5
 LOG_SECONDS = 30
 # Walking the build folders at the end may take this long, not more.
@@ -565,56 +567,114 @@ def times_table(head, going_text, found, steps):
     return lines
 
 
-def freeze_lines(peaks, steps):
+def freeze_lines(facts, steps):
     """The disk freezes, and the other times the machine barely ran."""
+    def found(times, seconds):
+        return [(t["start"], t["end"], seconds(t), t["job"], t["step"], t["still_going"]) for t in times]
+
     return (times_table("| Disk freezes (UTC) | Seconds | Step |", "still frozen",
-                        [(s, e, f"{e - s:.0f}", *rest) for s, e, *rest in peaks.freezes()], steps)
+                        found(facts["freezes"], lambda t: f"{t['end'] - t['start']:.0f}"), steps)
             + times_table("| Stalls (UTC) | Seconds lost | Step |", "still stalled",
-                          [(s, e, f"{lost:.0f} of {e - s:.0f}", *rest)
-                           for s, e, lost, *rest in peaks.stalls()], steps))
+                          found(facts["stalls"],
+                                lambda t: f"{t['seconds_lost']:.0f} of {t['end'] - t['start']:.0f}"), steps))
+
+
+def facts(peaks, sizes, own):
+    """What the summary tells, as numbers: summary.json, and what the Markdown
+    is written from, so the two cannot disagree. Without what machine.json
+    and steps.csv hold. Bytes, seconds, and times as seconds since 1970."""
+    def by_name(p):
+        # Not the process's number or its time: the name is what one compares.
+        return {k: p.get(k) for k in ("name", "crate", "rss_bytes")}
+
+    # A drive's columns are named after it (disk_free_bytes:/), so they get a
+    # list of their own. Not each core (cpu0, cpu1, ...): a machine has as
+    # many as it has, and system.csv tells of them.
+    columns = sorted(k for k in peaks.highest if ":" not in k and not re.fullmatch(r"cpu\d+", k))
+    step, top = peaks.at_memory_peak
+    return {
+        "version": 1,
+        "seconds": peaks.seconds,
+        "samples": peaks.samples,
+        "peak": {k: peaks.highest[k] for k in columns},
+        "average": {k: peaks.average(k) for k in columns},
+        "total": {k.removesuffix("_per_s"): int(peaks.sums[k]) for k in columns if k.endswith("_bytes_per_s")},
+        "drives": [{"drive": drive, "least_free_bytes": peaks.lowest[k],
+                    "grown_bytes": peaks.highest[f"disk_used_bytes:{drive}"] - peaks.first[f"disk_used_bytes:{drive}"]}
+                   for k in sorted(peaks.lowest) if k.startswith("disk_free_bytes:")
+                   for drive in [k.split(":", 1)[1]]],
+        "at_memory_peak": {"step": step or "", "processes": [by_name(p) for p in top]},
+        "largest_process": by_name(peaks.largest) if peaks.largest else None,
+        "freezes": [{"start": start, "end": end, "job": job, "step": step, "still_going": going}
+                    for start, end, job, step, going in peaks.freezes()],
+        "stalls": [{"start": start, "end": end, "seconds_lost": lost, "job": job, "step": step,
+                    "still_going": going} for start, end, lost, job, step, going in peaks.stalls()],
+        "sizes": {r["kind"]: {"bytes": r["bytes"], "complete": bool(r["complete"])}
+                  for r in sizes if r["path"] == "." and r["kind"] in ("target", "cargo")},
+        "monitor_cpu_seconds": own,
+    }
+
+
+def as_json(value):
+    """value as JSON text, a fraction cut to a thousandth."""
+    def plain(v):
+        if isinstance(v, dict):
+            return {k: plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [plain(x) for x in v]
+        if isinstance(v, float):
+            # JSON has no NaN and no infinity.
+            return round(v, 3) if v == v and abs(v) != float("inf") else None
+        return v
+
+    return json.dumps(plain(value), indent=1, allow_nan=False) + "\n"
 
 
 def summary(info, peaks, steps, sizes, own):
     """The peaks as Markdown, for the run's page."""
-    high, low = peaks.highest, peaks.lowest
+    return markdown(info, facts(peaks, sizes, own), steps)
+
+
+def markdown(info, facts, steps):
+    """facts as Markdown."""
+    high, average, total = facts["peak"], facts["average"], facts["total"]
     title = " ".join(str(info.get(k)) for k in ("system", "machine") if info.get(k))
     job, runner = info.get("github_job"), info.get("runner_name")
     # The runner, because a disk freeze or little memory belongs to a machine.
     lines = [f"### Machine use: {title}{f', {job}' if job else ''}{f' on {runner}' if runner else ''}", "",
              f"{info['cpu']}, {info['cores']} cores, {gib(info['memory_bytes'])} memory, "
-             f"{peaks.seconds / 60:.1f} minutes", "", "| | Peak | Average |", "| --- | --- | --- |"]
+             f"{facts['seconds'] / 60:.1f} minutes", "", "| | Peak | Average |", "| --- | --- | --- |"]
     used = high.get("memory_used_bytes", 0)
     lines.append(f"| Memory | {gib(used)} ({100 * used / info['memory_bytes']:.0f}%) | "
-                 f"{gib(peaks.average('memory_used_bytes'))} |")
-    lines.append(f"| Swap | {gib(high.get('swap_used_bytes', 0))} | {gib(peaks.average('swap_used_bytes'))} |")
-    lines.append(f"| CPU | {high.get('cpu_percent', 0):.0f}% | {peaks.average('cpu_percent'):.0f}% |")
+                 f"{gib(average.get('memory_used_bytes', 0))} |")
+    lines.append(f"| Swap | {gib(high.get('swap_used_bytes', 0))} | {gib(average.get('swap_used_bytes', 0))} |")
+    lines.append(f"| CPU | {high.get('cpu_percent', 0):.0f}% | {average.get('cpu_percent', 0):.0f}% |")
     for what in ("read", "write"):
         k = f"disk_{what}_bytes_per_s"
-        lines.append(f"| Disk {what} | {mib(high.get(k, 0))}/s | {mib(peaks.average(k))}/s "
-                     f"({gib(peaks.sums.get(k, 0))} in all) |")
+        lines.append(f"| Disk {what} | {mib(high.get(k, 0))}/s | {mib(average.get(k, 0))}/s "
+                     f"({gib(total.get(f'disk_{what}_bytes', 0))} in all) |")
     for what, text in (("cpu", "the CPU"), ("memory", "memory"), ("io", "the disk")):
         k = f"stalled_{what}_percent"
         if k in high:
-            lines.append(f"| Time stuck waiting for {text} | {high[k]:.0f}% | {peaks.average(k):.0f}% |")
+            lines.append(f"| Time stuck waiting for {text} | {high[k]:.0f}% | {average[k]:.0f}% |")
     lines.append("")
-    for k in sorted(low):
-        if k.startswith("disk_free_bytes:"):
-            drive = k.split(":", 1)[1]
-            grown = high[f"disk_used_bytes:{drive}"] - peaks.first[f"disk_used_bytes:{drive}"]
-            lines.append(f"- Disk {drive}: at least {gib(low[k])} free; the job took up to {gib(grown)}")
-    step, top = peaks.at_memory_peak
+    for d in facts["drives"]:
+        lines.append(f"- Disk {d['drive']}: at least {gib(d['least_free_bytes'])} free; "
+                     f"the job took up to {gib(d['grown_bytes'])}")
+    step, top = facts["at_memory_peak"]["step"], facts["at_memory_peak"]["processes"]
     if top:
         names = ", ".join(f"{label(p['name'], p['crate'])} {gib(p['rss_bytes'])}" for p in top)
         lines.append(f"- At the memory peak{f', in step {step}' if step else ''}: {names}")
-    if peaks.largest:
-        p = peaks.largest
+    if facts["largest_process"]:
+        p = facts["largest_process"]
         lines.append(f"- Largest process: {label(p['name'], p['crate'])}, {gib(p['rss_bytes'])}")
-    for r in sizes:
-        if r["path"] == "." and r["kind"] in ("target", "cargo"):
-            lines.append(f"- Size of {'the build folder' if r['kind'] == 'target' else 'the cargo cache'}: "
-                         f"{'' if r['complete'] else 'over '}{gib(r['bytes'])}")
-    lines.append(f"- The monitor itself: {own:.1f} s of CPU time, {peaks.samples} samples")
-    lines += freeze_lines(peaks, steps)
+    for kind, text in (("target", "the build folder"), ("cargo", "the cargo cache")):
+        if kind in facts["sizes"]:
+            size = facts["sizes"][kind]
+            lines.append(f"- Size of {text}: {'' if size['complete'] else 'over '}{gib(size['bytes'])}")
+    lines.append(f"- The monitor itself: {facts['monitor_cpu_seconds']:.1f} s of CPU time, "
+                 f"{facts['samples']} samples")
+    lines += freeze_lines(facts, steps)
     longest = sorted(steps, key=lambda s: float(s["seconds"]), reverse=True)[:5]
     if longest:
         lines += ["", "| Longest steps | Minutes | Cores busy | Largest process |", "| --- | --- | --- | --- |"]
@@ -699,8 +759,11 @@ def record(out, parent, log):
             sizes = sizes or rows
         except Exception as e:  # The other files are still worth having.
             print(f"ci-monitor: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+    told = facts(peaks, sizes, own)
+    with open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as f:
+        f.write(as_json(told))
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
-        f.write(summary(info, peaks, read_steps(out), sizes, own))
+        f.write(markdown(info, told, read_steps(out)))
     with open(os.path.join(out, "done"), "w"):
         pass
 
