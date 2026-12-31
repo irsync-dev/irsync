@@ -855,6 +855,9 @@ def job_check():
     if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Windows":
         profile = "ci-windows"
     scope = ["--workspace"]
+    # TEMPORARY, for #1385's measurement; not to be merged.
+    if os_name == "Darwin":
+        run(["env", "IRSYNC_MEASURE_UDP=1", "cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", "unix::udp::tests::measure", "--nocapture"])
     run(["cargo", "fmt", "--all", "--check"])
     if os_name != "Windows":
         # The fuzz targets are outside the workspace, so cargo fmt skips them.
@@ -1779,6 +1782,8 @@ def job_freebsd_build():
     if os.environ.get("IRSYNC_TEST_FAT32"):
         run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS])
     run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_UDP_TESTS])
+    # TEMPORARY, for #1385's measurement; not to be merged.
+    run(["env", "IRSYNC_MEASURE_UDP=1", "cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", "unix::udp::tests::measure", "--nocapture"])
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
     check_tarball(target)
