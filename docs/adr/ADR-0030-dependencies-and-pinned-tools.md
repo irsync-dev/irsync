@@ -357,6 +357,10 @@ What changed afterwards:
   and macOS, checked against `PANDOC_SHA256`; a test holds that table to
   the hash `ci.yml` uses. It is optional: only a change to the man pages'
   sources needs it ([ADR-0032](ADR-0032-man-pages.md)).
+- **2026-12-31, an update of ten tools**
+  ([#1398](https://github.com/irsync-dev/irsync/issues/1398)): each went to
+  its newest release that was at least 7 days old. cargo-deny has no
+  release binary for Intel Macs since 0.21, so cargo builds it there.
 
 Today eleven tools are installed this way: cargo-nextest, cargo-deny,
 cargo-fuzz, cargo-llvm-cov ([#596](https://github.com/irsync-dev/irsync/issues/596), its version in `nightly.yml`), zizmor,

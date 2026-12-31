@@ -66,20 +66,21 @@ CARGO_BIN = os.path.join(os.environ.get("CARGO_HOME")
 
 # The version the hashes below are for.
 TOOL_HASHES_FOR = {
-    "cargo-nextest": "0.9.151",
-    "cargo-deny": "0.20.2",
+    "cargo-nextest": "0.9.154",
+    "cargo-deny": "0.22.3",
     "cargo-fuzz": "0.13.2",
     "cargo-llvm-cov": "0.9.4",
-    "zizmor": "1.32.0",
+    "zizmor": "1.33.1",
     "cargo-dist": "0.34.0",
     "mdbook": "0.5.4",
-    "mdbook-d2": "0.3.10",
+    "mdbook-d2": "0.3.11",
 }
 # The SHA-256 of a tool's release archive for a target; a pair that is not
 # here has none. nextest, deny and dist publish a .sha256 file next to each
 # archive. mdbook publishes none: download its archives and hash them.
 # cargo-fuzz publishes none either; GitHub shows each asset's SHA-256 on
 # the release page. It has binaries for x86_64 Linux and Intel Macs only.
+# cargo-deny has none for Intel Macs since 0.21, so cargo builds it there.
 # zizmor's are on its release page too; on Linux they are glibc builds, which
 # tool_archive picks for the musl target. On Windows, nextest has both
 # arm64 and x86_64 builds, the others x86_64 only; nextest and deny come as
@@ -91,16 +92,15 @@ TOOL_HASHES_FOR = {
 # .github/scripts/release-yml.sh reads cargo-dist's lines too: release.yml
 # installs dist from these archives, checked against these hashes.
 TOOL_SHA256 = {
-    "cargo-nextest:x86_64-unknown-linux-musl": "6b284d6fde9670dfb6ee10ea9d9abbc85f95643d3f592472d420d82e257b3a6c",
-    "cargo-nextest:aarch64-unknown-linux-musl": "a9ee2d53cf0711d879f068c0ff814b6fe3af3f9be8799f8ab484e47571087160",
+    "cargo-nextest:x86_64-unknown-linux-musl": "20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1",
+    "cargo-nextest:aarch64-unknown-linux-musl": "175cfa276c1a5f13e26ea45ff75fed7e97e22b38d06bcd1dd0645d9c420c6358",
     # One universal archive for both Macs.
-    "cargo-nextest:x86_64-apple-darwin": "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd",
-    "cargo-nextest:aarch64-apple-darwin": "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd",
-    "cargo-nextest:x86_64-unknown-freebsd": "a353c1c6a4488b2be2c3c584852b18caa6830b5fa2ccdc0349e3971418b01d86",
-    "cargo-deny:x86_64-unknown-linux-musl": "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
-    "cargo-deny:aarch64-unknown-linux-musl": "995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d",
-    "cargo-deny:x86_64-apple-darwin": "248da7f581724e470071990c088ffc55c811981715f4cbdb258621fb79f8b7a6",
-    "cargo-deny:aarch64-apple-darwin": "fe67d82a10d8597a3549364cb733a3f9cc1bfff9031b7ae46384a9f2a72090c3",
+    "cargo-nextest:x86_64-apple-darwin": "0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8",
+    "cargo-nextest:aarch64-apple-darwin": "0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8",
+    "cargo-nextest:x86_64-unknown-freebsd": "2b0cf21762a46cb0998482ecb08b1c72248f67354777d9ff1ea8394027c693ed",
+    "cargo-deny:x86_64-unknown-linux-musl": "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
+    "cargo-deny:aarch64-unknown-linux-musl": "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d",
+    "cargo-deny:aarch64-apple-darwin": "be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9",
     "cargo-fuzz:x86_64-unknown-linux-musl": "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c",
     "cargo-fuzz:x86_64-apple-darwin": "27f1565e4d71b61ba57213e86feeb1a7adde0f6072b0bea6ffc6a1466f2e7853",
     "cargo-llvm-cov:x86_64-unknown-linux-musl": "bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267",
@@ -108,10 +108,10 @@ TOOL_SHA256 = {
     "cargo-llvm-cov:x86_64-apple-darwin": "00bd9128d1212c7643f7a9251313999f38d4ffa0dc1de309b8a83e92b7c54683",
     "cargo-llvm-cov:aarch64-apple-darwin": "9e913b05b0c9760dd1149be824af3f57aa2f5123d546f6a15f200bd24f48ae21",
     "cargo-llvm-cov:x86_64-unknown-freebsd": "2167bb539480f6f7da503cccd3d57eb11368e58e22f193228cff529f9725f013",
-    "zizmor:x86_64-unknown-linux-musl": "bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
-    "zizmor:aarch64-unknown-linux-musl": "cb152b207f815116d7fa1c1ee4614f61578803351395052908095e79adfd9fd0",
-    "zizmor:x86_64-apple-darwin": "6983143c719ada6845a69cc4dd2bacc215f971662fecd8bbd2678388e5ce5969",
-    "zizmor:aarch64-apple-darwin": "6efed18c4539a663fd3c851a2be9533fd8456c4e646d9416206da059154a0d3c",
+    "zizmor:x86_64-unknown-linux-musl": "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43",
+    "zizmor:aarch64-unknown-linux-musl": "aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35",
+    "zizmor:x86_64-apple-darwin": "8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29",
+    "zizmor:aarch64-apple-darwin": "68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011",
     "cargo-dist:x86_64-unknown-linux-musl": "f274b9889e93333a52cdcab86b93ab04b875b8ef4eebc7f8589514e0aff827e6",
     "cargo-dist:aarch64-unknown-linux-musl": "aac7d48901f5283b53e136dd0498782c88a3350dfa4a5e88f4c3e0ba7e486eea",
     "cargo-dist:x86_64-apple-darwin": "6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773",
@@ -120,19 +120,19 @@ TOOL_SHA256 = {
     "mdbook:aarch64-unknown-linux-musl": "753e5c5c363ee8a56972344dcf91466f005a51db84a7aeffe427ae3ef83d6d44",
     "mdbook:x86_64-apple-darwin": "a47d7bf0d5d670cff9ee6cce95537cbeb62dc10704d9e7131ffbd13e2b59a5de",
     "mdbook:aarch64-apple-darwin": "03e8a6d8b13a2971e0b3280affd03b388373c1485e26f73407c3a76b0b1838df",
-    "cargo-nextest:x86_64-pc-windows-msvc": "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
-    "cargo-nextest:aarch64-pc-windows-msvc": "f41cd710db6f2e8f787ec11b7d1007aa66fbea2b8a6f59fd5fe453f5c6fe3699",
-    "cargo-deny:x86_64-pc-windows-msvc": "975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc",
-    "zizmor:x86_64-pc-windows-msvc": "d284a16e09d9df4ce2c000357e7b59bd531be093bea5718a1ce225b449b59d49",
+    "cargo-nextest:x86_64-pc-windows-msvc": "f87b8ed439cdcee1a9d623a9535babf964ab02854904c8a25380d8bded267b40",
+    "cargo-nextest:aarch64-pc-windows-msvc": "2a41a34bc81c5ae66d6f47c37a6444eb19bc6534f557574fea9f60370ef1db46",
+    "cargo-deny:x86_64-pc-windows-msvc": "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c",
+    "zizmor:x86_64-pc-windows-msvc": "f02ebeedf651da468b4de19d31f0609050af74e11be41dc46d82e355cf44f68b",
     "cargo-dist:x86_64-pc-windows-msvc": "7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6",
     "mdbook:x86_64-pc-windows-msvc": "8a6b2421aa522de06d746871d2b8fff9c8d71773467e310a4516d2566e7f2de4",
-    "mdbook-d2:x86_64-unknown-linux-musl": "90b67c84cd8f7b4e034109a80370ae7a23fa806b78a04819d13fd9eb958fdfc7",
-    "mdbook-d2:aarch64-unknown-linux-musl": "5b3d4893ff9ea23a77e5acfca73f010d799c7854dc185d44175861e0901bc62b",
-    "mdbook-d2:x86_64-apple-darwin": "dd4ef8b0e9760265ec3aeb57c43c9a6a19431205ae0348e40e3ab3d13b6029c2",
-    "mdbook-d2:aarch64-apple-darwin": "8a7e81864bded75e9f9506209e4a8b2a4b0a7a3c46be63f8c909ecc6c0045c45",
-    "mdbook-d2:x86_64-unknown-freebsd": "4d711f0ee0ccc5b8969972a0f3632537d9e45397a67eb6c49a6ef9c129a8b5d8",
-    "mdbook-d2:x86_64-pc-windows-msvc": "3987677140a2ead8441fbe7d87556d3a95387dceb8802cca3f70ee4cde6cab86",
-    "mdbook-d2:aarch64-pc-windows-msvc": "43d672fc4dba1c9cbba879037c0d881400abc2dbbca62b8973a4c21141bb4a9f",
+    "mdbook-d2:x86_64-unknown-linux-musl": "6afd973801505f3be148c9afd78295fcc728b1d08b3afe119bb9098a943c5db8",
+    "mdbook-d2:aarch64-unknown-linux-musl": "4a4d07d6711b6a14031c43e9fd4dca2b6334a45072d0e5257e5ebb7f800af964",
+    "mdbook-d2:x86_64-apple-darwin": "b01a8503a06bbb2ddf88ce222bb5caf6141711358a305dc6e30c284851bbf6d2",
+    "mdbook-d2:aarch64-apple-darwin": "5dcdbd04e935421d6cb92afc5eb7d9374ba4985d8c1aecccda31f33fb2af7ddb",
+    "mdbook-d2:x86_64-unknown-freebsd": "351735ee2b171208b6b64f9c55fce6c56b3789b569169f437f3751e14b7cafce",
+    "mdbook-d2:x86_64-pc-windows-msvc": "89fb4b3c60aeae4e835ec85b9a0c823cfe4de7fd4f0c18196279efaf9a310b13",
+    "mdbook-d2:aarch64-pc-windows-msvc": "cb3f63ad84fd6355e45709fdb50d0b93606373c5d4401ab58ebbc78d9387dcab",
 }
 
 # actionlint, for tools/ci.sh workflows. Not a crate: the release binary is
@@ -140,16 +140,16 @@ TOOL_SHA256 = {
 # tools. To move to a new version, change it in the workflows and replace
 # these lines from actionlint_VERSION_checksums.txt on the release page;
 # tools/tests/test_dev_setup.py holds the two together.
-ACTIONLINT_PIN = "1.7.7"
+ACTIONLINT_PIN = "1.7.12"
 ACTIONLINT_SHA256 = {
-    "linux_amd64": "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757",
-    "linux_arm64": "401942f9c24ed71e4fe71b76c7d638f66d8633575c4016efd2977ce7c28317d0",
-    "darwin_amd64": "28e5de5a05fc558474f638323d736d822fff183d2d492f0aecb2b73cc44584f5",
-    "darwin_arm64": "2693315b9093aeacb4ebd91a993fea54fc215057bf0da2659056b4bc033873db",
-    "freebsd_amd64": "f6eec0e5efd17183a954f0d88280885b7a58f39808050cdfcd7f068fc1734bc8",
+    "linux_amd64": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+    "linux_arm64": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6",
+    "darwin_amd64": "5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644",
+    "darwin_arm64": "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f",
+    "freebsd_amd64": "3de1b027d0b749e81d6d972cbf5d14dc708a275248da1ba4eed4a9af707d1339",
     # .zip, not .tar.gz.
-    "windows_amd64": "7f12f1801bca3d480d67aaf7774f4c2a6359a3ca8eebe382c95c10c9704aa731",
-    "windows_arm64": "76e9514cfac18e5677aa04f3a89873c981f16a2f2353bb97372a86cd09b1f5a8",
+    "windows_amd64": "6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9",
+    "windows_arm64": "cadcf7ea4efe3a68728893813643cebe1185e5b1d4be5b96245f65c9a4d5ea41",
 }
 
 # For tools/ci.sh shell-scripts: shellcheck. Like actionlint, the release
@@ -159,13 +159,13 @@ ACTIONLINT_SHA256 = {
 # release page (each .tar.gz's sha256, and the .zip's for Windows, which
 # has an x86_64 build only, used on arm64 Windows too); tools/tests/test_dev_setup.py holds the two
 # together.
-SHELLCHECK_PIN = "0.11.0"
+SHELLCHECK_PIN = "0.12.0"
 SHELLCHECK_SHA256 = {
-    "linux.x86_64": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
-    "linux.aarch64": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
-    "darwin.x86_64": "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
-    "darwin.aarch64": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
-    "windows.x86_64": "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e",
+    "linux.x86_64": "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e",
+    "linux.aarch64": "67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed",
+    "darwin.x86_64": "5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65",
+    "darwin.aarch64": "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
+    "windows.x86_64": "42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507",
 }
 
 # pandoc, for the Windows text man pages (crates/irsync-man/pages): another
@@ -177,13 +177,13 @@ SHELLCHECK_SHA256 = {
 # pandoc-version, rebuild the pages, and take these lines from the release
 # page (check.yml has the Linux and macOS ones as well);
 # tools/tests/test_dev_setup.py holds them together.
-PANDOC_HASHES_FOR = "3.14"
+PANDOC_HASHES_FOR = "3.15"
 PANDOC_SHA256 = {
-    "linux-amd64": "c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8",
-    "linux-arm64": "c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f",
+    "linux-amd64": "b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac",
+    "linux-arm64": "715e5137b7594c243c4f5462ebae6d62d9d3f5bfa826f4ae833ade5e40a07052",
     # .zip, not .tar.gz, and its folder is named for the CPU.
-    "arm64-macOS": "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304",
-    "x86_64-macOS": "891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270",
+    "arm64-macOS": "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903",
+    "x86_64-macOS": "90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8",
 }
 
 # d2, which draws the book's diagrams: mdbook-d2 runs it for each ```d2
@@ -192,14 +192,14 @@ PANDOC_SHA256 = {
 # cargo tools. There is none for FreeBSD, which gets the hint. To move to a
 # new version, change D2_VERSION in site.yml and take these lines from the
 # release's SHA256SUMS; tools/tests/test_dev_setup.py holds the two together.
-D2_PIN = "0.11.0"
+D2_PIN = "0.12.0"
 D2_SHA256 = {
-    "linux-amd64": "ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460",
-    "linux-arm64": "8720aed8dde8b69508fb6d4dd860db1788bf22732cd2e08c127c1e7cdff59d8e",
-    "macos-amd64": "bc9c3629aa76873f99049e6e2b82302856b2f99f44db8ddeaec3bb4a11d9994b",
-    "macos-arm64": "d36b9d028b62578224aae55c102a1919ef9dc77fb404723e488456aebafa676b",
-    "windows-amd64": "a6a0c400a561bd10d4cecea772a3f61b301314ff5b22714de36a1073e50a2440",
-    "windows-arm64": "48f9d0223d96d818316d22219870cccf2db93cd68e488103b29142ac89319b2d",
+    "linux-amd64": "8daa31858e841345798c8b1ab54ef815f07b3f4318f39e764784d23178124001",
+    "linux-arm64": "fe0223eaa34336154766bbf945507cab79abfc91c8ad0f9a94f08fd4ec8d1ef5",
+    "macos-amd64": "7639ba66af72e630c22c053ad9f04e104179268e895c707dd54f6946114b2663",
+    "macos-arm64": "fb53ef28bfef32df520e7840fe3ce8f5c1ae65868781ae7ebe3beb681f5d8d4f",
+    "windows-amd64": "f5c8086108c39c4e7da041974f92e59b7e27ffdfaf1c23fd976fcf28c66fabc6",
+    "windows-arm64": "6ee6ff65f80a44b3b64a55df3a1694d9edb4db5473b111db5d239e7665e465d3",
 }
 
 # Zola, which builds the pages of irsync.org and dist.irsync.org. Not on

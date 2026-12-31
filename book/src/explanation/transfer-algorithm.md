@@ -79,6 +79,8 @@ old: "old file" {
   c: "C" {width: 120}
   d: "D" {width: 150}
   e: "E" {width: 100}
+  # Invisible: keeps d2 from stretching C to fill the row.
+  rest: "" {width: 50; height: 39; style.opacity: 0}
 }
 new: "new file: bytes inserted in C" {
   style.font-size: 16

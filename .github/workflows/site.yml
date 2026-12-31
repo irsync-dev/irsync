@@ -57,10 +57,10 @@ env:
   # mdbook-d2 turns each ```d2 block of the book into a drawing; it runs d2
   # for that. Held to tools/dev-setup.sh like mdbook: its tests check the
   # versions and hashes. Both hashes are of the Linux x86_64 archive.
-  MDBOOK_D2_VERSION: 0.3.10
-  MDBOOK_D2_SHA256: 90b67c84cd8f7b4e034109a80370ae7a23fa806b78a04819d13fd9eb958fdfc7
-  D2_VERSION: 0.11.0
-  D2_SHA256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
+  MDBOOK_D2_VERSION: 0.3.11
+  MDBOOK_D2_SHA256: 6afd973801505f3be148c9afd78295fcc728b1d08b3afe119bb9098a943c5db8
+  D2_VERSION: 0.12.0
+  D2_SHA256: 8daa31858e841345798c8b1ab54ef815f07b3f4318f39e764784d23178124001
   # Zola builds the site's own pages. Held to tools/dev-setup.sh too, with
   # packages.yml; the hash is of the x86_64-unknown-linux-musl archive.
   ZOLA_VERSION: 0.23.6
@@ -107,7 +107,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       - name: Install mdbook
         run: |

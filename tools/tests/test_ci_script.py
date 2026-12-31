@@ -91,7 +91,7 @@ if REAL_UV:
 # The script tests (SCRIPT_TESTS in tools/ci.py) take minutes: it logs them
 # to $FAKE_UV_LOG, if set, instead of running them.
 FAKE_UV = f"""case "$*" in
-  --version) echo "uv 0.13.8" ;;
+  --version) echo "uv 0.14.0" ;;
   "run --locked --project .github/scripts/tests "*)
     [ -z "$FAKE_UV_LOG" ] || printf '%s\\n' "uv $*" >> "$FAKE_UV_LOG" ;;
   *) exec "{REAL_UV}" "$@" ;;

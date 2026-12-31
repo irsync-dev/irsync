@@ -19,8 +19,8 @@ import urllib.request
 import releaselib as rl
 
 # tools/dev-setup.sh reads this version.
-NFPM_VERSION = "2.48.0"
-NFPM_SHA256 = "6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750"
+NFPM_VERSION = "2.49.2"
+NFPM_SHA256 = "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
 
 
 def run(argv):

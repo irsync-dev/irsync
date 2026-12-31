@@ -111,7 +111,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       # A core maintainer's run goes to the dedicated runners, everyone
       # else's to GitHub's (ADR-0066-dedicated-runners). The variables are
@@ -253,7 +253,7 @@ jobs:
       - name: Install cargo-nextest and uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-nextest@0.9.151,uv@0.13.8
+          tool: cargo-nextest@0.9.154,uv@0.14.0
           fallback: none
       # The ReFS tests run only when IRSYNC_TEST_REFS names a folder on a
       # ReFS volume. The runner images have none so far (D: is NTFS), so
@@ -341,7 +341,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       # The tests with the real minisign fail without it when CI is set.
       - name: Install minisign
@@ -378,7 +378,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       # A dedicated runner keeps its build folder and toolchains on its own
       # disk, not in GitHub's cache (#1139). The job's last step puts the
@@ -504,7 +504,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       # A dedicated runner keeps its build folder and toolchains on its own
       # disk, not in GitHub's cache (#1139). The job's last step puts the
@@ -535,7 +535,7 @@ jobs:
       - name: Install pandoc
         if: runner.os == 'Windows'
         env:
-          PANDOC_SHA256: 0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b
+          PANDOC_SHA256: e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247
         run: |
           set -euo pipefail
           v=$(cat crates/irsync-man/pages/pandoc-version)
@@ -608,10 +608,10 @@ jobs:
     permissions:
       contents: read
     env:
-      ACTIONLINT_VERSION: 1.7.7
-      ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
-      SHELLCHECK_VERSION: 0.11.0
-      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -625,7 +625,7 @@ jobs:
       - name: Install zizmor and uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: zizmor@1.32.0,uv@0.13.8
+          tool: zizmor@1.33.1,uv@0.14.0
           fallback: none
       # minisign is for the sign-release.sh tests with the real minisign,
       # which fail without it when CI is set. The Ubuntu 26.04 runners can't
@@ -697,7 +697,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-deny@0.20.2,uv@0.13.8
+          tool: cargo-deny@0.22.3,uv@0.14.0
       - name: Check the dependencies
         run: tools/ci.sh deny
       - name: Upload the resource measurements
@@ -751,7 +751,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       # A dedicated runner keeps its build folder and toolchains on its own
       # disk, not in GitHub's cache (#1139). The job's last step puts the
@@ -825,7 +825,7 @@ jobs:
       - name: Install cargo-deny and uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-deny@0.20.2,uv@0.13.8
+          tool: cargo-deny@0.22.3,uv@0.14.0
           fallback: none
       # A dedicated runner keeps its build folder and toolchains on its own
       # disk, not in GitHub's cache (#1139). The job's last step puts the
@@ -947,7 +947,7 @@ jobs:
       - name: Install uv
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: uv@0.13.8
+          tool: uv@0.14.0
           fallback: none
       - id: result
         env:
