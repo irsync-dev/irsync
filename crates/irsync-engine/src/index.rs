@@ -772,6 +772,79 @@ impl Readers {
             .push(c);
         self.freed.notify_one();
     }
+
+    /// Closes `c` instead of returning it, making room for a new one.
+    fn discard(&self, c: Connection) {
+        drop(c);
+        self.idle.lock().unwrap_or_else(|e| e.into_inner()).1 -= 1;
+        self.freed.notify_one();
+    }
+}
+
+/// Lookups a [`BatchReader`] makes in one read transaction, at most.
+const BATCH_LOOKUPS: u32 = 256;
+
+/// How long a [`BatchReader`] keeps one read transaction, at most.
+const BATCH_AGE: Duration = Duration::from_millis(100);
+
+/// A read connection for a run of lookups, such as one per file of a
+/// walk, made in shared read transactions (#1392). In WAL mode each
+/// transaction takes and drops SQLite's shared-memory locks, which cost
+/// more than a lookup by path: one per lookup took a fifth of a re-sync's
+/// time. A transaction ends after [`BATCH_LOOKUPS`] lookups, after
+/// [`BATCH_AGE`], and at [`BatchReader::pause`], so lookups still see
+/// newer commits soon and the writer's checkpoints are not held back for
+/// long. Seeing a commit late costs only a cache miss.
+pub struct BatchReader {
+    pool: Arc<Readers>,
+    conn: Option<Connection>,
+    /// When the open transaction began, and its lookups so far.
+    open: Option<(std::time::Instant, u32)>,
+}
+
+impl BatchReader {
+    /// Runs `f` in the current read transaction, or a new one.
+    /// Blocking; waits when all [`READERS`] are in use.
+    pub fn read<T>(&mut self, f: impl FnOnce(&Reader<'_>) -> Result<T>) -> Result<T> {
+        if let Some((since, n)) = self.open {
+            if n >= BATCH_LOOKUPS || since.elapsed() >= BATCH_AGE {
+                self.pause();
+            }
+        }
+        if self.conn.is_none() {
+            self.conn = Some(self.pool.get()?);
+        }
+        let conn = self.conn.as_ref().expect("taken above");
+        match &mut self.open {
+            Some((_, n)) => *n += 1,
+            None => {
+                conn.execute_batch("BEGIN")?;
+                self.open = Some((std::time::Instant::now(), 1));
+            }
+        }
+        f(&Reader { conn })
+    }
+
+    /// Ends the read transaction and returns the connection to the pool,
+    /// as before a wait of unknown length.
+    pub fn pause(&mut self) {
+        let Some(conn) = self.conn.take() else { return };
+        if self.open.take().is_some() {
+            let _ = conn.execute_batch("COMMIT");
+        }
+        if conn.is_autocommit() {
+            self.pool.put(conn);
+        } else {
+            // Still in a transaction: not fit for another lookup.
+            self.pool.discard(conn);
+        }
+    }
+}
+
+impl Drop for BatchReader {
+    fn drop(&mut self) {
+        self.pause();
+    }
 }
 
 /// Returns a read connection to its pool, also when the reader panics.
@@ -833,6 +906,16 @@ impl IndexHandle {
         };
         let conn = lent.conn.as_ref().expect("lent until dropped");
         f(&Reader { conn })
+    }
+
+    /// A reader for a run of lookups in shared read transactions; see
+    /// [`BatchReader`].
+    pub fn batch_reader(&self) -> BatchReader {
+        BatchReader {
+            pool: self.readers.clone(),
+            conn: None,
+            open: None,
+        }
     }
 
     /// Queues `e` for the writer thread to write like [`Index::put_entry`],
@@ -1709,6 +1792,58 @@ mod queue_tests {
         });
         h.flush();
         assert!(h.read(|r| r.get_entry(&path)).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_batch_reader_sees_new_writes_after_a_pause_and_lends_its_connection_back() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("f"), b"x").unwrap();
+        let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
+        let path = RelPath::new(b"f").unwrap();
+        let mut b = h.batch_reader();
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_none());
+        // Held in an open read transaction, with the connection.
+        assert_eq!(h.readers.idle.lock().unwrap().0.len(), 0);
+        let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
+        h.queue_entry(NewEntry {
+            path: path.clone(),
+            entry,
+            ctime,
+            digest: None,
+        });
+        h.flush();
+        // The open transaction still reads its snapshot.
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_none());
+        b.pause();
+        assert_eq!(h.readers.idle.lock().unwrap().0.len(), 1);
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_some());
+        drop(b);
+        let idle = h.readers.idle.lock().unwrap();
+        assert_eq!((idle.0.len(), idle.1), (1, 1));
+        assert!(idle.0[0].is_autocommit());
+    }
+
+    #[test]
+    fn a_batch_reader_starts_a_new_transaction_after_its_lookups() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("f"), b"x").unwrap();
+        let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
+        let path = RelPath::new(b"f").unwrap();
+        let mut b = h.batch_reader();
+        for _ in 0..BATCH_LOOKUPS {
+            b.read(|r| r.get_entry(&path)).unwrap();
+        }
+        let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
+        h.queue_entry(NewEntry {
+            path: path.clone(),
+            entry,
+            ctime,
+            digest: None,
+        });
+        h.flush();
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_some());
     }
 }
 

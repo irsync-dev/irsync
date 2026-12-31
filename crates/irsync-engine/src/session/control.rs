@@ -844,7 +844,21 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
             *busy.walking.lock().unwrap_or_else(|e| e.into_inner()) = Some(walking.clone());
             out.send(F::heartbeat(busy.heartbeat()));
         }
-        while let Some(ev) = rx.blocking_recv() {
+        // The walk's files are looked up in shared read transactions,
+        // ended before each wait for the walk.
+        let mut lookups = spec.hasher.cached_lookups();
+        loop {
+            let ev = match rx.try_recv() {
+                Ok(ev) => ev,
+                Err(mpsc::error::TryRecvError::Empty) => {
+                    lookups.pause();
+                    match rx.blocking_recv() {
+                        Some(ev) => ev,
+                        None => break,
+                    }
+                }
+                Err(mpsc::error::TryRecvError::Disconnected) => break,
+            };
             let item = match ev {
                 ScanEvent::Entry(item) => item,
                 ScanEvent::Gap { path, message } => {
@@ -907,7 +921,7 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
                     path: spec.scope.key(local_path),
                     ..item.clone()
                 };
-                let d = match spec.hasher.cached(&keyed) {
+                let d = match lookups.cached(&keyed) {
                     Ok(d) => d,
                     Err(e) => {
                         tracing::warn!(?path, error = %e, "index lookup failed");
