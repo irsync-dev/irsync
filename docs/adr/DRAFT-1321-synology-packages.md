@@ -228,7 +228,7 @@ is not clear enough, a small change to irsync's messages is in scope.
 
 ### 5. The panel
 
-It listens on 8443, as everywhere. On first start, `irsync serve --setup`
+It listens on 8733, as everywhere (the default since #1426). On first start, `irsync serve --setup`
 prints the address, the one-time code and the certificate's fingerprint, and
 they land in the package's log, `/var/packages/irsync/var/irsync.log` on
 both DSM versions, which `start-stop-status log` names for DSM 6's Package

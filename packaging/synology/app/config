@@ -6,7 +6,7 @@
       "desc": "The irsync web admin panel",
       "icon": "images/irsync-{0}.png",
       "protocol": "https",
-      "port": "8443",
+      "port": "8733",
       "url": "/",
       "allUsers": false,
       "grantPrivilege": "all",

@@ -115,7 +115,7 @@ class Built(unittest.TestCase):
             self.assertEqual(i["package"], "irsync")
             self.assertEqual(i["displayname"], "irsync")
             self.assertEqual(i["maintainer"], "irsync")
-            self.assertEqual(i["adminport"], "8443")
+            self.assertEqual(i["adminport"], "8733")
             self.assertEqual(i["adminprotocol"], "https")
             self.assertEqual(i["dsmuidir"], "app")
             self.assertIn("geminilake", i["arch"].split())
@@ -148,7 +148,7 @@ class Built(unittest.TestCase):
             sc_name = r["port-config"]["protocol-file"]
             with tarfile.open(fileobj=io.BytesIO(m["package.tgz"][1])) as tar:
                 sc = tar.extractfile(sc_name).read().decode()
-            self.assertIn('dst.ports="8443/tcp"', sc)
+            self.assertIn('dst.ports="8733/tcp"', sc)
 
     def test_icons_per_dsm(self):
         from struct import unpack
@@ -187,7 +187,7 @@ class Built(unittest.TestCase):
             config = json.loads(tar.extractfile("app/config").read())
             names = tar.getnames()
         (entry,) = config[".url"].values()
-        self.assertEqual((entry["type"], entry["protocol"], entry["port"]), ("url", "https", "8443"))
+        self.assertEqual((entry["type"], entry["protocol"], entry["port"]), ("url", "https", "8733"))
         for size in (16, 24, 32, 48, 64, 72, 256):
             self.assertIn("app/" + entry["icon"].format(size), names)
 

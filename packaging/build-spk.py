@@ -152,7 +152,7 @@ def info(dsm, version, pkg):
         ("dsmuidir", "app"),
         ("dsmappname", "org.irsync.panel"),
         ("adminprotocol", "https"),
-        ("adminport", "8443"),
+        ("adminport", "8733"),
         ("adminurl", "/"),
         ("checksum", hashlib.md5(pkg).hexdigest()),
     ]
