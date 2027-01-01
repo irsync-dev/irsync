@@ -11,8 +11,8 @@ Only three kinds of version release anything:
 
 | Version | What it is | Where it goes |
 | --- | --- | --- |
-| `X.Y.Z` | A stable release | GitHub Release, container image (`latest`, `X.Y`, `X`, `beta` and `alpha` when newest), Homebrew (`irsync`, `irsync-beta` and `irsync-alpha`), apt and dnf (channels `stable`, `beta` and `alpha`), winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
-| `X.Y.Z-beta.N` | A beta | GitHub Release, container image (`beta` and `alpha` when newest), Homebrew (`irsync-beta` and `irsync-alpha`), apt and dnf (`beta` and `alpha`), winget (`irsync.irsync.beta` and `.alpha`), crates.io |
+| `X.Y.Z` | A stable release | GitHub Release, container image (`latest`, `X.Y`, `X`, `beta` and `alpha` when newest), Homebrew (`irsync`, `irsync-beta` and `irsync-alpha`), apt and dnf (channels `stable`, `beta` and `alpha`), Synology packages (sources `stable` and `beta`), winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
+| `X.Y.Z-beta.N` | A beta | GitHub Release, container image (`beta` and `alpha` when newest), Homebrew (`irsync-beta` and `irsync-alpha`), apt and dnf (`beta` and `alpha`), Synology packages (`beta`), winget (`irsync.irsync.beta` and `.alpha`), crates.io |
 | `X.Y.Z-alpha.N` | An alpha | GitHub Release, container image (`alpha` when newest), Homebrew (`irsync-alpha`), apt and dnf (`alpha`), winget (`irsync.irsync.alpha`), crates.io |
 
 A channel serves its own releases and those above it, the way
@@ -463,6 +463,17 @@ on a `v*` tag:
     keeps its newest 3 versions. GitHub Pages serves the
     result at `dist.irsync.org`. The packages get attestations, but are
     not attached to the release.
+  - For a stable or beta release, the same job builds two Synology packages
+    from the x86_64 tarball, for DSM 7 and DSM 6
+    ([`build-spk.sh`](../../../packaging/build-spk.sh)), and
+    [`update-spk-source.sh`](../../../packaging/update-spk-source.sh) adds them to
+    the package sources Package Center reads: `synology/dsm7.json` and
+    `synology/dsm6.json` for stable releases, `synology/beta/` for
+    stable and beta ones. An alpha gets none. CI can check only their
+    structure, so the maintainer installs and updates them by hand on a
+    DSM 7 and a DSM 6.2 NAS for the first stable release, whenever
+    `packaging/synology/` or `build-spk.py` changes, and after a DSM
+    update (DRAFT-1321-synology-packages).
   - [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) pushes the formula from the
     release to `irsync-dev/homebrew-tap`. First it runs
     [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds five lines to the

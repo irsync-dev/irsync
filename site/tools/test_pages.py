@@ -353,10 +353,14 @@ class DistPageTests(ZolaCase):
                          ["alpha/index.html", "beta/index.html", "stable/index.html"])
 
     def test_the_commands_are_for_the_channel(self):
-        for channel, repo in (("stable", "irsync.repo"), ("beta", "irsync-beta.repo"),
-                              ("alpha", "irsync-alpha.repo")):
+        for channel, repo, syno in (("stable", "irsync.repo", "synology"),
+                                    ("beta", "irsync-beta.repo", "synology/beta"),
+                                    ("alpha", "irsync-alpha.repo", "synology/beta")):
             with self.subTest(channel):
-                apt, dnf = commands(self.read(f"{channel}/index.html"))
+                apt, dnf, dsm7, dsm6 = commands(self.read(f"{channel}/index.html"))
+                # One box each: Package Center takes one address.
+                self.assertEqual(dsm7, f"DSM 7   https://dist.irsync.org/{syno}/dsm7.json")
+                self.assertEqual(dsm6, f"DSM 6.2 https://dist.irsync.org/{syno}/dsm6.json")
                 self.assertEqual(apt, f"""\
 $ sudo install -d /etc/apt/keyrings
 $ sudo curl -fsSL https://dist.irsync.org/irsync.gpg -o /etc/apt/keyrings/irsync.gpg
@@ -367,6 +371,14 @@ $ sudo apt install irsync""")
                 self.assertEqual(dnf, f"""\
 $ sudo curl -fsSL https://dist.irsync.org/{repo} -o /etc/yum.repos.d/{repo}
 $ sudo dnf install irsync""")
+
+    def test_the_synology_section_links_the_book(self):
+        # DRAFT-1321-synology-packages. The sources themselves: above, with
+        # the commands (an alpha has none, so its page names beta's).
+        for channel in ("stable", "beta", "alpha"):
+            with self.subTest(channel):
+                page = self.read(f"{channel}/index.html")
+                self.assertIn('href="https://irsync.org/book/how-to/run-on-synology"', page)
 
     def test_the_beta_note_goes_away_with_the_first_stable_release(self):
         for channel in ("beta", "alpha"):

@@ -22,6 +22,12 @@ the next release is prepared: then rename it to that version, such as
 
 ### New
 
+- Packages for Synology NAS models with an Intel or AMD processor, on DSM 7
+  and DSM 6.2. Add `https://dist.irsync.org/synology/dsm7.json` (or
+  `dsm6.json`) in Package Center, and it installs and updates irsync like
+  any other app. The package runs the daemon and the web admin panel as a
+  user of its own. See "Run the daemon on a Synology NAS" in the book.
+  [#1321]
 - The warning that a kernel limits irsync's UDP buffers now comes only when
   that machine has really dropped packets in this sync, with their number.
   Before, it came at the start of every sync, also on links where the limit
