@@ -1,7 +1,8 @@
 //! The daemon as a real Windows service (ADR-0071): installed through the
 //! service manager, started, found running and holding its lock, stopped
 //! cleanly, and removed; once with its own virtual account and once with a
-//! throwaway local user's account.
+//! throwaway local user's account. The setup test also checks that an
+//! upgrade restarts another user's service that ran the old program.
 //!
 //! Installing a service needs an admin and changes the machine, so these
 //! run only where `IRSYNC_TEST_SERVICE=1` allows it: on CI's x86_64
@@ -79,13 +80,23 @@ mod service {
         dir
     }
 
-    /// Installs, starts, checks, stops and removes the daemon as the
-    /// service `name`, run by `account` (`grantee` is how icacls names it).
-    fn round_trip(name: &str, account: ServiceAccount, grantee: &str, cleanup: &Cleanup) {
-        let dir = &cleanup.dir;
-        // A copy of its own, as setup puts one in Program Files.
-        let program = dir.join("irsync.exe");
-        std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &program).unwrap();
+    /// Where a daemon that [`install_daemon`] installed keeps its state and
+    /// its log.
+    struct Installed {
+        state: PathBuf,
+        log: PathBuf,
+    }
+
+    /// Installs the daemon as the service `name`, which runs `program` as
+    /// `account` (`grantee` is how icacls names it), with its config, key,
+    /// state and log in `dir`. Does not start it.
+    fn install_daemon(
+        name: &str,
+        program: &Path,
+        account: ServiceAccount,
+        grantee: &str,
+        dir: &Path,
+    ) -> Installed {
         let state = dir.join("state");
         let config = dir.join("irsync.toml");
         std::fs::write(
@@ -110,7 +121,7 @@ mod service {
             name,
             display_name: &format!("irsync test daemon ({name})"),
             description: "Written by the irsync tests; removed when they end",
-            program: &program,
+            program,
             args: vec![
                 "service-daemon".into(),
                 "--config".into(),
@@ -131,6 +142,45 @@ mod service {
             "/T",
             "/Q",
         ]));
+        Installed { state, log }
+    }
+
+    /// The process id of the daemon that holds the lock in `state`, once
+    /// it has written its record.
+    fn daemon_pid(state: &Path, log: &Path) -> u32 {
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            match irsync_daemon::daemon_lock::probe(state) {
+                Some(i) if i.pid != 0 => return i.pid,
+                _ if std::time::Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                other => panic!(
+                    "no daemon holds the lock in {}: {other:?}\nlog:\n{}",
+                    state.display(),
+                    std::fs::read_to_string(log).unwrap_or_default()
+                ),
+            }
+        }
+    }
+
+    /// Removes a file when the test ends, also on a failure.
+    struct RemoveFile(PathBuf);
+
+    impl Drop for RemoveFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// Installs, starts, checks, stops and removes the daemon as the
+    /// service `name`, run by `account` (`grantee` is how icacls names it).
+    fn round_trip(name: &str, account: ServiceAccount, grantee: &str, cleanup: &Cleanup) {
+        let dir = &cleanup.dir;
+        // A copy of its own, as setup puts one in Program Files.
+        let program = dir.join("irsync.exe");
+        std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &program).unwrap();
+        let Installed { state, log } = install_daemon(name, &program, account, grantee, dir);
 
         let show_log = || std::fs::read_to_string(&log).unwrap_or_default();
         start_service(name).unwrap();
@@ -210,7 +260,8 @@ mod service {
     /// `irsync setup --daemon=yes` installs this user's service and starts
     /// it; `irsync show` reports it running; `--daemon=no` removes it. The
     /// service reads the test's own config and state, as a user's
-    /// (ADR-0074).
+    /// (ADR-0074). In between, a setup that replaces the program restarts
+    /// another user's service that ran the old one (ADR-0071, 7).
     #[test]
     fn setup_installs_and_removes_the_service() {
         if !allowed("setup_installs_and_removes_the_service") {
@@ -300,6 +351,70 @@ mod service {
             account(),
             format!(r"nt service\{name}").to_ascii_lowercase()
         );
+
+        // Another user's service, which runs the same program. It is in
+        // this test because it needs the copy in Program Files, which only
+        // one test at a time can change.
+        {
+            let other = format!("irsync-test-o{}", std::process::id());
+            let other_cleanup = Cleanup {
+                service: other.clone(),
+                user: None,
+                dir: test_dir(&other),
+            };
+            let program = irsync_cli::service::scm::program_path().unwrap();
+            let Installed {
+                state: other_state,
+                log: other_log,
+            } = install_daemon(
+                &other,
+                &program,
+                ServiceAccount::Virtual,
+                &format!(r"NT SERVICE\{other}"),
+                &other_cleanup.dir,
+            );
+            start_service(&other).unwrap();
+            let running =
+                wait_for_service(&other, ServiceRunState::Running, Duration::from_secs(60));
+            assert!(running.is_ok(), "{running:?}");
+            let before = daemon_pid(&other_state, &other_log);
+
+            // An older build in Program Files: the same program with a few
+            // bytes more. Both services run the one there now, which can
+            // be renamed but not written. Not to `irsync.exe.old`, where
+            // setup moves the program it replaces.
+            let aside = RemoveFile(program.with_extension("exe.test-old"));
+            let _ = std::fs::remove_file(&aside.0);
+            std::fs::rename(&program, &aside.0).unwrap();
+            let mut older = std::fs::read(&aside.0).unwrap();
+            older.extend_from_slice(b"an older build, for the irsync tests");
+            std::fs::write(&program, older).unwrap();
+
+            let said = run(&["setup", "--daemon=yes", "--client=no", "--yes"]);
+            assert!(
+                said.contains(&format!("restarted the service {other},")),
+                "{said}"
+            );
+            let running =
+                wait_for_service(&other, ServiceRunState::Running, Duration::from_secs(60));
+            assert!(running.is_ok(), "{running:?}\n{said}");
+            let after = daemon_pid(&other_state, &other_log);
+            assert_ne!(after, before, "the same process still runs {other}\n{said}");
+            // This user's own service runs the new program too.
+            assert_eq!(
+                service_status(&name).unwrap().map(|s| s.state),
+                Some(ServiceRunState::Running),
+                "{}",
+                logs()
+            );
+            assert_eq!(
+                std::fs::read(&program).unwrap(),
+                std::fs::read(env!("CARGO_BIN_EXE_irsync")).unwrap(),
+                "setup left the older program in place"
+            );
+            drop(other_cleanup);
+            let _ = std::fs::remove_file(program.with_extension("exe.old"));
+        }
 
         // As the user's own account, which reads the user's folders: here
         // the stand-in, given the test's home as the real user has theirs.
