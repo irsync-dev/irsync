@@ -979,8 +979,8 @@ Then delete the token on crates.io.
 
 FreeBSD is Tier 3 ([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)):
 not a release target yet, built but not tested, and never blocking. The
-one exception: in the VM, the build starts with three tests of what
-FreeBSD's FAT driver answers, on a FAT32 volume the script makes
+one exception: the build starts with a few tests of what only FreeBSD can
+show, such as what its FAT driver answers, on a FAT32 volume the script makes
 ([Platform skips](testing.md#platform-skips)); when one fails, there is no
 tarball. A
 prerelease-extra run builds the x86_64 FreeBSD tarball through

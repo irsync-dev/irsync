@@ -2162,7 +2162,7 @@ class FreeBsdTests(unittest.TestCase):
             self.assertNotRegex(s.get("run", ""), r"\b(sudo|chown|su)\b", s.get("name"))
 
     def run_here(self, installed, uid="1001", build="exit 0", machine="amd64",
-                 target="x86_64-unknown-freebsd"):
+                 target="x86_64-unknown-freebsd", newfs="exit 0"):
         """Runs `freebsd-vm.sh --here` in a small checkout, with stand-ins for
         FreeBSD's programs. Returns the result, the checkout and the calls."""
         d = tempfile.mkdtemp()
@@ -2186,13 +2186,28 @@ class FreeBsdTests(unittest.TestCase):
                 f'[ "$1 $2" = "info -e" ] || exit 9\ncase " {" ".join(installed)} " in *" $3 "*) ;; *) exit 1 ;; esac')
         for name in ("rustup-init", "rustup", "rustc", "uv"):
             program(os.path.join(bin_, name), "exit 0")
-        for name in ("sudo", "su", "chown", "pw", "kldload", "sysctl"):
+        for name in ("su", "chown", "pw", "kldload", "sysctl"):
             program(os.path.join(bin_, name), f'echo "{name} $*" >> "{calls}"; exit 9')
+        # sudo runs the stand-ins below. One disk, md7, is left from a run
+        # that died, until it is removed.
+        program(os.path.join(bin_, "sudo"),
+                f'echo "sudo $*" >> "{calls}"\n[ "$1" = -n ] || exit 9\nshift\nexec "$@"')
+        disk = os.path.join(d, "disk")
+        with open(disk, "w") as f:
+            f.write("md7\n")
+        program(os.path.join(bin_, "mdconfig"),
+                f'case "$1" in -a) echo md8 | tee "{disk}" ;; -l) cat "{disk}" ;; -d) : > "{disk}" ;; *) exit 9 ;; esac')
+        program(os.path.join(bin_, "truncate"), ': > "$3"')
+        program(os.path.join(bin_, "newfs_msdos"), newfs)
+        program(os.path.join(bin_, "mount_msdosfs"), "exit 0")
+        # Unmounting the volume takes its files away.
+        program(os.path.join(bin_, "umount"), 'rm -rf "$2/tests"')
         tarball = f"target/distrib/irsync-{target}.tar.xz"
         program(os.path.join(checkout, "tools", "ci.sh"),
                 'mkdir -p target/distrib "$IRSYNC_CI_MONITOR_DIR"\n'
                 f'echo tarball > {tarball}; echo sum > {tarball}.sha256\n'
-                f'echo "$CI" > "$IRSYNC_CI_MONITOR_DIR/summary.md"\n{build}')
+                f'echo "$CI" > "$IRSYNC_CI_MONITOR_DIR/summary.md"\n'
+                f'[ -d "$IRSYNC_TEST_FAT32" ] && echo "build with $IRSYNC_TEST_FAT32" >> "{calls}"\n{build}')
         r = subprocess.run([".github/scripts/freebsd-vm.sh", "--here"], cwd=checkout,
                            env={"PATH": bin_ + os.pathsep + os.environ["PATH"], "HOME": d},
                            capture_output=True, text=True, timeout=60)
@@ -2210,6 +2225,34 @@ class FreeBsdTests(unittest.TestCase):
         self.assertRegex(script, r"(?m)^    pkg install -y \$packages$")
         return packages.split()
 
+    def assert_calls(self, checkout, calls):
+        """Every package is looked for, and the only thing done as root is
+        the FAT32 volume (#1344): the one a dead run left is removed, then
+        this run's is made, and removed after the build."""
+        fat = os.path.join(os.path.realpath(os.path.dirname(checkout)), "irfat32")
+        self.assertEqual(calls.splitlines(), [
+            *(f"pkg info -e {p}" for p in self.packages()),
+            f"sudo -n umount -f {fat}",
+            f"sudo -n mdconfig -l -f {fat}.img",
+            "sudo -n mdconfig -d -u 7",
+            f"sudo -n mdconfig -a -t vnode -f {fat}.img",
+            "sudo -n newfs_msdos -F 32 -c 1 /dev/md8",
+            f"sudo -n mount_msdosfs -u 1001 -g 1001 /dev/md8 {fat}",
+            f"build with {fat}/tests",
+            f"sudo -n umount -f {fat}",
+            f"sudo -n mdconfig -l -f {fat}.img",
+            "sudo -n mdconfig -d -u 8"])
+        self.assertFalse(os.path.exists(fat + ".img"))
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_fails_without_the_fat32_volume(self):
+        # Not a build with the tests quietly left out (#1344).
+        r, checkout, calls = self.run_here(self.packages(), newfs="exit 3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("build with", calls)
+        self.assertEqual(calls.splitlines()[-1], "sudo -n mdconfig -d -u 8")
+        self.assertFalse(os.path.exists(os.path.join(checkout, "freebsd-out")))
+
     @unittest.skipIf(os.name == "nt", "a POSIX shell script")
     def test_here_builds_in_the_checkout(self):
         r, checkout, calls = self.run_here(self.packages())
@@ -2220,8 +2263,7 @@ class FreeBsdTests(unittest.TestCase):
         for name, want in (("exit-code", "0\n"), ("summary.md", "true\n")):
             with open(os.path.join(checkout, "freebsd-monitor", name)) as f:
                 self.assertEqual(f.read(), want)
-        # Every package is looked for, and nothing else is asked of the system.
-        self.assertEqual(calls.splitlines(), [f"pkg info -e {p}" for p in self.packages()])
+        self.assert_calls(checkout, calls)
 
     @unittest.skipIf(os.name == "nt", "a POSIX shell script")
     def test_here_builds_arm64(self):
@@ -2232,12 +2274,13 @@ class FreeBsdTests(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(checkout, "freebsd-out"))),
                          ["irsync-aarch64-unknown-freebsd.tar.xz",
                           "irsync-aarch64-unknown-freebsd.tar.xz.sha256"])
-        self.assertEqual(calls.splitlines(), [f"pkg info -e {p}" for p in self.packages()])
+        self.assert_calls(checkout, calls)
 
     @unittest.skipIf(os.name == "nt", "a POSIX shell script")
     def test_here_hands_over_a_failed_build(self):
-        r, checkout, _ = self.run_here(self.packages(), build="exit 7")
+        r, checkout, calls = self.run_here(self.packages(), build="exit 7")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_calls(checkout, calls)
         with open(os.path.join(checkout, "freebsd-monitor", "exit-code")) as f:
             self.assertEqual(f.read(), "7\n")
         self.assertFalse(os.path.exists(os.path.join(checkout, "freebsd-out")))
@@ -2292,22 +2335,17 @@ class FreeBsdTests(unittest.TestCase):
         self.assertNotRegex(script, r"ci\.sh check")
         self.assertNotIn("nextest", script)
 
-    def test_script_makes_a_fat32_volume_in_the_vm_only(self):
-        # The one test FreeBSD gets (#1304): root makes and mounts the
-        # volume for the user, who is told where it is. A dedicated runner
-        # has no root, so nothing of it is in the half that runs there.
+    def test_script_makes_a_fat32_volume_in_the_vm(self):
+        # For the tests FreeBSD gets (#1304): root makes and mounts the
+        # volume for the user, who is told where it is. test_here_* run the
+        # other half, on a dedicated runner.
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
             script = f.read()
         root_half, su = script.split("    su -l", 1)
         root_half = root_half.split('if [ "$(id -u)" -eq 0 ]; then\n    start=', 1)[1]
-        make = root_half.index("newfs_msdos -F 32 ")
-        mount = root_half.index('mount_msdosfs -u "$(id -u "$user")" -g "$(id -g "$user")" ')
-        self.assertLess(root_half.index("pw useradd"), make)
-        self.assertLess(make, mount)
-        self.assertLess(mount, root_half.index('mkdir "$fat/tests"'))
+        self.assertLess(root_half.index("pw useradd"),
+                        root_half.index('make_fat_volume "$(id -u "$user")" "$(id -g "$user")"'))
         self.assertIn("IRSYNC_TEST_FAT32='$fat/tests'", su.split("\n", 1)[0])
-        self.assertEqual(script.count("IRSYNC_TEST_FAT32"), 1)
-        self.assertEqual(script.count("msdos"), script.split("    su -l", 1)[0].count("msdos"))
 
     def test_script_allows_the_nullfs_mount(self):
         # For the tests, run in the VM by hand: with CI set, fileset's test

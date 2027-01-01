@@ -190,7 +190,7 @@ Linux and macOS, CI makes a FAT32 and an exFAT image and mounts them (the
 step "Make FAT32 and exFAT volumes" in
 [`check.yml`](../../../.github/workflows/check.yml)); a Linux runner whose
 kernel has no exFAT driver leaves that one out. The FreeBSD run makes a
-FAT32 volume in its VM
+FAT32 volume, in GitHub's VM and on the dedicated runners alike
 ([`freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh)) and runs only
 the tests of `dir_tests/fat.rs` on it: FreeBSD's kernel has no exFAT
 driver. Beside them it runs the tests of
