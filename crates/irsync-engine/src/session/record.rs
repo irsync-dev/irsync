@@ -65,6 +65,7 @@ impl SessionRecord {
             listed,
             created,
             skipped_before,
+            peer_gaps,
         } = &self.plan;
         SessionPlan {
             entries: Vec::new(),
@@ -77,6 +78,7 @@ impl SessionRecord {
             listed: *listed,
             created: *created,
             skipped_before: *skipped_before,
+            peer_gaps: peer_gaps.clone(),
         }
     }
 

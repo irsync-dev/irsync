@@ -139,6 +139,11 @@ impl Receiver {
         });
         self.regular = regular;
         self.peer_listing_incomplete = plan.peer_listing_incomplete;
+        self.peer_gaps = plan
+            .peer_gaps
+            .into_iter()
+            .map(|e| (RelPath::new(&e.path).unwrap_or_default(), e.message))
+            .collect();
         self.session.step(super::SessionEvent::Resumed);
     }
 

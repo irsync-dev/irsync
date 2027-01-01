@@ -1308,7 +1308,7 @@ impl Persister {
         dirs: Vec<FileEntry>,
         errors: Vec<PathError>,
         (skipped, skipped_before): (u64, u64),
-        peer_listing_incomplete: bool,
+        (peer_listing_incomplete, peer_gaps): (bool, Vec<PathError>),
         listed: &crate::scan::ListStats,
         created: u64,
     ) {
@@ -1319,6 +1319,7 @@ impl Persister {
         p.skipped = skipped;
         p.skipped_before = skipped_before;
         p.peer_listing_incomplete = peer_listing_incomplete;
+        p.peer_gaps = peer_gaps;
         p.listed = Some(listed.to_wire());
         p.created = created;
         self.dirty = true;

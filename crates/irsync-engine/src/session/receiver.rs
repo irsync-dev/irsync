@@ -238,7 +238,8 @@ struct Receiver {
     report: Option<PlannerReport>,
     peer_listing_incomplete: bool,
     /// The paths the sender's walk could not list, and why
-    /// (`Ev::PeerListingEnd`): named in this side's errors at the end.
+    /// (`Ev::PeerListingEnd`, or the stored plan): named in this side's
+    /// errors at the end.
     peer_gaps: Vec<(RelPath, String)>,
     /// Links of a kind irsync does not copy the sender's walk left out
     /// (`ListingEnd.foreign_links`), kept with the listing's totals.
@@ -524,18 +525,20 @@ impl Receiver {
             .chain(&report.errors)
             .cloned()
             .collect();
-        let errors = errors
-            .iter()
-            .map(|(p, m)| PathError {
-                path: p.as_bytes().to_vec(),
-                message: m.clone(),
-            })
-            .collect();
+        let to_wire = |errors: &[(RelPath, String)]| -> Vec<PathError> {
+            errors
+                .iter()
+                .map(|(p, m)| PathError {
+                    path: p.as_bytes().to_vec(),
+                    message: m.clone(),
+                })
+                .collect()
+        };
         self.persist.complete(
             dirs,
-            errors,
+            to_wire(&errors),
             (report.skipped, report.skipped_before),
-            self.peer_listing_incomplete,
+            (self.peer_listing_incomplete, to_wire(&self.peer_gaps)),
             &report.listed,
             report.created,
         );
