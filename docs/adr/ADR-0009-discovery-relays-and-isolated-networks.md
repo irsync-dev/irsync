@@ -532,6 +532,11 @@ The cause above is now proved, by a test that hung each time
   until they gave up, with it 3 of 3 went on. 600 MB to a machine on the
   local network took 7.2 s, and 12.0 s without the extra sockets (medians
   of 3).
+- On a real laptop (2027-01-01), copies of 200 MB went through a change of
+  Wi-Fi and back, a sleep, and a VPN going up and down. After the sleep the
+  client reconnected directly twice, the step that hung before, and went on
+  both times. In the change of Wi-Fi back, the connection survived, so that
+  run had no direct reconnect.
 
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 

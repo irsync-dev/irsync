@@ -112,6 +112,7 @@ What we carry, and where each fix stands:
 | iroh: a busy task drops packets it sends ([#1111](https://github.com/irsync-dev/irsync/issues/1111)) | [iroh#4809](https://github.com/n0-computer/iroh/issues/4809) |
 | iroh: sends on a socket whose address is gone ([#1106](https://github.com/irsync-dev/irsync/issues/1106)) | not yet |
 | iroh: reads from a socket whose address is gone ([#1303](https://github.com/irsync-dev/irsync/issues/1303)) | not yet |
+| iroh: a socket bound to one address has another port than the main one ([#1303](https://github.com/irsync-dev/irsync/issues/1303)) | not yet |
 | noq: a path opened later gets too many ACKs ([#1093](https://github.com/irsync-dev/irsync/issues/1093)) | [noq#953](https://github.com/n0-computer/noq/issues/953) |
 
 [#1257](https://github.com/irsync-dev/irsync/issues/1257) tracks the way back
