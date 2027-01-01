@@ -219,7 +219,7 @@ jobs:
               echo "::notice::this runner has no exFAT driver: its exFAT tests skip"
             fi
           fi
-      # Format, the dev-setup tests (on arm64 Linux and macOS), clippy without
+      # Format, the dev-setup tests (on x86_64 Linux and macOS), clippy without
       # default features (typecheck runs the one with all), the tests with
       # nextest and the doc tests. On macOS it leaves out slow tests that Linux
       # covers (the ci-macos profile), and runs the workflow and release

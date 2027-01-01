@@ -126,8 +126,8 @@ gh pr ready N    # fewer than eight: start its CI
   first the macOS run's failed job, then `CI result`. A prerelease run does
   need its Mac.
 - **A core maintainer's runs use dedicated runners** for the Linux jobs
-  (x86_64 and arm64), arm64 Windows, the short checks, the Mac and a FreeBSD
-  build started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
+  (x86_64 and arm64), the arm64 Windows tests, the short checks, the Mac and
+  a FreeBSD build started by hand, x86_64 and arm64 (ADR-0066-dedicated-runners,
   ADR-0069-dedicated-arm64-runners,
   ADR-0078-dedicated-arm64-windows-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
@@ -426,7 +426,7 @@ with and without OpenTelemetry, every test including those five slow ones
 book, the landing page and the README show on an `irsync` command line
 exists (`site/tools/check.py --irsync BINARY`). It needs cargo-nextest,
 pandoc and mandoc. On GitHub, `check` leaves the clippy with all features
-to `typecheck`, and of the two Linux jobs only the arm64 one runs the
+to `typecheck`, and of the two Linux jobs only the x86_64 one runs the
 tests of `tools/` and `cargo package` (#1065, #1076); your own run does
 all of it.
 

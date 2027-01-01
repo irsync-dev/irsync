@@ -462,9 +462,11 @@ jobs:
     needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
-    # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners), and
-    # arm64 Windows (ADR-0078-dedicated-arm64-windows-runners).
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64) || matrix.target == 'aarch64-pc-windows-msvc' && fromJSON(needs.changes.outputs.windows_arm64)) || matrix.runner }}
+    # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners).
+    # arm64 Windows stays on GitHub: our two runners are for the tests, and
+    # this build waited a median of 35 minutes for one, against 5 minutes
+    # that it was faster there (ADR-0078-dedicated-arm64-windows-runners).
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64)) || matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false

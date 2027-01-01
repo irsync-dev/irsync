@@ -311,13 +311,13 @@ The dashed steps do not run everywhere:
 | Step | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | fuzz target formatting | yes | yes | no |
-| `tools/tests` | your machine yes, on GitHub the arm64 job only | yes | no |
+| `tools/tests` | your machine yes, on GitHub the x86_64 job only | yes | no |
 | fuzz lock check | yes | yes | your machine yes, GitHub's no |
 | `.github/scripts/tests` | no: the `workflows` job | yes; on GitHub only when the change touches `.github/`, `tools/` or `packaging/` | your machine yes, GitHub's no: the `windows-scripts` job |
 | clippy, all features | your machine yes, GitHub's no: the `typecheck` job | your Mac yes, GitHub's no: the `typecheck` job | your machine yes, GitHub's no: the `typecheck` job |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
-| `cargo package` | your machine yes, on GitHub the arm64 job only | your Mac yes, GitHub's no | no |
+| `cargo package` | your machine yes, on GitHub the x86_64 job only | your Mac yes, GitHub's no | no |
 | smoke run and `.cmd` stand-ins | no | no | yes |
 
 On GitHub's macOS runners nextest uses the `ci-macos` profile, which
@@ -690,10 +690,11 @@ restores `main`'s cache but never saves its own, because those would push
 A core maintainer's runs use dedicated runners of our own (ADR-0066,
 ADR-0069-dedicated-arm64-runners and
 ADR-0078-dedicated-arm64-windows-runners) for the x86_64 and arm64 Linux
-jobs, arm64 Windows, the short checks, the Mac and `freebsd.yml` started by
-hand, which there builds arm64 FreeBSD natively too; x86_64 Windows, the
-prerelease runs and the releases stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is
-GitHub's own Mac.
+jobs, the arm64 Windows tests, the short checks, the Mac and `freebsd.yml`
+started by hand, which there builds arm64 FreeBSD natively too; x86_64
+Windows, the arm64 Windows release build, the prerelease runs and the
+releases stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`,
+which is GitHub's own Mac.
 
 The dedicated runners do not use GitHub's cache. They keep their
 disks from job to job, so each keeps the toolchains and one build folder per

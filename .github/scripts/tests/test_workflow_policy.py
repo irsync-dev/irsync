@@ -1156,9 +1156,9 @@ class DedicatedRunnerTests(unittest.TestCase):
              "workflows": ("small", "ubuntu-latest"), "deny": ("small", "ubuntu-latest"),
              "web-app": ("small", "ubuntu-latest")}
     # The matrix jobs move their two musl Linux entries, x86_64 to a large
-    # runner and arm64 to an arm64 one, and ARM64 Windows. x86_64 Windows
-    # stays on GitHub. So do a prerelease run's other entries (gnu, the Mac),
-    # as dedicated is false there.
+    # runner and arm64 to an arm64 one. Of Windows only the ARM64 tests move:
+    # its release build and x86_64 stay on GitHub. So do a prerelease run's
+    # other entries (gnu, the Mac), as dedicated is false there.
     CHECK_RUNNER = ("${{ needs.changes.outputs.dedicated == 'true' && ("
                     "matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || "
                     "matrix.target == 'aarch64-unknown-linux-musl' && needs.changes.outputs.arm64"
@@ -1167,9 +1167,7 @@ class DedicatedRunnerTests(unittest.TestCase):
                              "matrix.target == 'x86_64-unknown-linux-musl' && "
                              "fromJSON(needs.changes.outputs.large) || "
                              "matrix.target == 'aarch64-unknown-linux-musl' && "
-                             "fromJSON(needs.changes.outputs.arm64) || "
-                             "matrix.target == 'aarch64-pc-windows-msvc' && "
-                             "fromJSON(needs.changes.outputs.windows_arm64)"
+                             "fromJSON(needs.changes.outputs.arm64)"
                              ") || matrix.runner }}")
     WINDOWS_RUNS_ON = ("${{ needs.changes.outputs.dedicated == 'true' && "
                        "matrix.target == 'aarch64-pc-windows-msvc' && "
@@ -1239,7 +1237,7 @@ class DedicatedRunnerTests(unittest.TestCase):
                 self.assertIn("changes", job["needs"] if isinstance(job["needs"], list)
                               else [job["needs"]])
 
-    def test_matrix_jobs_move_musl_linux_and_arm64_windows_only(self):
+    def test_matrix_jobs_move_musl_linux_and_the_arm64_windows_tests_only(self):
         self.assertEqual(jobs(self.ci)["check"]["with"]["runner"], self.CHECK_RUNNER)
         self.assertEqual(jobs(self.ci)["release-build"]["runs-on"], self.RELEASE_BUILD_RUNS_ON)
         self.assertEqual(jobs(self.ci)["windows"]["runs-on"], self.WINDOWS_RUNS_ON)
