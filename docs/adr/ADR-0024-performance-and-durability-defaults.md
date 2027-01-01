@@ -1375,6 +1375,25 @@ user and system time:
 The first copies took 113 to 126 s with either build; that varies too
 much to call them faster.
 
+A second round on 2027-01-01 measured the final build: current `main`
+against this change, the same push, medians of 3 first copies and 6
+re-syncs. The client's peak was 198 and 189 MiB with musl's allocator
+and 221 and 216 MiB with jemalloc.
+
+| | musl's allocator | jemalloc |
+| --- | --- | --- |
+| Daemon CPU, first copy | 86.7 s | 84.8 s |
+| Client CPU, first copy | 55.8 s | 57.2 s |
+| Daemon CPU, re-sync | 5.6 s | 4.2 s |
+| Client CPU, re-sync | 2.6 s | 2.0 s |
+| Re-sync time | 6.2 s | 5.0 s |
+
+jemalloc's numbers came out nearly the same as in the first round;
+musl's first copies came out cheaper. So a daemon saves 2 to 7% of its
+CPU in a first copy, and about a quarter in a re-sync. The client's
+first-copy CPU differs by less than it varies. Only x86_64 was measured;
+none of the test machines runs arm64 Linux.
+
 `irsync` built for musl now uses jemalloc. Other builds, and
 `fileset`, keep their system's allocator.
 
@@ -1418,7 +1437,7 @@ much to call them faster.
   takes packets in small batches (decision 11).
 - The index writes about 46% less to disk during a large push
   (decision 15).
-- A daemon on Linux uses about 7% less CPU in a first copy and about a
+- A daemon on Linux uses 2 to 7% less CPU in a first copy and about a
   quarter less in a re-sync (decision 20).
 
 ### What gets worse, or harder
