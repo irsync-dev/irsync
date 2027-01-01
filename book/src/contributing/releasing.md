@@ -517,7 +517,9 @@ on a `v*` tag:
   queue: the release after the merge sends the version it has then. Don't
   close an open pull request to make room for a newer one. Each package
   links to the book of the release's channel, since the zips have no man
-  pages.
+  pages. When the run shows the warning "The winget fork was not synced",
+  [sync the fork by hand](#the-winget-fork-was-not-synced) before the next
+  release.
 - **crates.io** (every release). This job waits for the same approval of
   `release`. [`publish-crates.yml`](../../../.github/workflows/publish-crates.yml)
   publishes every workspace crate at the release's version, from the tag's
@@ -670,6 +672,18 @@ nothing there. If the tap already has the formula, the Homebrew job pushes
 nothing. The winget job leaves out each package that `winget-pkgs` already
 has at this version, or has an open pull request for at any version. The crates.io job
 leaves out each crate that crates.io already has at this version.
+
+<a id="the-winget-fork-was-not-synced"></a>
+**The winget job warns "The winget fork was not synced", or fails with
+"Sync the winget fork by hand".** Before it opens the pull requests, the job
+brings the bot account's fork of `microsoft/winget-pkgs` up to date. GitHub
+refuses that when it brings in a change to one of winget-pkgs' workflow
+files, because `WINGET_TOKEN` has no `workflow` scope
+([why](#one-time-setup)). The job then goes on with the fork as it is,
+which works while the fork is only a little behind. Either way, sign in to
+GitHub as the account that owns `WINGET_TOKEN`, open its fork of
+`winget-pkgs` and click "Sync fork". After the warning that is all; after
+the failure, re-run the winget job.
 
 **The notes step failed.** Re-run that job, or start a new distribute run. It
 does nothing if the heading is already there.
@@ -1178,6 +1192,10 @@ repository of its account, so make it on a separate GitHub account that
 is not a member of `irsync-dev`, not on yours. With that account, fork
 `microsoft/winget-pkgs`, make the token, and store it
 ([Supply chain security](supply-chain.md#maintainer-steps), steps 3 and 4).
+Leave the `workflow` scope off: with it, a leaked token could change the
+workflows of that account's repositories. The price is that GitHub now
+and then refuses to bring the fork up to date, and
+[you sync it by hand](#the-winget-fork-was-not-synced).
 Then send the first version of the packages by hand, from a checkout of
 `main`, with [komac](https://github.com/russellbanks/Komac) installed
 (`winget install RussellBanks.Komac` on Windows). Write the manifests

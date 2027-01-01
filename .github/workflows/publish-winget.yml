@@ -112,7 +112,27 @@ jobs:
             echo "Nothing to send for $TAG."
             exit 0
           fi
+          komac="$RUNNER_TEMP/komac/komac"
           # GitHub refuses to make a branch in a fork at an upstream commit
           # far ahead of it (CreateRef: FORBIDDEN), so sync the fork first (#867).
-          "$RUNNER_TEMP/komac/komac" sync
-          "$RUNNER_TEMP/komac/komac" submit manifests --yes --all
+          #
+          # GitHub also refuses the sync itself when it brings in a change
+          # to one of winget-pkgs' workflow files: the token has no
+          # `workflow` scope, on purpose (#1339). The fork is then only a
+          # little behind, which a pull request usually survives, so go on
+          # and say how to sync it by hand. Any other failure stops here.
+          by_hand='sign in to GitHub as the account that owns WINGET_TOKEN, open its fork of winget-pkgs and click "Sync fork"'
+          refused=false
+          if ! "$komac" sync 2>&1 | tee "$RUNNER_TEMP/komac-sync.log"; then
+            if ! grep -qiE 'without .?workflow.? scope' "$RUNNER_TEMP/komac-sync.log"; then
+              exit 1
+            fi
+            refused=true
+            echo "::warning title=The winget fork was not synced::winget-pkgs changed a workflow file, and WINGET_TOKEN may not copy that to the fork. Before the next release, $by_hand."
+          fi
+          if ! "$komac" submit manifests --yes --all; then
+            if "$refused"; then
+              echo "::error title=Sync the winget fork by hand::The fork could not be synced, because winget-pkgs changed a workflow file, and the pull requests failed. To fix it, $by_hand. Then run this job again."
+            fi
+            exit 1
+          fi
