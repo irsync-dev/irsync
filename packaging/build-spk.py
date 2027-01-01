@@ -4,7 +4,7 @@
 # dependencies = []
 # ///
 """Turn the x86_64 Linux release archive into two Synology packages, one for
-DSM 7 and one for DSM 6, from the same files (DRAFT-1321-synology-packages).
+DSM 7 and one for DSM 6, from the same files (ADR-0079-synology-packages).
 
 ARCHIVES holds irsync-x86_64-unknown-linux-musl.tar.xz. VERSION is the
 release's version, X.Y.Z or X.Y.Z-beta.N. OUT gets

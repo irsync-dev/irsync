@@ -1,4 +1,4 @@
-"""Tests for build-spk.sh, the Synology packages (DRAFT-1321-synology-packages).
+"""Tests for build-spk.sh, the Synology packages (ADR-0079-synology-packages).
 
 They build both packages from a fake release archive, open them, and run
 their scripts with the variables DSM sets, on this machine. Whether DSM
