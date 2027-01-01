@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -91,7 +92,12 @@ pub fn run(a: &ServeArgs, log: LogArgs, f: &FilesArgs) -> i32 {
             return 1;
         }
     };
-    rt.block_on(supervise(exe, words(log, f), log.quiet));
+    let run = Run {
+        exe,
+        words: words(log, f),
+        panel_listen: a.panel_listen,
+    };
+    rt.block_on(supervise(run, log.quiet));
     0
 }
 
@@ -125,6 +131,29 @@ fn ready(f: &FilesArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What each child is started with.
+#[derive(Debug, Clone)]
+struct Run {
+    exe: PathBuf,
+    /// Before the child's command, see [`words`].
+    words: Vec<OsString>,
+    /// `--panel-listen`: the panel's `--listen`.
+    panel_listen: Option<SocketAddr>,
+}
+
+impl Run {
+    /// The arguments that run `part`.
+    fn args(&self, part: Part) -> Vec<OsString> {
+        let mut args = self.words.clone();
+        args.push(part.command().into());
+        if let (Part::Panel, Some(addr)) = (part, self.panel_listen) {
+            args.push("--listen".into());
+            args.push(addr.to_string().into());
+        }
+        args
+    }
+}
+
 /// The words before each child's command: the log level and the files
 /// this command was given.
 fn words(log: LogArgs, f: &FilesArgs) -> Vec<OsString> {
@@ -149,7 +178,7 @@ fn words(log: LogArgs, f: &FilesArgs) -> Vec<OsString> {
 
 /// Runs both children until SIGTERM or SIGINT, then stops them. Passes
 /// SIGHUP on to the daemon.
-async fn supervise(exe: PathBuf, words: Vec<OsString>, quiet: bool) {
+async fn supervise(run: Run, quiet: bool) {
     // Listening before the children start: a signal then is not lost.
     let signal = irsync_engine::platform::stop_signal();
     let stop = CancellationToken::new();
@@ -172,14 +201,7 @@ async fn supervise(exe: PathBuf, words: Vec<OsString>, quiet: bool) {
         .into_iter()
         .map(|part| {
             let pid = (part == Part::Daemon).then(|| daemon.clone());
-            tokio::spawn(keep_running(
-                part,
-                exe.clone(),
-                words.clone(),
-                stop.clone(),
-                pid,
-                quiet,
-            ))
+            tokio::spawn(keep_running(part, run.clone(), stop.clone(), pid, quiet))
         })
         .collect();
     signal.await;
@@ -195,8 +217,7 @@ async fn supervise(exe: PathBuf, words: Vec<OsString>, quiet: bool) {
 /// pid in `pid_slot` while it runs, when there is one.
 async fn keep_running(
     part: Part,
-    exe: PathBuf,
-    words: Vec<OsString>,
+    run: Run,
     stop: CancellationToken,
     pid_slot: Option<Arc<AtomicU32>>,
     quiet: bool,
@@ -209,7 +230,7 @@ async fn keep_running(
     let mut wait = FIRST_WAIT;
     loop {
         let started = Instant::now();
-        let why = match spawn(part, &exe, &words) {
+        let why = match spawn(part, &run) {
             Err(e) => format!("could not start: {e}"),
             Ok(mut child) => {
                 let pid = child.id();
@@ -253,13 +274,12 @@ async fn keep_running(
     }
 }
 
-/// Starts `exe WORDS COMMAND` in a session of its own, so a Ctrl-C on the
+/// Starts `part` as `run` says, in a session of its own, so a Ctrl-C on the
 /// terminal reaches only this process, which stops both in turn. Its
 /// output is passed on, line by line, with its mark.
-fn spawn(part: Part, exe: &std::path::Path, words: &[OsString]) -> std::io::Result<Child> {
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(words)
-        .arg(part.command())
+fn spawn(part: Part, run: &Run) -> std::io::Result<Child> {
+    let mut cmd = std::process::Command::new(&run.exe);
+    cmd.args(run.args(part))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -345,6 +365,23 @@ mod tests {
         assert_eq!(mark(Part::Panel, b"x\r\n"), "panel: x\n");
         assert_eq!(mark(Part::Daemon, b"no newline"), "daemon: no newline\n");
         assert_eq!(mark(Part::Daemon, b"\xff\n"), "daemon: \u{fffd}\n");
+    }
+
+    #[test]
+    fn only_the_panel_gets_the_panel_address() {
+        let run = Run {
+            exe: "irsync".into(),
+            words: vec!["-vv".into()],
+            panel_listen: Some("0.0.0.0:30400".parse().unwrap()),
+        };
+        assert_eq!(
+            run.args(Part::Daemon),
+            ["-vv", "daemon"].map(OsString::from)
+        );
+        assert_eq!(
+            run.args(Part::Panel),
+            ["-vv", "panel", "--listen", "0.0.0.0:30400"].map(OsString::from)
+        );
     }
 
     #[test]

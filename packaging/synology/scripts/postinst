@@ -1,0 +1,12 @@
+#!/bin/sh
+# DSM 6 only, as root (conf/privilege): makes the data folder, gives it to the
+# package's user, and links it where DSM 7 keeps it, so both have it at
+# /var/packages/irsync/var. On DSM 7 DSM does all that.
+[ -n "$SYNOPKG_PKGVAR" ] && exit 0
+VAR=$SYNOPKG_PKGDEST/var
+mkdir -p "$VAR" || exit 1
+if [ "$(id -u)" = 0 ]; then
+  chown -R "$SYNOPKG_PKGNAME" "$VAR" || exit 1
+  ln -sfn "$VAR" "/var/packages/$SYNOPKG_PKGNAME/var"
+fi
+exit 0

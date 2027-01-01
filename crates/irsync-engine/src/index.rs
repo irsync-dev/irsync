@@ -800,6 +800,8 @@ pub struct BatchReader {
     conn: Option<Connection>,
     /// When the open transaction began, and its lookups so far.
     open: Option<(std::time::Instant, u32)>,
+    /// How long a transaction may stay open: [`BATCH_AGE`], but for tests.
+    max_age: Duration,
 }
 
 impl BatchReader {
@@ -807,7 +809,7 @@ impl BatchReader {
     /// Blocking; waits when all [`READERS`] are in use.
     pub fn read<T>(&mut self, f: impl FnOnce(&Reader<'_>) -> Result<T>) -> Result<T> {
         if let Some((since, n)) = self.open {
-            if n >= BATCH_LOOKUPS || since.elapsed() >= BATCH_AGE {
+            if n >= BATCH_LOOKUPS || since.elapsed() >= self.max_age {
                 self.pause();
             }
         }
@@ -915,6 +917,7 @@ impl IndexHandle {
             pool: self.readers.clone(),
             conn: None,
             open: None,
+            max_age: BATCH_AGE,
         }
     }
 
@@ -1802,6 +1805,8 @@ mod queue_tests {
         let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
         let path = RelPath::new(b"f").unwrap();
         let mut b = h.batch_reader();
+        // Only the pause may end the transaction, however slow the machine.
+        b.max_age = Duration::MAX;
         assert!(b.read(|r| r.get_entry(&path)).unwrap().is_none());
         // Held in an open read transaction, with the connection.
         assert_eq!(h.readers.idle.lock().unwrap().0.len(), 0);
@@ -1832,9 +1837,34 @@ mod queue_tests {
         let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
         let path = RelPath::new(b"f").unwrap();
         let mut b = h.batch_reader();
+        // Only the lookups may end the transaction, however slow the machine.
+        b.max_age = Duration::MAX;
         for _ in 0..BATCH_LOOKUPS {
             b.read(|r| r.get_entry(&path)).unwrap();
         }
+        let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
+        h.queue_entry(NewEntry {
+            path: path.clone(),
+            entry,
+            ctime,
+            digest: None,
+        });
+        h.flush();
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_batch_reader_starts_a_new_transaction_after_its_age_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("f"), b"x").unwrap();
+        let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
+        let path = RelPath::new(b"f").unwrap();
+        let mut b = h.batch_reader();
+        assert_eq!(b.max_age, BATCH_AGE);
+        // Every transaction is too old by the next lookup.
+        b.max_age = Duration::ZERO;
+        assert!(b.read(|r| r.get_entry(&path)).unwrap().is_none());
         let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
         h.queue_entry(NewEntry {
             path: path.clone(),

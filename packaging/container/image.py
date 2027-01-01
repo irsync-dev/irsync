@@ -28,7 +28,8 @@ docker and its buildx plugin.
       Checks the image REF: it runs as uid 65532, prints VERSION, and
       started with no command on fresh volumes, sets up and runs the daemon
       and the panel: the daemon must print its endpoint id and the
-      panel its one-time setup code. Run as another user, it must reach a
+      panel its one-time setup code, and the image's health check must
+      find both well. Run as another user, it must reach a
       folder mounted under /data. Removes what it made.
 """
 import hashlib
@@ -237,6 +238,15 @@ def smoke(argv):
         else:
             missing = [w for w in SMOKE_LINES if w not in logs]
             die(f"no {missing} in the container's output within 60 s:\n{logs}")
+        while True:
+            health = docker("inspect", "--format", "{{.State.Health.Status}}", suffix).stdout.strip()
+            if health == "healthy":
+                break
+            if time.monotonic() >= deadline:
+                said = docker("exec", suffix, "/usr/local/bin/irsync", "health", check=False)
+                die(f"the container is {health}, not healthy, within 60 s:\n"
+                    f"{said.stdout}{said.stderr}")
+            time.sleep(1)
         listed = docker("exec", suffix, "/usr/local/bin/irsync", "id", "list").stdout
         for role in ("daemon", "panel"):
             if role not in listed:

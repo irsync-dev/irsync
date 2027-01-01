@@ -1353,46 +1353,6 @@ fn units(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-/// `target` with every `/` as `\`, the only separator Windows follows in
-/// a link.
-fn backslashed(target: &[u16]) -> Vec<u16> {
-    target
-        .iter()
-        .map(|&u| {
-            if u == u16::from(b'/') {
-                u16::from(b'\\')
-            } else {
-                u
-            }
-        })
-        .collect()
-}
-
-/// The substitute name Windows follows for the absolute `target` as given
-/// (`C:\x`, `\\?\C:\x`, `\\.\C:\x`, `\??\C:\x` or `\\server\share\x`), with
-/// `/` as `\`; `None` for a relative target.
-fn native_target(target: &[u16]) -> Option<Vec<u16>> {
-    let t = backslashed(target);
-    let starts = |p: &str| t.starts_with(&units(p));
-    let with = |prefix: &str, rest: &[u16]| [units(prefix).as_slice(), rest].concat();
-    if starts("\\??\\") {
-        Some(t)
-    } else if starts("\\\\?\\") || starts("\\\\.\\") {
-        Some(with("\\??\\", &t[4..]))
-    } else if starts("\\\\") {
-        Some(with("\\??\\UNC\\", &t[2..]))
-    } else if t.len() >= 3
-        && t[0] < 0x80
-        && (t[0] as u8).is_ascii_alphabetic()
-        && t[1] == u16::from(b':')
-        && t[2] == u16::from(b'\\')
-    {
-        Some(with("\\??\\", &t))
-    } else {
-        None
-    }
-}
-
 /// A reparse buffer of `tag` with a substitute and a print name, laid out
 /// as `REPARSE_DATA_BUFFER` (ntifs.h) holds them: the header, then for a
 /// symlink the four name offsets and lengths and `flags`, for a mount point
@@ -1438,11 +1398,11 @@ fn reparse_buffer(
 /// substitute name; the print name is always `target` as given, so
 /// [`parse_reparse`] gives back exactly `target`.
 fn symlink_reparse(target: &[u16]) -> io::Result<Vec<u8>> {
-    match native_target(target) {
+    match crate::link_target::native_substitute(target) {
         Some(substitute) => reparse_buffer(IO_REPARSE_TAG_SYMLINK, &substitute, target, Some(0)),
         None => reparse_buffer(
             IO_REPARSE_TAG_SYMLINK,
-            &backslashed(target),
+            &crate::link_target::backslashed(target),
             target,
             Some(SYMLINK_FLAG_RELATIVE),
         ),
@@ -1451,7 +1411,7 @@ fn symlink_reparse(target: &[u16]) -> io::Result<Vec<u8>> {
 
 /// The reparse buffer of a junction to the absolute `target`.
 fn junction_reparse(target: &[u16]) -> io::Result<Vec<u8>> {
-    let substitute = native_target(target).ok_or_else(|| {
+    let substitute = crate::link_target::native_substitute(target).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "a junction needs an absolute target",

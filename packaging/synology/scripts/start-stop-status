@@ -1,0 +1,76 @@
+#!/bin/sh
+# Starts and stops irsync serve --setup, the daemon and the web admin panel,
+# as the package's own user (conf/privilege), on DSM 6 and DSM 7.
+# DSM calls it with start, stop, status, and on DSM 6 also log.
+# DSM 7 gives the package a data folder that outlives upgrades; DSM 6 does
+# not, so there it is var/ in the package's folder, carried across upgrades
+# by preupgrade and postupgrade.
+if [ -n "$SYNOPKG_PKGVAR" ]; then VAR=$SYNOPKG_PKGVAR; else VAR=$SYNOPKG_PKGDEST/var; fi
+BIN=$SYNOPKG_PKGDEST/bin/irsync
+PID=$VAR/irsync.pid
+LOG=$VAR/irsync.log
+# irsync keeps its config, keys and state in the data folder.
+export XDG_CONFIG_HOME="$VAR/config" XDG_STATE_HOME="$VAR/state" HOME="$VAR"
+
+running() {
+  [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null
+}
+
+# Keeps one older log once it passes 5 MB, so the log cannot fill the disk.
+# At start, and whenever DSM asks for the status: irsync runs for months.
+# irsync keeps the file open and appends, so copy and empty it.
+rotate() {
+  if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5000000 ]; then
+    cp -f "$LOG" "$LOG.1" && : > "$LOG"
+  fi
+}
+
+# The panel's folder picker starts at the volumes, the shared folders' home,
+# until the user sets browse_roots themselves. IRSYNC_SPK_VOLUMES is for the
+# tests.
+browse_roots() {
+  "$BIN" config list 2>/dev/null | grep -q '^daemon\.browse_roots ' && return 0
+  set --
+  for v in ${IRSYNC_SPK_VOLUMES:-/volume[0-9]*}; do
+    [ -d "$v" ] && set -- "$@" "$v"
+  done
+  [ $# -eq 0 ] || "$BIN" config set daemon.browse_roots "$@"
+}
+
+case "$1" in
+  start)
+    running && exit 0
+    mkdir -p "$VAR/config" "$VAR/state" || exit 1
+    rotate
+    echo "$(date): starting irsync" >> "$LOG"
+    browse_roots >> "$LOG" 2>&1
+    "$BIN" serve --setup >> "$LOG" 2>&1 < /dev/null &
+    echo $! > "$PID"
+    exit 0
+    ;;
+  stop)
+    if running; then
+      p=$(cat "$PID")
+      kill -TERM "$p"
+      # irsync serve stops the daemon and the panel, then itself.
+      i=0
+      while kill -0 "$p" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+      kill -0 "$p" 2>/dev/null && kill -KILL "$p"
+      echo "$(date): stopped irsync" >> "$LOG"
+    fi
+    rm -f "$PID"
+    exit 0
+    ;;
+  status)
+    rotate
+    running && exit 0
+    exit 3
+    ;;
+  log)
+    echo "$LOG"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac

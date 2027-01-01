@@ -4,7 +4,7 @@
 - **Date:** 2026-11-05
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-cli`, `area:perf`, `area:network`
-- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538), [#1051](https://github.com/irsync-dev/irsync/issues/1051)
+- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538), [#1051](https://github.com/irsync-dev/irsync/issues/1051), [#1395](https://github.com/irsync-dev/irsync/issues/1395)
 - **Pull requests:** none for the decisions of 2026-11-05 to 2026-11-09, which predate the project's pull requests. Later: [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#266](https://github.com/irsync-dev/irsync/pull/266), [#303](https://github.com/irsync-dev/irsync/pull/303), [#348](https://github.com/irsync-dev/irsync/pull/348), [#378](https://github.com/irsync-dev/irsync/pull/378), [#379](https://github.com/irsync-dev/irsync/pull/379), [#390](https://github.com/irsync-dev/irsync/pull/390)
 - **Supersedes:** none
 
@@ -1333,6 +1333,87 @@ The cost is what decision 8 measured at 128 against 32: files of
 256 MiB from a spinning disk 7 to 10% slower, since more long reads run
 at once. Not measured again at 256.
 
+### 20. The Linux build uses jemalloc (2027-01-01)
+
+Decision 14 left musl's allocator in place because mimalloc cost a
+client too much memory. A profile of [#1352](https://github.com/irsync-dev/irsync/issues/1352) still found musl's allocator at
+about 4% of the CPU of either side in a first copy, and about 10% of a
+daemon's in a re-sync. Issue [#1395](https://github.com/irsync-dev/irsync/issues/1395) tried four others, with the client's
+memory as the first check.
+
+A client on gimli (one CPU, 967 MiB of memory, no swap) pushing the
+2.5 GB `/usr` tree to a daemon on aragorn (one CPU), the same build on
+both sides, a fresh index each. Peak memory is the client's largest
+resident size (`VmHWM`), read every 0.2 s; a run was stopped at 500 MiB.
+Decision 14's 164 MiB was taken another way and is not comparable.
+
+| Client build | Peak memory |
+| --- | --- |
+| musl's allocator | 187 and 188 MiB |
+| jemalloc (`tikv-jemallocator` 0.8) | 212 and 217 MiB |
+| jemalloc, freed memory returned after 1 s | 209 MiB |
+| jemalloc built for 64 KiB pages | 247 and 259 MiB |
+| mimalloc 3.7 | over 500 MiB, stopped after 16 s |
+| mimalloc 3.7, `MIMALLOC_PURGE_DELAY=0`, `MIMALLOC_ARENA_EAGER_COMMIT=0`, `MIMALLOC_ALLOW_THP=0` | 411 MiB |
+| rpmalloc 0.2 | crashes at start |
+
+snmalloc was not built: it needs a C++ compiler for musl, which the
+build machines do not have.
+
+jemalloc against musl's allocator, the same push; medians of 3 first
+copies and of 5 re-syncs with nothing changed, builds alternating. CPU is
+user and system time:
+
+| | musl's allocator | jemalloc |
+| --- | --- | --- |
+| Daemon CPU, first copy | 91.6 s | 85.2 s |
+| Client CPU, first copy | 58.8 s | 58.3 s |
+| Daemon CPU, re-sync | 6.2 s | 4.5 s |
+| Client CPU, re-sync | 2.8 s | 2.1 s |
+| Re-sync time | 7.0 s | 5.4 s |
+
+The first copies took 113 to 126 s with either build; that varies too
+much to call them faster.
+
+A second round on 2027-01-01 measured the final build: current `main`
+against this change, the same push, medians of 3 first copies and 6
+re-syncs. The client's peak was 198 and 189 MiB with musl's allocator
+and 221 and 216 MiB with jemalloc.
+
+| | musl's allocator | jemalloc |
+| --- | --- | --- |
+| Daemon CPU, first copy | 86.7 s | 84.8 s |
+| Client CPU, first copy | 55.8 s | 57.2 s |
+| Daemon CPU, re-sync | 5.6 s | 4.2 s |
+| Client CPU, re-sync | 2.6 s | 2.0 s |
+| Re-sync time | 6.2 s | 5.0 s |
+
+jemalloc's numbers came out nearly the same as in the first round;
+musl's first copies came out cheaper. So a daemon saves 2 to 7% of its
+CPU in a first copy, and about a quarter in a re-sync. The client's
+first-copy CPU differs by less than it varies. Only x86_64 was measured;
+none of the test machines runs arm64 Linux.
+
+`irsync` built for musl now uses jemalloc. Other builds, and
+`fileset`, keep their system's allocator.
+
+- **Its settings stay jemalloc's own.** Returning freed memory after 1 s
+  instead of 10 s saved nothing that could be measured.
+- **The arm64 build is made for 64 KiB pages.** jemalloc takes the page
+  size of the machine that builds it and does not start on a kernel with
+  larger pages, and some arm64 kernels use 16 or 64 KiB. Built that way,
+  it works on every page size, for about 40 MiB more at a client's peak
+  as measured on x86_64. x86_64 kernels use 4 KiB pages, so that build
+  keeps jemalloc's default. The setting is in `.cargo/config.toml`.
+- **The arm64 build's C code is compiled with `-mno-outline-atomics`.**
+  GCC there turns atomic operations into calls to helpers in libgcc,
+  which need glibc's `__getauxval`. With musl those do not link, and
+  jemalloc's configure script stops for want of atomics. The setting is
+  in `.cargo/config.toml` too, and covers SQLite's C code as well.
+- **`tools/typecheck-target.sh` hands jemalloc an empty library:** its
+  configure script cannot work with the stand-in compiler, and a check
+  never links.
+
 ## Consequences
 
 ### What gets better
@@ -1356,6 +1437,8 @@ at once. Not measured again at 256.
   takes packets in small batches (decision 11).
 - The index writes about 46% less to disk during a large push
   (decision 15).
+- A daemon on Linux uses 2 to 7% less CPU in a first copy and about a
+  quarter less in a re-sync (decision 20).
 
 ### What gets worse, or harder
 
@@ -1388,8 +1471,11 @@ at once. Not measured again at 256.
 - On macOS a push of many small files costs the Mac half the CPU it did;
   on a slow network share it may be slower unless `concurrent_opens` is
   raised (decision 18).
-- A daemon on Linux spends about a tenth of its CPU in a large push on
-  musl's handling of large blocks (decision 14).
+- A client on Linux takes about 25 MiB more memory at its peak in a
+  large push, and about 65 MiB more with the page size of the arm64
+  build (decision 20).
+- jemalloc is C code built from source, with its own configure script,
+  in every Linux build (decision 20).
 
 ### Risks
 
@@ -1460,7 +1546,9 @@ at once. Not measured again at 256.
   On macOS `--fsync` does not flush the drive's write
   cache. All measurements are from Linux.
 - **Dependencies:** `socket2` is named directly for the probe; netwatch
-  already used it. The BBR bug is in noq-proto.
+  already used it. The BBR bug is in noq-proto. `tikv-jemallocator`
+  (jemalloc, C code, BSD-2-Clause; the crate MIT or Apache-2.0) is in the
+  musl builds only.
 - **Performance:** see the tables above.
 - **Documentation:** `book/src/reference/command-line.md` (`--fsync`,
   `--parallel`), `book/src/reference/configuration.md` (`fsync`,

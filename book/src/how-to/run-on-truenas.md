@@ -179,7 +179,9 @@ files you synced to `photos`.**
   uses to itself. That is fine: your devices then find the NAS with irsync's
   other lookups, which need the internet. You can ignore the warning.
 - **The panel does not open.** Look in the log for an error about port 8733:
-  another app may use it.
+  another app may use it. To give the panel another port, add this line below
+  `image` in the app's YAML, and open the panel at that port:
+  `command: ["serve", "--setup", "-vv", "--panel-listen", "8734"]`
 - **The log says that a folder is not mounted, or permission is denied.** Compare
   the paths under `volumes` with your datasets, and check that the
   **Permissions** card of each dataset inside `irsync` shows `apps` as user and

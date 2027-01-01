@@ -1,0 +1,12 @@
+#!/bin/sh
+# DSM 6 only, as root: puts back the data folder preupgrade kept.
+[ -n "$SYNOPKG_PKGVAR" ] && exit 0
+VAR=$SYNOPKG_PKGDEST/var
+KEPT=$SYNOPKG_TEMP_UPGRADE_FOLDER/var
+if [ -d "$KEPT" ]; then
+  mkdir -p "$VAR" || exit 1
+  cp -a "$KEPT/." "$VAR/" || exit 1
+  rm -rf "$KEPT"
+fi
+if [ "$(id -u)" = 0 ]; then chown -R "$SYNOPKG_PKGNAME" "$VAR" || exit 1; fi
+exit 0

@@ -950,9 +950,9 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   macOS. irsync pair runs it on a server it sets up (see “Run the daemon as a
   user service” in the book). With no service manager, or with --no-service,
   it starts the daemon in the background, until the machine reboots (on
-  Windows, until you sign out). On a CPU without AES instructions it also sets
-  ciphers = "chacha20" (irsync.toml(5)) in the config file, unless ciphers is
-  there already.
+  Windows, when setup ran in a window, until you sign out). On a CPU without
+  AES instructions it also sets ciphers = "chacha20" (irsync.toml(5)) in the
+  config file, unless ciphers is there already.
 - As the web admin panel's host (--panel=yes, never asked) it makes the
   panel's key, panel_ed25519 beside the config, when there is none, and lets
   that key manage this daemon: a client panel with admin = "rw" and no
@@ -1216,7 +1216,8 @@ daemon refuses one, the panel says why.
 
 irsync serve
 
-    irsync serve [--setup] [--config PATH] [-v|-vv|-q]
+    irsync serve [--setup] [--panel-listen ADDR] [--config PATH]
+                 [-v|-vv|-q]
 
 Runs the daemon and the web admin panel together, until it is stopped: for a
 container, where no service manager runs them. The container image runs
@@ -1251,10 +1252,39 @@ Windows.
   irsync serve runs them. On the next start it finds them set up and does
   nothing. It makes no client key.
 
+--panel-listen ADDR
+
+  Serve the web admin panel on this address (ip:port, or a port on every
+  address) instead of [panel] listen.
+
 -v, -vv, -q
 
   Passed on to both. -q also hides its own lines, except when one of them
   stopped.
+
+irsync health
+
+    irsync health [--config PATH] [-q]
+
+Checks that the daemon and the web admin panel of this machine are well, for a
+container's health check. It exits 0 when they are, else 1, and prints one
+line for each:
+
+    the daemon: ok
+    the panel: ok
+
+- The daemon is well when it runs and takes connections. The check does not
+  connect to it, so it does not notice a daemon that hangs.
+- The web admin panel is well when it answers a request within 5 seconds, at
+  the address it wrote to FILES. It is checked only where it is set up.
+
+--config PATH
+
+  The config file.
+
+-q, --quiet
+
+  Print only what is wrong.
 
 irsync index
 
@@ -2191,6 +2221,12 @@ panel.setup
   the one-time code and the certificate's fingerprint, one key=value line
   each, mode 0600, so irsync setup can print them. Gone once a password is
   set, or the web admin panel stops.
+
+panel.addr
+
+  Where the running web admin panel listens: its pid, its addr and its
+  certificate's SHA-256 fingerprint, one key=value line each. irsync health
+  reads it. The web admin panel removes it when it stops cleanly.
 
 panel.log
 

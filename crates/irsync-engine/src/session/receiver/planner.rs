@@ -287,11 +287,15 @@ pub(super) fn place_via_temp(
 /// target's `..` takes the name before it away, as Windows reads a link;
 /// one rooted without a drive (`\x`) is read on the volume of the session
 /// root, where the link is. On Windows `/` is read as `\`, as the link is
-/// made, so `//?/C:/x` is the long form of `C:\x` there too.
+/// made, so `//?/C:/x` is the long form of `C:\x` there too. Which of
+/// these a target is comes from the one place that sorts it,
+/// [`link_target::kind`](crate::platform::link_target::kind).
 ///
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
+    use crate::platform::link_target::LinkTargetKind as TargetKind;
     use std::path::Component;
+    let kind = crate::platform::link_target::kind(target, crate::platform::Platform::CURRENT);
     let has_prefix = |n: &std::ffi::OsStr| {
         matches!(Path::new(n).components().next(), Some(Component::Prefix(_)))
     };
@@ -314,18 +318,22 @@ pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     };
     let target = Path::new(&target);
     let mut named = at.root.join(at.rel.parent().to_os());
-    match target.components().next() {
+    match kind {
         // Relative to a drive's current directory (`C:x`): not looked at.
-        Some(Component::Prefix(_)) if !target.has_root() => return not_looked_at,
+        // The others were refused above.
+        TargetKind::DriveRelative
+        | TargetKind::Network
+        | TargetKind::Device
+        | TargetKind::Native => return not_looked_at,
         // Absolute: from where it says.
-        Some(Component::Prefix(_)) => named = target.to_path_buf(),
-        Some(Component::RootDir) => {
+        TargetKind::DriveAbsolute | TargetKind::LongDrive => named = target.to_path_buf(),
+        TargetKind::Rooted => {
             named = match at.root.components().next() {
                 Some(Component::Prefix(p)) => Path::new(p.as_os_str()).join(target),
                 _ => target.to_path_buf(),
             };
         }
-        _ => {
+        TargetKind::Relative => {
             for c in target.components() {
                 match c {
                     Component::ParentDir => {
@@ -2033,6 +2041,47 @@ mod tests {
                 .map(|&b| if b == b'\\' { b'/' } else { b })
                 .collect();
             assert_eq!(link_kind(&at, &slashed), (LinkKind::Dir, true));
+        }
+    }
+
+    /// Every form of a target goes to all three that decide by its kind,
+    /// and they agree: a target is refused exactly when it is a network or
+    /// device path, a link that is made is followed as written or to a
+    /// drive, and a target that is refused or relative to a drive is never
+    /// looked at.
+    #[test]
+    fn the_three_readers_of_a_link_target_agree() {
+        use crate::platform::link_target::{self, LinkTargetKind, WINDOWS_EXAMPLES};
+        use crate::platform::Platform;
+        let t = tempfile::tempdir().unwrap();
+        let at = Beneath::new(t.path(), RelPath::new(b"sub/a").unwrap());
+        for &(target, kind) in WINDOWS_EXAMPLES {
+            let refused =
+                crate::fs::names::link_target_refused(target.as_bytes(), Platform::Windows)
+                    .is_some();
+            assert_eq!(refused, kind.is_network_or_device(), "{target:?}");
+            let units: Vec<u16> = target.encode_utf16().collect();
+            let on_a_drive_or_as_written = match link_target::native_substitute(&units) {
+                None => true,
+                Some(s) => {
+                    let s = String::from_utf16(&s).unwrap();
+                    let rest = s.strip_prefix("\\??\\").expect(target);
+                    link_target::kind(rest.as_bytes(), Platform::Windows)
+                        == LinkTargetKind::DriveAbsolute
+                }
+            };
+            // Not the other way round: `\\.\C:\x` would lead to a drive and
+            // is refused all the same.
+            assert!(refused || on_a_drive_or_as_written, "{target:?}");
+            if Platform::CURRENT == Platform::Windows
+                && (refused || kind == LinkTargetKind::DriveRelative)
+            {
+                assert_eq!(
+                    link_kind(&at, target.as_bytes()),
+                    (LinkKind::File, false),
+                    "{target:?}"
+                );
+            }
         }
     }
 

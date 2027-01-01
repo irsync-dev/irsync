@@ -19,6 +19,7 @@ pub mod password;
 
 mod backoff;
 mod daemon;
+pub mod health;
 mod page;
 mod server;
 mod sessions;
