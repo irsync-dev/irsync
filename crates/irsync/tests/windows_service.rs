@@ -381,9 +381,13 @@ mod service {
 
             // An older build in Program Files: the same program with a few
             // bytes more. Both services run the one there now, which can
-            // be renamed but not written. Not to `irsync.exe.old`, where
-            // setup moves the program it replaces.
-            let aside = RemoveFile(program.with_extension("exe.test-old"));
+            // be renamed but not written. To `irsync.exe.old`, as an
+            // earlier upgrade left it when a service was not restarted:
+            // setup cannot delete it, and moves the program it replaces
+            // to the next free name (#1428).
+            let aside = RemoveFile(program.with_extension("exe.old"));
+            let second = RemoveFile(program.with_extension("exe.old.1"));
+            let _ = std::fs::remove_file(&second.0);
             let _ = std::fs::remove_file(&aside.0);
             std::fs::rename(&program, &aside.0).unwrap();
             let mut older = std::fs::read(&aside.0).unwrap();
@@ -412,8 +416,8 @@ mod service {
                 std::fs::read(env!("CARGO_BIN_EXE_irsync")).unwrap(),
                 "setup left the older program in place"
             );
+            assert!(second.0.is_file(), "setup did not keep the older program");
             drop(other_cleanup);
-            let _ = std::fs::remove_file(program.with_extension("exe.old"));
         }
 
         // As the user's own account, which reads the user's folders: here

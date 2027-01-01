@@ -118,24 +118,59 @@ pub fn find() -> anyhow::Result<Found> {
 }
 
 /// Makes sure `program` is this executable, copying it there when it is
-/// not. A program in use by a running service cannot be replaced, but it
-/// can be renamed: the old one goes aside first.
+/// not, and says whether it did.
 fn copy_program(program: &Path) -> anyhow::Result<bool> {
     let exe = std::env::current_exe().context("finding this executable")?;
     let new = std::fs::read(&exe).with_context(|| format!("reading {}", exe.display()))?;
     if std::fs::read(program).is_ok_and(|old| old == new) {
         return Ok(false);
     }
+    replace_program(program, &new)?;
+    Ok(true)
+}
+
+/// Writes `new` as `program`. A program in use by a running service
+/// cannot be replaced, but it can be renamed: the old one goes aside first,
+/// to `irsync.exe.old`. An old one from an earlier upgrade is deleted,
+/// unless a service still runs it (one that could not be restarted, say):
+/// Windows keeps that file, and this one gets a number, `irsync.exe.old.1`.
+fn replace_program(program: &Path, new: &[u8]) -> anyhow::Result<()> {
     let dir = program.parent().context("the program has no folder")?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     if program.exists() {
-        let aside = program.with_extension("exe.old");
-        let _ = std::fs::remove_file(&aside);
+        let old = program.with_extension("exe.old");
+        let numbered = |n: u32| {
+            let mut name = old.clone().into_os_string();
+            name.push(format!(".{n}"));
+            PathBuf::from(name)
+        };
+        // Delete the old ones that nothing runs any more.
+        let prefix = old
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let ours = name.strip_prefix(&prefix).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest
+                        .strip_prefix('.')
+                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            });
+            if ours {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        // Far more numbers than there are services that could each hold one.
+        let aside = std::iter::once(old.clone())
+            .chain((1..1000).map(numbered))
+            .find(|n| n.symlink_metadata().is_err())
+            .with_context(|| format!("finding a free name beside {}", old.display()))?;
         std::fs::rename(program, &aside)
             .with_context(|| format!("moving {} aside", program.display()))?;
     }
     std::fs::write(program, new).with_context(|| format!("writing {}", program.display()))?;
-    Ok(true)
+    Ok(())
 }
 
 /// Gives `who` the right to change `dir` and what is in it, now and
@@ -431,6 +466,62 @@ pub fn remove(paths: &Paths, state: &Path) -> anyhow::Result<Removed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder stands in for an old program that still runs: like it, it
+    /// cannot be deleted as a file, and nothing can be moved onto it.
+    #[test]
+    fn an_old_program_still_in_use_does_not_stop_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("irsync.exe");
+        std::fs::write(&program, b"second").unwrap();
+        let in_use = dir.path().join("irsync.exe.old");
+        std::fs::create_dir(&in_use).unwrap();
+
+        replace_program(&program, b"third").unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"third");
+        assert!(in_use.is_dir());
+        assert_eq!(
+            std::fs::read(dir.path().join("irsync.exe.old.1")).unwrap(),
+            b"second"
+        );
+
+        // The next one clears what it can and takes the first free name.
+        replace_program(&program, b"fourth").unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"fourth");
+        assert_eq!(
+            std::fs::read(dir.path().join("irsync.exe.old.1")).unwrap(),
+            b"third"
+        );
+        assert!(!dir.path().join("irsync.exe.old.2").exists());
+    }
+
+    #[test]
+    fn old_programs_nothing_runs_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("irsync.exe");
+        std::fs::write(&program, b"second").unwrap();
+        std::fs::write(dir.path().join("irsync.exe.old"), b"first").unwrap();
+        std::fs::write(dir.path().join("irsync.exe.old.3"), b"zeroth").unwrap();
+        std::fs::write(dir.path().join("irsync.exe.older"), b"not ours").unwrap();
+
+        replace_program(&program, b"third").unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"third");
+        assert_eq!(
+            std::fs::read(dir.path().join("irsync.exe.old")).unwrap(),
+            b"second"
+        );
+        assert!(!dir.path().join("irsync.exe.old.3").exists());
+        assert!(dir.path().join("irsync.exe.older").exists());
+    }
+
+    #[test]
+    fn the_first_program_needs_nothing_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("sub").join("irsync.exe");
+        replace_program(&program, b"first").unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"first");
+        assert!(!dir.path().join("sub").join("irsync.exe.old").exists());
+    }
 
     #[test]
     fn service_names_keep_what_windows_takes() {

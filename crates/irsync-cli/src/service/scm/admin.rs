@@ -202,10 +202,12 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Done> {
                 },
                 None => ServiceAccount::Virtual,
             };
+            // Before the service goes, so a copy that fails changes nothing:
+            // the old program is only renamed, which a running one allows.
+            let replaced = copy_program(program)?;
             if *replace {
                 remove_service(name, WAIT)?;
             }
-            let replaced = copy_program(program)?;
             install_service(&ServiceSpec {
                 name,
                 display_name,
