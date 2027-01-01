@@ -159,6 +159,11 @@ class DockerfileTests(unittest.TestCase):
         self.assertIn('CMD ["serve", "--setup", "-vv"]', self.text)
         self.assertIn("EXPOSE 8733/tcp", self.text)
 
+    def test_checks_its_own_health(self):
+        # #1322: there is no shell or curl in the image.
+        self.assertRegex(self.text, r"(?m)^HEALTHCHECK ")
+        self.assertIn('CMD ["/usr/local/bin/irsync", "health"]', self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

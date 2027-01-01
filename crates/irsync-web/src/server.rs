@@ -26,6 +26,7 @@ use tower_http::compression::CompressionLayer;
 
 use crate::backoff::Backoff;
 use crate::code::SetupCode;
+use crate::health::{self, PanelAddr};
 use crate::sessions::{self, Sessions};
 use crate::setup_file::{self, SetupLines};
 use crate::{cert, page, password};
@@ -219,6 +220,15 @@ pub async fn run(opts: Options) -> anyhow::Result<()> {
         setup_file::remove(&state);
         None
     };
+    let pid = std::process::id();
+    let at = PanelAddr {
+        pid,
+        addr: local,
+        fingerprint: tls.as_ref().map(|t| t.fingerprint.clone()),
+    };
+    if let Err(e) = health::write(&state, &at) {
+        tracing::warn!("writing panel.addr in {}: {e}", state.display());
+    }
     eprintln!("irsync panel: serving {url}");
     let secure = tls.is_some();
     let app = Arc::new(App {
@@ -251,6 +261,7 @@ pub async fn run(opts: Options) -> anyhow::Result<()> {
         }
     }
     setup_file::remove(&state);
+    health::remove(&state, pid);
     Ok(())
 }
 

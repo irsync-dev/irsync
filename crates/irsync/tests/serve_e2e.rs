@@ -302,3 +302,55 @@ fn panel_listen_reaches_the_panel() {
     signal("-TERM", s.child.id());
     assert!(wait(&mut s.child, Duration::from_secs(20)).success());
 }
+
+fn health(home: &Path) -> std::process::Output {
+    cmd(home, &["health"]).output().unwrap()
+}
+
+/// Waits for `irsync health` to exit with `code`; returns its output.
+fn until_health(home: &Path, code: i32) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let o = health(home);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        if o.status.code() == Some(code) {
+            return said;
+        }
+        assert!(Instant::now() < deadline, "{:?}: {said}", o.status);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn health_follows_the_daemon_and_the_panel() {
+    let home = home();
+    // Nothing is set up, nothing runs.
+    let o = health(home.path());
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("irsync health: the daemon: "), "{err}");
+
+    let mut s = Serve::start(home.path(), &["--setup"]);
+    let (_, panel) = s.started_both();
+    let said = until_health(home.path(), 0);
+    assert_eq!(said, "the daemon: ok\nthe panel: ok\n");
+
+    // A panel that no longer answers, though it still runs.
+    signal("-STOP", panel);
+    let said = until_health(home.path(), 1);
+    assert!(
+        said.contains("the daemon: ok") && said.contains("irsync health: the panel: no answer"),
+        "{said}"
+    );
+    signal("-CONT", panel);
+    until_health(home.path(), 0);
+
+    signal("-TERM", s.child.id());
+    assert!(wait(&mut s.child, Duration::from_secs(20)).success());
+    assert_eq!(health(home.path()).status.code(), Some(1));
+    assert!(!home.path().join(".local/state/irsync/panel.addr").exists());
+}

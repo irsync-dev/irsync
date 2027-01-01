@@ -193,6 +193,12 @@ every command with the same `--user`.
 
 - **Logs:** `docker logs irsync`. The daemon and the web admin panel log at info
   level. When either one stops, `irsync serve` starts it again.
+- **Health:** `docker ps` shows the container as `healthy` while the daemon runs
+  and the web admin panel answers. The image runs
+  [`irsync health`](../reference/command-line.md#irsync-health) for that every
+  30 seconds; `docker exec irsync irsync health` says what is wrong. Docker only
+  shows it and restarts nothing. Podman leaves the image's check out: give it
+  one with `--health-cmd '["irsync", "health"]'`.
 - **Settings:** the [management commands](../reference/management.md) run
   with `docker exec irsync irsync ...`. To apply a change to `[daemon]`,
   send the daemon SIGHUP: `docker kill -s HUP irsync`. See

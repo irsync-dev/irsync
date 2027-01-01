@@ -36,6 +36,7 @@ use irsync_proto::v1::export_entry;
 use irsync_telemetry_sinks::init::trace_files_from_env;
 use irsync_telemetry_sinks::{self as telemetry, LogStyle, OtlpConfig, Telemetry, TelemetryConfig};
 
+mod health;
 mod remote;
 mod show;
 
@@ -122,6 +123,7 @@ pub fn main() {
         }
         Some(Command::Panel(w)) => std::process::exit(run_panel(w, files)),
         Some(Command::Serve(s)) => std::process::exit(serve::run(s, log, files)),
+        Some(Command::Health) => std::process::exit(health::run(log, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),
         Some(Command::Index(ix)) => std::process::exit(run_index(ix, log, files)),
         Some(Command::Server(s)) => std::process::exit(run_server(s, log, files)),
