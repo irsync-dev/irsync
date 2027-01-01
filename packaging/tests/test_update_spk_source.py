@@ -1,5 +1,5 @@
 """Tests for update-spk-source.sh: the Synology package sources on
-dist.irsync.org (DRAFT-1321-synology-packages, point 7)."""
+dist.irsync.org (ADR-0079-synology-packages, point 7)."""
 import hashlib
 import json
 import os
