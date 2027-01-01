@@ -16,7 +16,7 @@ use irsync_engine::build_info::LONG_VERSION;
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::platform::service::{
-    service_account_name, service_command_line, service_status, ServiceRunState,
+    current_user_sid, service_account_name, service_command_line, service_status, ServiceRunState,
 };
 
 use crate::cli::ServiceAccountChoice;
@@ -273,6 +273,18 @@ fn user_account() -> anyhow::Result<String> {
     Ok(format!("{computer}\\{user}"))
 }
 
+/// The SID of the user who sets the service up, and may then start and
+/// stop it without an admin (ADR-0071, 2): the elevated copy may run as
+/// another account, so it is told.
+fn controller() -> anyhow::Result<String> {
+    #[cfg(feature = "test-hooks")]
+    if let Ok(u) = std::env::var("IRSYNC_TEST_SERVICE_USER") {
+        let computer = std::env::var("COMPUTERNAME").context("finding this computer's name")?;
+        return irsync_engine::platform::service::account_sid(&format!("{computer}\\{u}"));
+    }
+    current_user_sid()
+}
+
 /// The name of a service this user's would have, when one is there that
 /// irsync did not set up.
 pub fn foreign() -> anyhow::Result<Option<String>> {
@@ -393,6 +405,7 @@ pub fn run(
         args,
         account: virtual_name(&name),
         user,
+        controller: controller()?,
         folders: grants,
         replace: line.is_some(),
         log: log.into(),

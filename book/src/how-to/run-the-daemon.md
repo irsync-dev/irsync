@@ -549,12 +549,16 @@ Microsoft accounts, not for an account of a company domain.
 `--service-account=virtual` goes back to the service's own account; setup
 otherwise keeps the account the service has.
 
-To stop or start the service, or to restart it after a change to the
-`[daemon]` settings, use an administrator's PowerShell:
+You can stop and start your own service, or restart it after a change to
+the `[daemon]` settings, from any PowerShell window, with no
+administrator: setup lets the user who ran it do that.
 
 ```powershell
 Restart-Service irsync-USER
 ```
+
+`Stop-Service irsync-USER` and `Start-Service irsync-USER` work the same
+way. Another user's service still needs an administrator.
 
 `irsync setup --daemon=no` stops the service and removes it, with its
 firewall rule and what it was allowed to open. The copy in

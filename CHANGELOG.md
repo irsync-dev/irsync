@@ -48,10 +48,11 @@ the next release is prepared: then rename it to that version, such as
   folders and your exports, from a copy of irsync in
   `%ProgramFiles%\irsync`. Setup asks Windows for an administrator when
   it needs one, and adds a firewall rule that lets the service receive
-  connections on every network. `--service-account=user` runs it as your
-  own account instead, with your password. `install.ps1` takes
-  `-Daemon yes|no` and `-NoService`, and `-Uninstall` removes the
-  service first. [#791]
+  connections on every network. You can stop and start your own service
+  (`Restart-Service irsync-USER`) without an administrator.
+  `--service-account=user` runs it as your own account instead, with your
+  password. `install.ps1` takes `-Daemon yes|no` and `-NoService`, and
+  `-Uninstall` removes the service first. [#791] [#1402]
 
 ### Fixed
 

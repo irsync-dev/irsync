@@ -25,6 +25,10 @@ pub struct ServiceSpec<'a> {
     pub program: &'a Path,
     pub args: Vec<OsString>,
     pub account: ServiceAccount,
+    /// The SID, as text (`S-1-5-21-...`), of the user who may start, stop
+    /// and query the service without an admin: the one who set it up.
+    /// Without one, only those Windows lets anyway, admins and the system.
+    pub controller: Option<&'a str>,
 }
 
 /// What [`service_status`] reports.
