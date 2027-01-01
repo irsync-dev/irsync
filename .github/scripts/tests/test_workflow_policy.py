@@ -1447,7 +1447,8 @@ class PrepareTests(unittest.TestCase):
     def test_starts_only_by_hand(self):
         on = triggers(self.wf())
         self.assertEqual(set(on), {"workflow_dispatch"})
-        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"version", "fixed-branch"})
+        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), 
+                         {"candidate", "version", "fixed-branch"})
 
     def test_one_run_at_a_time(self):
         self.assertEqual(self.wf()["concurrency"],
@@ -1470,8 +1471,9 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("prepare-branch.sh", job_text(self.NAME, "push"))
 
     def test_check_job_can_list_runs(self):
+        # statuses: the result of a candidate.
         self.assertEqual(jobs(self.wf())["check"]["permissions"],
-                         {"contents": "read", "actions": "read"})
+                         {"contents": "read", "actions": "read", "statuses": "read"})
 
     def test_push_job_checks_again_right_before_it_pushes(self):
         # The approval can take hours: a draft, a pin or a gate run may have
@@ -1485,6 +1487,10 @@ class PrepareTests(unittest.TestCase):
         self.assertLess(busy, push)
         self.assertIn('"$MAIN_SHA"', runs[push])
         self.assertEqual(job["env"]["MAIN_SHA"], "${{ github.sha }}")
+        # A candidate by the commit that was checked, never by its name.
+        self.assertIn('--candidate "$LINE" "$CANDIDATE_SHA"', runs[push])
+        self.assertEqual(job["env"]["CANDIDATE_SHA"], "${{ needs.check.outputs.candidate }}")
+        self.assertNotIn("inputs.candidate", job_text(self.NAME, "push"))
 
     def test_inputs_only_through_env(self):
         for job_id, job in jobs(self.wf()).items():

@@ -2,18 +2,18 @@
 # patches) is cut from the branch release-X.Y. It releases the files of a
 # green prerelease run (prerelease.yml) of the branch's tip, without
 # building anything (docs/adr/ADR-0045-release-from-a-prerelease-run.md).
-# Start a prerelease run on the branch first, try
-# its files, then start the gate by hand on that branch, with the version
-# without the v, and optionally the run's id:
+# That is the run of the release candidate release-prepare.yml moved the branch
+# to (ADR-0075), or, for a patch, one you start on the branch first
+# (gh workflow run prerelease.yml --ref release-1.2). Try its files, then start
+# the gate by hand on that branch, with the version without the v, and
+# optionally the run's id:
 #
-#   gh workflow run prerelease.yml --ref release-1.2
 #   gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.0
 #   gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.1 -f run=<run-id>
 #
 # Without a run id, the gate takes the newest green prerelease run of the
-# branch's tip. Before a pre-release or X.Y.0 whose version bump was merged
-# to main, release-prepare.yml creates release-X.Y or rebases it onto main. A
-# patch, or a release after main has moved to a later line, is bumped on
+# branch's tip. Before a pre-release or X.Y.0, release-prepare.yml moves
+# release-X.Y to a candidate. A patch, or a release after main has moved to a later line, is bumped on
 # release-X.Y itself. (.github/scripts/bump-version.sh prints the right
 # commands.) The gate first checks the version, the branch, the tags and the
 # order of the line's releases (release-start-check.sh). Then it checks the

@@ -6,14 +6,16 @@
 """The release gate's check of the prerelease run it releases
 (docs/adr/ADR-0045-release-from-a-prerelease-run.md). TAG is vX.Y.Z, BRANCH
 release-X.Y, SHA the commit the gate runs on (GITHUB_SHA). RUN is the id of
-a prerelease.yml run; empty means the newest green prerelease.yml run of
-BRANCH at SHA. Prints "run=ID", ready for $GITHUB_OUTPUT.
+a prerelease.yml run; empty means the newest green prerelease.yml run of SHA
+on BRANCH or on a release candidate's branch of the line,
+candidate-X.Y-YYYYMMDD (ADR-0075). Prints "run=ID", ready for $GITHUB_OUTPUT.
 
 It stops at the first failed check:
 - RUN is a number, or empty and a green run of SHA exists.
 - The run is a run of .github/workflows/prerelease.yml, and it succeeded.
-- It ran on BRANCH, at SHA: the release is built from the commit the gate's
-  own checks (release-start-check.sh) ran on.
+- It ran on BRANCH or on such a candidate's branch, at SHA: the release is
+  built from the commit the gate's own checks (release-start-check.sh) ran on.
+  release-prepare.yml moves BRANCH to a candidate's commit.
 - SHA is still the tip of BRANCH: nothing was added since.
 - The run still has every file a release is made from, none expired: the
   plan's manifest, the global files, dist's cache and one build per target
@@ -56,12 +58,19 @@ def run(argv):
         rl.fail(f"'{sha}' is not a full commit id.")
     repo = os.environ["GH_REPO"]
     start = f"gh workflow run prerelease.yml --ref {branch}"
+    line = branch.removeprefix("release-")
+
+    def may_release(name):
+        return name == branch or bool(
+            re.fullmatch(rf"candidate-{re.escape(line)}-[0-9]{{8}}(-[0-9]+)?", name or ""))
 
     if not run_id:
-        runs = api(f"repos/{repo}/actions/workflows/prerelease.yml/runs"
-                   f"?branch={branch}&status=success&head_sha={sha}&per_page=1")["workflow_runs"]
+        # GitHub lists the newest first.
+        runs = [r for r in api(f"repos/{repo}/actions/workflows/prerelease.yml/runs"
+                               f"?status=success&head_sha={sha}&per_page=100")["workflow_runs"]
+                if may_release(r["head_branch"])]
         if not runs:
-            rl.fail(f"No green prerelease run of {branch} at {sha}. Start one ({start}), "
+            rl.fail(f"No green prerelease run of {branch}, or of a candidate, at {sha}. Start one ({start}), "
                     "try its files, then start the gate again.")
         run_id = str(runs[0]["id"])
     elif not re.fullmatch(r"[0-9]+", run_id):
@@ -74,8 +83,9 @@ def run(argv):
     if r.get("conclusion") != "success":
         rl.fail(f"Run {run_id} did not succeed (status {r.get('status')}, conclusion "
                 f"{r.get('conclusion')}). Only a green prerelease run is released.")
-    if r.get("head_branch") != branch:
-        rl.fail(f"Run {run_id} ran on {r.get('head_branch')}, not on {branch}.")
+    if not may_release(r.get("head_branch")):
+        rl.fail(f"Run {run_id} ran on {r.get('head_branch')}, not on {branch} or a candidate of "
+                f"the line {line}.")
     if r.get("head_sha") != sha:
         rl.fail(f"Run {run_id} built {r.get('head_sha')}, but the gate runs on {sha}, the tip "
                 f"of {branch} when it started. Release a run of the tip: {start}.")

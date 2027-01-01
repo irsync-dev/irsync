@@ -252,7 +252,8 @@ The page looks nothing up in the browser.
   release is published.
 - A release that is being built is the version in [`Cargo.toml`](../../../Cargo.toml), on the
   checked-out commit and on every `origin/release-X.Y` branch, when no tag
-  has it yet. So the site shows a release from the merge of its bump on.
+  has it yet. So a build of the site shows a release as soon as `main` or
+  `release-X.Y` holds its version.
 - The date is the day of the commit the tag points at, as `git log` shows
   it. For a release that is being built, it is the day its version came
   onto the branch.
@@ -942,10 +943,10 @@ curl -sI https://irsync.org/ | grep -i x-robots  # prints nothing
 The last check matters most: a `noindex` on irsync.org would drop the site
 from search engines.
 
-**A version that is not published.** Between the merge of a version bump
-and the publishing of that release, staging shows a version nobody can
-install yet, and its book is read from a branch that may still move. The
-promote refuses such a build and names the version:
+**A version that is not published.** Once `release-X.Y` (or `main`,
+after a version bump there) holds the next version, and until that release is
+published, a new staging build shows a version nobody can install yet, and its
+book is read from a branch that may still move. The promote refuses such a build and names the version:
 
 ```
 versions.py: this build holds 0.1.0-beta.6, which is not published. Publish the release, re-run the staging build, then promote.

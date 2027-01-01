@@ -31,7 +31,7 @@ maintainer can do. Why each choice was made is in
 - `release-*` branches take changes only through a pull request that passed
   `CI result`, like `main`. The one exception is the deploy key
   `release-branch`, with which [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) creates
-  `release-X.Y` or rebases it onto `main`. Its private half lives in the
+  `release-X.Y` or moves it to a release candidate. Its private half lives in the
   `release-branch` environment, which opens only for runs on `main` and
   only after a maintainer approves; the job that checks the version holds
   no secret. A ruleset can't name one deploy key, so it lets every deploy

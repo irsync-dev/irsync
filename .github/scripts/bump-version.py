@@ -28,14 +28,16 @@ end.
 
 Run it anywhere in the repo, with no uncommitted changes to tracked files.
 
-With --dev instead of a VERSION, it moves main past the release main holds,
-once that release is published (ADR-0047): to X.Y.Z-beta.N.dev after a
-pre-release, X.Y.(Z+1)-dev after a stable release. Such a version is never
-published, so packing the crates builds them against each other and not
-against the copies on crates.io. Run it on main, up to date, with the
-release's tag fetched. It commits the same files, without the documentation,
-which goes on naming the release, as "Move main past
-vVERSION" on a new branch, dev-after-vVERSION, for a pull request to main.
+With --dev instead of a VERSION, it moves main past the newest release, once
+that is published (ADR-0047): to X.Y.Z-beta.N.dev after a pre-release,
+X.Y.(Z+1)-dev after a stable release. Such a version is never published, so
+packing the crates builds them against each other and not against the copies
+on crates.io. The newest release is the highest release tag; when main holds
+a release version itself, after a bump on main, it is that one. Run it on
+main, up to date, with the tags fetched. It commits the same files, with the
+documentation naming the release, as "Move main past vVERSION" on a new
+branch, dev-after-vVERSION, for a pull request to main. It stops when main is
+past the newest release already.
 
 With --candidate VERSION, it makes the commit of a release candidate
 (ADR-0075) on top of the commit you are on, which must be one of origin/main:
@@ -167,10 +169,15 @@ def run_dev():
     os.chdir(out("git", "rev-parse", "--show-toplevel"))
     if uncommitted():
         return 1
-    released = rl.read_toml("Cargo.toml", "workspace", "package", "version")
-    if rl.DEV_RE.fullmatch(released):
-        print(f"error: main is already past a release: it holds {released}.", file=sys.stderr)
-        return 1
+    holds = released = rl.read_toml("Cargo.toml", "workspace", "package", "version")
+    if rl.DEV_RE.fullmatch(holds):
+        # A release made from a candidate was never on main (ADR-0075).
+        tags = [t[1:] for t in out("git", "tag", "--list", "v*").split("\n") if rl.TAG_RE.fullmatch(t)]
+        released = max(tags, key=rl.release_order, default=None)
+        if not released or rl.release_order(released) <= rl.release_order(rl.released(holds)):
+            print(f"error: main is already past the newest release here: it holds {holds}. If a "
+                  "newer one is published, fetch its tag: git fetch --tags", file=sys.stderr)
+            return 1
     rl.check_release_tag(f"v{released}")
     tag = f"v{released}"
     if subprocess.run(rl.program("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"),
@@ -198,8 +205,14 @@ def run_dev():
         if rl.read_toml(path, *keys) != version:
             print(f"error: {path} does not hold {version} after the change.", file=sys.stderr)
             return 1
+    # main's documentation names the newest release, which a candidate's
+    # commit set only on its own branch.
+    r = sibling("install-versions.py", "set", released, stdout=subprocess.PIPE, text=True)
+    if r.returncode:
+        return r.returncode
+    docs = r.stdout.splitlines()
     rl.must("git", "switch", "--quiet", "-c", branch)
-    rl.must("git", "commit", "--quiet", "-m", f"Move main past {tag}", "--", *FILES)
+    rl.must("git", "commit", "--quiet", "-m", f"Move main past {tag}", "--", *FILES, *docs)
     rl.must("git", "log", "--oneline", "-1")
     print(f"""
 main moves to {version}, which is never published (ADR-0047). Next:

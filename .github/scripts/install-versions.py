@@ -44,29 +44,6 @@ TO_COME = re.compile(r"\b(?:until|once|will\s+be)\s+(?:the\s+first\s+stable\s+re
                      r"(?:irsync\s+)?v?([0-9]+\.[0-9]+\.[0-9]+)(?![\w-]|\.\w)", re.I)
 
 
-def order(version):
-    """A key that sorts versions as releases follow each other: alpha, beta,
-    then stable."""
-    core, _, pre = version.partition("-")
-    channel, _, n = pre.partition(".")
-    return ([int(p) for p in core.split(".")],
-            {"alpha": 0, "beta": 1, "": 2}[channel], int(n or 0))
-
-
-def released(version):
-    """The version people can install while Cargo.toml holds `version`: the
-    release before a dev version (releaselib.dev_version, the other way
-    round), else the version itself."""
-    if not rl.DEV_RE.fullmatch(version):
-        return version
-    if version.endswith(".dev"):
-        return version.removesuffix(".dev")
-    x, y, z = version.removesuffix("-dev").split(".")
-    if z == "0":
-        rl.fail(f"{version} follows no release.")
-    return f"{x}.{y}.{int(z) - 1}"
-
-
 def texts():
     """(path, text) of every file, with its line endings as they are."""
     found = {p.replace("\\", "/") for pattern in FILES for p in glob.glob(pattern, recursive=True)}
@@ -95,7 +72,7 @@ def check(version):
             if m.group(2) != version:
                 wrong.append(f"{at(m)}: {m.group(0)} should name {version}")
         for m in TO_COME.finditer(text):
-            if order(m.group(1)) <= order(version):
+            if rl.release_order(m.group(1)) <= rl.release_order(version):
                 wrong.append(f"{at(m)}: \"{' '.join(m.group(0).split())}\" is wrong once "
                              f"{version} is out")
     for line in wrong:
@@ -115,7 +92,7 @@ def run(argv):
         raise rl.Usage
     command, version = argv
     if command == "check" and version == "--current":
-        version = released(rl.read_toml("Cargo.toml", "workspace", "package", "version"))
+        version = rl.released(rl.read_toml("Cargo.toml", "workspace", "package", "version"))
     rl.check_release_tag(f"v{version}")
     return set_version(version) if command == "set" else check(version)
 
