@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
 - **Issues:** [#1332](https://github.com/irsync-dev/irsync/issues/1332)
-- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369)
+- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369), [#1441](https://github.com/irsync-dev/irsync/pull/1441)
 - **Supersedes:** parts of four ADRs, each named under "What this changes in
   earlier ADRs"
 
@@ -128,7 +128,8 @@ own, and release by promoting a green one.
 
 ### 1. The candidate branch
 
-`nightly.yml` gets a job that replaces today's `prerelease` job. It:
+A workflow of its own, `candidate.yml`, replaces the `prerelease` job of
+`nightly.yml`, so one can be started by hand without the fuzzing. Every night it:
 
 1. works out the version (decision 2);
 2. stops, with a note, when `main` and the version are the same as in the

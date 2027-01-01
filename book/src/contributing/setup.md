@@ -332,9 +332,9 @@ there blocks the merge.
 
 A prerelease run ([`prerelease.yml`](../../../.github/workflows/prerelease.yml))
 tests Tier 1 and 2 as the release gate does, and builds every release file
-with `release.yml` as a dry run, without publishing anything. The
-`prerelease` job of [`nightly.yml`](../../../.github/workflows/nightly.yml) starts
-one each night for `main`. On a `release-X.Y` branch you start it by hand
+with `release.yml` as a dry run, without publishing anything.
+[`candidate.yml`](../../../.github/workflows/candidate.yml) starts one each night
+for a [release candidate](releasing.md#release-candidates) made from `main`. On a `release-X.Y` branch you start it by hand
 when you make a release. Start one yourself to try a branch's release files:
 
 ```sh

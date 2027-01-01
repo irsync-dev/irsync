@@ -1526,6 +1526,12 @@ class EnvironmentTests(unittest.TestCase):
                     self.assertNotIn("uses", job, f"{name}: {job_id}")
         self.assertTrue(found)
 
+    def test_candidate_key_only_in_candidate_branch_env(self):
+        found = [(name, job_id, env_name(job)) for name, wf in load_workflows().items()
+                 for job_id, job in jobs(wf).items()
+                 if "secrets.CANDIDATE_APP_KEY" in job_text(name, job_id)]
+        self.assertEqual(found, [("candidate.yml", "candidate", "candidate-branch")])
+
     def test_release_secrets_only_in_release_env(self):
         for name, wf in load_workflows().items():
             for job_id, job in jobs(wf).items():
@@ -1969,8 +1975,8 @@ class WingetLeaveOutTests(unittest.TestCase):
 
 
 class PrereleaseTests(unittest.TestCase):
-    """prerelease.yml, prerelease-extra.yml and the nightly start of
-    prerelease.yml (#683, ADR-0043)."""
+    """prerelease.yml, prerelease-extra.yml and the release candidates
+    (#683, ADR-0043, ADR-0075)."""
 
     def test_prerelease_starts_by_hand_and_tests_as_a_release(self):
         wf = load_workflows()["prerelease.yml"]
@@ -2006,7 +2012,7 @@ class PrereleaseTests(unittest.TestCase):
     def test_only_the_mac_builds_use_the_signing_secrets(self):
         local = jobs(load_workflows()["release.yml"])["build-local-artifacts"]
         build = next(s for s in local["steps"] if s.get("name") == "Build artifacts")
-        self.assertMacSigning(local, build, "startsWith(github.ref, 'refs/heads/release-') && "
+        self.assertMacSigning(local, build, "(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && "
                               "contains(join(matrix.targets, ','), '-apple-darwin')")
         # Nowhere else: not in any other job, nor in any other workflow.
         for name in workflow_files():
@@ -2043,7 +2049,7 @@ class PrereleaseTests(unittest.TestCase):
         build = next(s for s in mac["steps"] if s.get("name") == "Build")
         self.assertEqual(build["run"], "packaging/dist/build.sh")
         self.assertEqual(build["env"]["CARGO_DIST_TARGET"], "x86_64-apple-darwin")
-        self.assertMacSigning(mac, build, "startsWith(github.ref, 'refs/heads/release-')")
+        self.assertMacSigning(mac, build, "(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-'))")
         self.assertNotIn("ci.sh", yaml.safe_dump(mac))
         # arm64 FreeBSD, cross-built on Linux (#718): the one ci.sh job that
         # builds without testing, and nothing else of ci.sh.
@@ -2058,16 +2064,46 @@ class PrereleaseTests(unittest.TestCase):
                 self.assertNotIn("workflows/prerelease-extra.yml", read(name), name)
                 self.assertNotIn("workflow run prerelease-extra", read(name), name)
 
-    def test_nightly_starts_prerelease_only(self):
-        wf = load_workflows()["nightly.yml"]
-        job = jobs(wf)["prerelease"]
-        self.assertEqual(job["permissions"], {"contents": "read", "actions": "write"})
-        script = "\n".join(s.get("run", "") for s in job["steps"])
-        # main only: a release branch changes only for a release (ADR-0075).
-        self.assertEqual(script.strip(), "gh workflow run prerelease.yml --ref main")
-        self.assertNotIn("${{", script)
-        # Tier 3 never starts on a schedule.
-        self.assertNotIn("prerelease-extra", read("nightly.yml"))
+    def test_candidate_is_made_on_main_by_the_app_alone(self):
+        wf = load_workflows()["candidate.yml"]
+        self.assertEqual(set(triggers(wf)), {"schedule", "workflow_dispatch"})
+        self.assertEqual(wf["concurrency"], {"group": "candidate", "cancel-in-progress": False})
+        job = jobs(wf)["candidate"]
+        self.assertEqual(env_name(job), "candidate-branch")
+        # The run's own token can't push; the App's can write contents only.
+        self.assertEqual(job["permissions"],
+                         {"contents": "read", "actions": "write", "statuses": "read"})
+        names = [s.get("name") for s in job["steps"]]
+        app = job["steps"][names.index("Get a token of the App")]
+        self.assertEqual({k for k in app["with"] if k.startswith("permission-")},
+                         {"permission-contents"})
+        # cargo and the scripts that make the commit run before there is one.
+        self.assertLess(names.index("Make the candidate's commit"),
+                        names.index("Get a token of the App"))
+        self.assertLess(names.index("Push the candidate"), names.index("Start the prerelease run"))
+        for step in job["steps"]:
+            self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+        # Tier 3 never starts on a schedule, and nothing but this starts a
+        # prerelease run.
+        for name in workflow_files():
+            self.assertNotIn("run: gh workflow run prerelease", read(name), name)
+        self.assertNotIn("prerelease-extra", read("candidate.yml"))
+
+    def test_candidate_result_runs_mains_scripts(self):
+        wf = load_workflows()["candidate-result.yml"]
+        on = triggers(wf)
+        self.assertEqual(set(on), {"workflow_run", "workflow_dispatch"})
+        self.assertEqual(on["workflow_run"], {"workflows": [load_workflows()["prerelease.yml"]["name"]],
+                                              "types": ["completed"], "branches": ["candidate-*"]})
+        job = jobs(wf)["result"]
+        self.assertEqual(job["permissions"],
+                         {"contents": "read", "actions": "write", "statuses": "write"})
+        self.assertNotIn("secrets.", read("candidate-result.yml"))
+        # No ref: on workflow_run that is main, never the candidate.
+        checkout = next(s for s in job["steps"] if step_uses(s, "actions/checkout"))
+        self.assertEqual(checkout["with"], {"persist-credentials": False})
+        judge = next(s for s in job["steps"] if s.get("name") == "Judge the run")
+        self.assertEqual(judge["shell"], "bash")
 
 
 class BookTests(unittest.TestCase):
@@ -2551,7 +2587,7 @@ def run_steps():
 
 class MonitorTests(unittest.TestCase):
     """What each job uses of its machine (tools/ci-monitor.py, #1103)."""
-    OFF_ON_RELEASES = "${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}"
+    OFF_ON_RELEASES = "${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && '1' || '' }}"
 
     def test_every_ci_sh_job_uploads_what_it_measured(self):
         checked = 0
@@ -2593,7 +2629,7 @@ class MonitorTests(unittest.TestCase):
                 for s in job.get("steps") or []:
                     if "ci-monitor.sh" in s.get("run", ""):
                         found += 1
-                        self.assertIn("!startsWith(github.ref, 'refs/heads/release-')", s["if"], name)
+                        self.assertIn("!(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-'))", s["if"], name)
                         self.assertIs(s["continue-on-error"], True, name)
                         self.assertNotIn("secrets.", str(s), name)
         self.assertEqual(found, 4)

@@ -756,8 +756,8 @@ gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
 - Disk traffic per process is there on Linux and Windows only.
 - Process names are recorded, command lines are not: they could hold a
   secret, and anyone can download the files.
-- It is off on `release-*` branches, so that nothing we do not need runs
-  beside a build we ship. The nightly run of `main` has the same builds.
+- It is off on `release-*` and `candidate-*` branches, so that nothing we do
+  not need runs beside a build we ship.
 
 [`tools/ci-monitor.py`](../../../tools/ci-monitor.py) takes the samples and
 [`tools/ci_usage.py`](../../../tools/ci_usage.py) counts the commands. When
@@ -986,7 +986,7 @@ daily: "Every day" {
   fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
   miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
   adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use, on main and\neach active release-X.Y"
-  pre: "Nightly, 02:43 UTC: prerelease\nprerelease.yml for main:\nTier 1 and 2, and every\nrelease file"
+  pre: "Candidate, 02:43 UTC\na release candidate from main:\nTier 1 and 2, and every release\nfile, with the next version"
 }
 weekly: "Every Monday" {
   grid-columns: 1
@@ -1002,7 +1002,9 @@ A release is made from a prerelease run.
 [`prerelease.yml`](../../../.github/workflows/prerelease.yml) calls the same
 `ci.yml` as a pull request, which then tests Tier 2 too, and where
 the license check of the `deny` job then blocks, and builds every release file without
-publishing anything, nightly for `main`, or by hand on any branch. The release gate, started by hand on a `release-X.Y`
+publishing anything, nightly for a
+[release candidate](releasing.md#release-candidates) made from `main`, or by hand
+on any branch. The release gate, started by hand on a `release-X.Y`
 branch, builds and tests nothing: it makes the draft release from the files
 of a green prerelease run of the branch's tip.
 See [Releasing](releasing.md).
