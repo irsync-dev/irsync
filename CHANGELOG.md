@@ -51,6 +51,11 @@ the next release is prepared: then rename it to that version, such as
   while it reloads its settings. They connect again instead. `irsync pair`
   could report that the daemon "refused this client" right after it set
   the server up. [#1379]
+- `irsync remote` and the web admin panel connect again when the daemon
+  drops the connection while it reloads its settings, instead of failing.
+  A change that was already sent is not sent twice: if its answer is lost,
+  the command still fails, and `irsync remote SERVER show` shows whether
+  it was applied. [#1422]
 - When `irsync pair` reaches the new daemon but keeps losing the connection
   before it answers, it now says so and names the daemon's log. Before, it
   said the daemon "refused this client". [#1423]
