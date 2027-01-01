@@ -70,6 +70,30 @@
         </p>
       </section>
 
+      {% if v.main.channel == "stable" %}{% set syno = "synology" %}{% else %}{% set syno = "synology/beta" %}{% endif %}<section class="mt-10" aria-labelledby="synology">
+        <h2 id="synology" class="text-lede leading-tight">Synology</h2>
+        <p class="mt-3">
+          Packages for Synology NAS models with an Intel or AMD processor, on
+          DSM 7 and DSM 6.2. They run the irsync daemon and its web admin panel.
+          In Package Center, choose <strong>Settings → Package Sources</strong>
+          and add the address for your DSM:
+        </p>
+        <div class="cmd mt-3">
+            <pre><span class="prompt">DSM 7</span>   <span class="copy">https://dist.irsync.org/{{ syno }}/dsm7.json</span></pre>
+          </div>
+        <div class="cmd mt-3">
+            <pre><span class="prompt">DSM 6.2</span> <span class="copy">https://dist.irsync.org/{{ syno }}/dsm6.json</span></pre>
+          </div>
+        <p class="mt-3">
+          Synology has not checked these packages, so DSM asks you to allow
+          them first.
+          {% if not v.book or "how-to/run-on-synology" in v.book %}<a href="https://irsync.org/book/how-to/run-on-synology">Run the daemon on a Synology NAS</a>
+          says how{% else %}The chapter &ldquo;Run the daemon on a Synology NAS&rdquo; in the
+          <a href="https://irsync.org/book/">book</a> says how{% endif %}, and how to
+          give irsync your shared folders.
+        </p>
+      </section>
+
       <section class="mt-10" aria-labelledby="key">
         <h2 id="key" class="text-lede leading-tight">Signing key</h2>
         <p class="mt-3">

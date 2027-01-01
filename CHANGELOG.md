@@ -22,6 +22,13 @@ the next release is prepared: then rename it to that version, such as
 
 ### New
 
+- Packages for Synology NAS models with an Intel or AMD processor, on DSM 7
+  and DSM 6.2. Add the package source for your DSM in Package Center, and it
+  installs and updates irsync like any other app. Until the first stable
+  release, that is `https://dist.irsync.org/synology/beta/dsm7.json` (or
+  `dsm6.json`); stable releases come in `synology/dsm7.json` too. The
+  package runs the daemon and the web admin panel as a user of its own. See
+  "Run the daemon on a Synology NAS" in the book. [#1321]
 - `irsync serve --panel-listen ADDR` sets where the web admin panel listens,
   such as `--panel-listen 8734`, so a container can choose the port without a
   change to `irsync.toml`. [#1322]
