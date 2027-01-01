@@ -1775,6 +1775,10 @@ pub struct ServeArgs {
     /// run; does nothing on the next.
     #[arg(long)]
     pub setup: bool,
+    /// Serve the panel on this address (`ip:port`, or a port on every
+    /// address) instead of `[panel] listen`: `irsync panel --listen`.
+    #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
+    pub panel_listen: Option<std::net::SocketAddr>,
 }
 
 /// `irsync setup`.

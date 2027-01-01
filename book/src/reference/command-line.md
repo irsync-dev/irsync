@@ -769,7 +769,8 @@ daemon refuses one, the panel says why.
 ### irsync serve
 
 ```text
-irsync serve [--setup] [--config PATH] [-v|-vv|-q]
+irsync serve [--setup] [--panel-listen ADDR] [--config PATH]
+             [-v|-vv|-q]
 ```
 
 Runs the daemon and the web admin panel together, until it is stopped: for a
@@ -802,6 +803,7 @@ Windows.
 | Flag | Meaning |
 | --- | --- |
 | `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --panel=yes` does: their keys, the `panel` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `--panel-listen ADDR` | Serve the web admin panel on this address (`ip:port`, or a port on every address) instead of `[panel] listen`. |
 | `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
 ### irsync index

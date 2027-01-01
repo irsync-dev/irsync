@@ -22,6 +22,9 @@ the next release is prepared: then rename it to that version, such as
 
 ### New
 
+- `irsync serve --panel-listen ADDR` sets where the web admin panel listens,
+  such as `--panel-listen 8734`, so a container can choose the port without a
+  change to `irsync.toml`. [#1322]
 - The warning that a kernel limits irsync's UDP buffers now comes only when
   that machine has really dropped packets in this sync, with their number.
   Before, it came at the start of every sync, also on links where the limit
