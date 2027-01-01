@@ -1026,9 +1026,10 @@ releases, and not the other way round. `-f freebsd=15` picks another
 release.
 
 Inside the VM it runs `tools/ci.sh freebsd-build` as an ordinary user,
-with the Rust version in [`rust-toolchain.toml`](../../../rust-toolchain.toml): the release build, which
-runs `irsync --version` once, and nothing else. No test runs, so the tarball is
-untested. Nothing is cached in the VM, so every run builds from scratch.
+with the Rust version in [`rust-toolchain.toml`](../../../rust-toolchain.toml): the few tests above,
+then the release build, which runs `irsync --version` once. No other test
+runs, so the tarball itself is untested. Nothing is cached in the VM, so every
+run builds from scratch.
 
 The limits:
 
