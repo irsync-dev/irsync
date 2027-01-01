@@ -42,6 +42,9 @@ the next release is prepared: then rename it to that version, such as
   while it reloads its settings. They connect again instead. `irsync pair`
   could report that the daemon "refused this client" right after it set
   the server up. [#1379]
+- When `irsync pair` reaches the new daemon but keeps losing the connection
+  before it answers, it now says so and names the daemon's log. Before, it
+  said the daemon "refused this client". [#1423]
 - On a Mac, a sync with a server outside the Mac's own network could hang
   for minutes after the connection dropped, for example after a change of
   Wi-Fi. This was new in v0.1.0-beta.12. [#1303]

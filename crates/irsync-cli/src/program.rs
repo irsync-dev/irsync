@@ -870,6 +870,10 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                     tracing::info!(error = %format!("{e:#}"), "pair check gave up");
                     bail!(crate::ssh::onboard::not_found(&o, limit));
                 }
+                // Reached, but no answer: not the daemon's refusal (#1423).
+                Err(e) if irsync_client::lost_before_answer(&e) => {
+                    bail!(crate::ssh::onboard::lost(&o, limit, &format!("{e:#}")));
+                }
                 Err(e) => {
                     return Err(e.context(format!(
                         "{name} is set up, but its daemon refused this client"

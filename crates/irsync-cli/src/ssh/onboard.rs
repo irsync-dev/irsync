@@ -643,6 +643,23 @@ pub fn not_found(o: &Onboarded, limit: std::time::Duration) -> String {
     )
 }
 
+/// Why `irsync pair` failed when its check reached the daemon it set up
+/// but, for `limit`, lost the connection each time before the daemon
+/// answered; `cause` is the last try's error. The daemon refused nothing,
+/// so this names the daemon's log, not the grants.
+pub fn lost(o: &Onboarded, limit: std::time::Duration, cause: &str) -> String {
+    let name = &o.name;
+    format!(
+        "{name} is set up and saved, and this machine reached its daemon over iroh, but \
+         the connection was lost each time before the daemon answered, for {} s \
+         (last: {cause}). The daemon there may be restarting or reloading its settings: \
+         see its log, {}. Run `irsync pair {name}` again to check once more; \
+         it keeps what was set up.",
+        limit.as_secs(),
+        home_tilde(&o.report.log)
+    )
+}
+
 /// What an install put beside `irsync`, as the tail of the install line:
 /// `, with fileset and the manual pages`, or what it
 /// left out and why, then `note`.
@@ -992,6 +1009,35 @@ mod tests {
                 "The daemon there is running (home relay https://relay.example./; direct \
                  addresses 192.0.2.1:7000, [2001:db8::1]:7000), but the lookups have not \
                  found it yet"
+            ),
+            "{m}"
+        );
+    }
+
+    /// A check that reached the daemon and lost the connection does not
+    /// speak of a refusal: it gives the cause, the daemon's log, and says
+    /// to pair again.
+    #[test]
+    fn lost_does_not_call_it_a_refusal() {
+        let o = onboarded(Install::Current, DaemonOutcome::Reloaded, Some("linux"));
+        let m = lost(
+            &o,
+            std::time::Duration::from_secs(30),
+            "opening control stream: closed",
+        );
+        assert!(
+            m.starts_with(
+                "myserver is set up and saved, and this machine reached its daemon over \
+                 iroh, but the connection was lost each time before the daemon answered, \
+                 for 30 s (last: opening control stream: closed)."
+            ),
+            "{m}"
+        );
+        assert!(!m.contains("refused"), "{m}");
+        assert!(m.contains("/s/daemon.log"), "{m}");
+        assert!(
+            m.ends_with(
+                "Run `irsync pair myserver` again to check once more; it keeps what was set up."
             ),
             "{m}"
         );
