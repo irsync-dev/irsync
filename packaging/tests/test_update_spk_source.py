@@ -144,6 +144,18 @@ class Sources(unittest.TestCase):
         self.update(["0.1.0"])
         self.assertEqual(self.snapshot(), before)
 
+    def test_another_base_url_for_a_test_copy(self):
+        # To try the sources on a NAS before a release, served from another
+        # machine.
+        r = subprocess.run([UPDATE, "--base-url", "http://test-host:8000", self.repo,
+                            self.spks("0.1.0"), "3"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (entry,) = self.source("beta", 7)["packages"]
+        self.assertEqual(entry["link"],
+                         f"http://test-host:8000/synology/beta/{spk_name('0.1.0', 7)}")
+        for url in entry["thumbnail"]:
+            self.assertTrue(url.startswith("http://test-host:8000/synology/"), url)
+
     def test_refuses_an_alpha(self):
         d = os.path.join(self.root, "alpha")
         os.makedirs(d, exist_ok=True)

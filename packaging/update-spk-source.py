@@ -17,6 +17,9 @@ and beta versions). Each has dsm7.json and dsm6.json, listing only the newest
 package of its DSM, as https://dist.irsync.org/synology/dsm7.json and so on.
 Every run writes all four, so a channel with no package yet is an empty but
 valid source.
+
+--base-url points the addresses in the sources elsewhere, to try a copy of
+the repo on a NAS before a release: serve it from another machine.
 """
 import argparse
 import hashlib
@@ -58,8 +61,8 @@ def folder(repo, channel):
     return os.path.join(repo, "synology", *([] if channel == "stable" else [channel]))
 
 
-def url(repo, path):
-    return f"{BASE}/{os.path.relpath(path, repo).replace(os.sep, '/')}"
+def url(base, repo, path):
+    return f"{base}/{os.path.relpath(path, repo).replace(os.sep, '/')}"
 
 
 def name(version, dsm):
@@ -89,7 +92,7 @@ def read_spk(path):
     return fields, icon, icon_256
 
 
-def entry(repo, path, dsm):
+def entry(base, repo, path, dsm):
     fields, _, _ = read_spk(path)
     with open(path, "rb") as f:
         data = f.read()
@@ -99,11 +102,11 @@ def entry(repo, path, dsm):
         "version": fields["version"],
         "dname": fields["displayname"],
         "desc": fields["description"],
-        "link": url(repo, path),
+        "link": url(base, repo, path),
         "md5": hashlib.md5(data).hexdigest(),
         "size": len(data),
-        "thumbnail": [url(repo, os.path.join(icons, ICONS[dsm])),
-                      url(repo, os.path.join(icons, ICON_256))],
+        "thumbnail": [url(base, repo, os.path.join(icons, ICONS[dsm])),
+                      url(base, repo, os.path.join(icons, ICON_256))],
         "snapshot": [],
         "qinst": True,
         "qupgrade": True,
@@ -134,7 +137,7 @@ def write(path, data):
         f.write(data)
 
 
-def update(repo, spks, keep):
+def update(repo, spks, keep, base=BASE):
     new = found_in(spks)
     if not new:
         raise Refused(f"no irsync .spk packages found in {spks}")
@@ -174,7 +177,7 @@ def update(repo, spks, keep):
             packages = []
             with_dsm = [v for v in kept if dsm in have[v]]
             if with_dsm:
-                packages.append(entry(repo, have[with_dsm[-1]][dsm], dsm))
+                packages.append(entry(base, repo, have[with_dsm[-1]][dsm], dsm))
             source = {"packages": packages}
             if dsm == 6:
                 source["keyrings"] = []
@@ -191,12 +194,14 @@ def positive(text):
 def main(argv):
     p = argparse.ArgumentParser(prog="update-spk-source.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base-url", default=BASE,
+                   help=f"where the repo is served (default: {BASE})")
     p.add_argument("repo", metavar="REPO")
     p.add_argument("spks", metavar="SPKS")
     p.add_argument("keep", metavar="KEEP", type=positive)
     a = p.parse_args(argv)
     try:
-        update(os.path.abspath(a.repo), os.path.abspath(a.spks), a.keep)
+        update(os.path.abspath(a.repo), os.path.abspath(a.spks), a.keep, a.base_url.rstrip("/"))
     except (Refused, OSError, KeyError, tarfile.TarError) as e:
         print(f"update-spk-source.sh: {e}", file=sys.stderr)
         return 1
