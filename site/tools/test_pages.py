@@ -373,7 +373,7 @@ $ sudo curl -fsSL https://dist.irsync.org/{repo} -o /etc/yum.repos.d/{repo}
 $ sudo dnf install irsync""")
 
     def test_the_synology_section_links_the_book(self):
-        # DRAFT-1321-synology-packages. The sources themselves: above, with
+        # ADR-0079-synology-packages. The sources themselves: above, with
         # the commands (an alpha has none, so its page names beta's).
         for channel in ("stable", "beta", "alpha"):
             with self.subTest(channel):

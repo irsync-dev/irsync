@@ -473,7 +473,7 @@ on a `v*` tag:
     structure, so the maintainer installs and updates them by hand on a
     DSM 7 and a DSM 6.2 NAS for the first stable release, whenever
     `packaging/synology/` or `build-spk.py` changes, and after a DSM
-    update (DRAFT-1321-synology-packages).
+    update (ADR-0079-synology-packages).
   - [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) pushes the formula from the
     release to `irsync-dev/homebrew-tap`. First it runs
     [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds five lines to the
