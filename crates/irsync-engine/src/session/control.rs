@@ -184,8 +184,8 @@ pub(super) enum Ev<M> {
     /// The peer started its listing (sent once, at its first listing frame).
     PeerListing,
     /// The peer's listing ended (its last listing frame), with the paths its
-    /// walk could not list and why (its gaps below the root, the first
-    /// [`MAX_DONE_ERRORS`]).
+    /// walk could not list and why (the first [`MAX_DONE_ERRORS`] gaps; one
+    /// at the root may name its directory in the reason alone).
     PeerListingEnd(ListingEnd, Vec<(RelPath, String)>),
     /// The peer finished its control stream.
     PeerEof,
