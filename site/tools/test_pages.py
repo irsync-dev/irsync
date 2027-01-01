@@ -372,13 +372,16 @@ $ sudo apt install irsync""")
 $ sudo curl -fsSL https://dist.irsync.org/{repo} -o /etc/yum.repos.d/{repo}
 $ sudo dnf install irsync""")
 
-    def test_the_synology_section_links_the_book(self):
+    def test_the_synology_section_names_the_book_chapter(self):
         # ADR-0079-synology-packages. The sources themselves: above, with
-        # the commands (an alpha has none, so its page names beta's).
+        # the commands (an alpha has none, so its page names beta's). The
+        # chapter is new: the released book has it only after a release, so
+        # the page links to the book and names the chapter.
         for channel in ("stable", "beta", "alpha"):
             with self.subTest(channel):
                 page = self.read(f"{channel}/index.html")
-                self.assertIn('href="https://irsync.org/book/how-to/run-on-synology"', page)
+                self.assertIn("Run the daemon on a Synology NAS", page)
+                self.assertNotIn("run-on-synology", page)
 
     def test_the_beta_note_goes_away_with_the_first_stable_release(self):
         for channel in ("beta", "alpha"):
