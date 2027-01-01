@@ -34,7 +34,27 @@ const POLL: Duration = Duration::from_secs(1);
 /// Only the trace needs it: the end is recorded there (#583).
 const END_WAIT: Duration = Duration::from_millis(500);
 
+/// How often [`run_remote`] dials again after a connection that was lost
+/// under the request, and how long it waits before each dial.
+const REDIALS: u32 = 2;
+const REDIAL_WAIT: Duration = Duration::from_millis(200);
+
+/// The connection was gone before the control stream was open: nothing of
+/// the request left this machine, so sending it again cannot apply it
+/// twice. Shown, it says why the stream did not open.
+#[derive(Debug)]
+pub struct NothingSent(String);
+
+impl std::fmt::Display for NothingSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "opening the control stream: {}", self.0)
+    }
+}
+
+impl std::error::Error for NothingSent {}
+
 /// What one call asks the server.
+#[derive(Clone)]
 pub enum RemoteRequest {
     /// Every change, in order, then one commit, on one stream.
     Change(Vec<Change>),
@@ -57,6 +77,24 @@ pub enum RemoteRequest {
     /// Start indexing an export and answer as soon as the run has
     /// started: the daemon goes on with it after the call ends.
     BeginIndex(String),
+}
+
+impl RemoteRequest {
+    /// Whether the request only reads: asked twice, it changes nothing.
+    fn only_reads(&self) -> bool {
+        match self {
+            RemoteRequest::View
+            | RemoteRequest::Config(_)
+            | RemoteRequest::Indexing
+            | RemoteRequest::Invites
+            | RemoteRequest::Folders(_) => true,
+            RemoteRequest::Change(_)
+            | RemoteRequest::StartIndex(_)
+            | RemoteRequest::CreateInvite(_)
+            | RemoteRequest::CancelInvite(_)
+            | RemoteRequest::BeginIndex(_) => false,
+        }
+    }
 }
 
 /// The server refused the change numbered `change` in the request, for
@@ -94,17 +132,57 @@ pub enum RemoteOutcome {
 }
 
 /// Sends `req` to the server of `c` and returns its answer. A refusal, a
-/// NACK or a failure is the error.
+/// NACK or a failure is the error. A connection lost under the request is
+/// dialled again where that is safe: see [`run_redialling`].
 pub async fn run_remote(c: &Connected, req: RemoteRequest) -> anyhow::Result<RemoteOutcome> {
     let server = c.name.clone().unwrap_or_else(|| c.target.id.to_string());
-    let client = c.endpoint.id();
-    let conn = super::dial(c).await?;
-    let answer = converse(&conn, &server, req).await;
-    let answer = answer.map_err(|e| {
-        irsync_engine::session::reconnect::explain(e, Some(&conn), &format!("{server}:"), &client)
-    });
-    conn.close(0u32.into(), b"done");
-    answer
+    run_redialling(|| super::dial(c), &server, &c.endpoint.id(), req).await
+}
+
+/// [`run_remote`] on the connections `dial` makes, for the client `client`
+/// and a server named `server` in messages. A daemon that reloads its
+/// settings may replace its endpoint and drop the connection (#1422). The
+/// request is then sent again on a new connection, up to [`REDIALS`]
+/// times, but only when that cannot apply it twice: when nothing of it
+/// was sent ([`NothingSent`]), or when it only reads. A change whose answer
+/// was lost fails, since the server may have applied it.
+pub async fn run_redialling<D, Fut>(
+    dial: D,
+    server: &str,
+    client: &iroh::EndpointId,
+    req: RemoteRequest,
+) -> anyhow::Result<RemoteOutcome>
+where
+    D: Fn() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<iroh::endpoint::Connection>>,
+{
+    let mut redials = 0;
+    loop {
+        let conn = dial().await?;
+        let answer = converse(&conn, server, req.clone()).await;
+        let again = answer.as_ref().err().is_some_and(|e| {
+            redials < REDIALS
+                && irsync_engine::session::reconnect::lost(&conn)
+                && (e.downcast_ref::<NothingSent>().is_some() || req.only_reads())
+        });
+        if let (true, Err(e)) = (again, &answer) {
+            redials += 1;
+            tracing::info!(error = %format!("{e:#}"), redials, "connection lost; dialling again");
+            conn.close(0u32.into(), b"done");
+            tokio::time::sleep(REDIAL_WAIT).await;
+            continue;
+        }
+        let answer = answer.map_err(|e| {
+            irsync_engine::session::reconnect::explain(
+                e,
+                Some(&conn),
+                &format!("{server}:"),
+                client,
+            )
+        });
+        conn.close(0u32.into(), b"done");
+        return answer;
+    }
 }
 
 /// Asks the server on `conn` (named `server` in messages) `req` over a
@@ -230,7 +308,10 @@ async fn ask(
     requests: Vec<admin_request::Msg>,
     keep_open: bool,
 ) -> anyhow::Result<Asked> {
-    let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| NothingSent(e.to_string()))?;
     let tap = ConnTap::of(conn).stream(StreamKind::Control, u64::from(send.id()));
     let hello = irsync_engine::session::hello(hello::Request::Admin(OpenAdmin {}));
     // A daemon that refuses answers without waiting for the requests, and

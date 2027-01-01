@@ -426,6 +426,115 @@ async fn an_oversized_request_ends_the_session() {
     stop(d).await;
 }
 
+/// An endpoint that stands in for a daemon whose reload drops the
+/// connection: at once, or with `after_request` once the client has
+/// opened its stream and sent something.
+async fn dropper(after_request: bool) -> (Endpoint, iroh::EndpointAddr) {
+    let e = client_endpoint().await;
+    let addr = iroh::EndpointAddr::from_parts(
+        e.id(),
+        e.bound_sockets().into_iter().map(iroh::TransportAddr::Ip),
+    );
+    let accepting = e.clone();
+    tokio::spawn(async move {
+        while let Some(inc) = accepting.accept().await {
+            let Ok(conn) = inc.await else { continue };
+            if after_request {
+                let _ = conn.accept_bi().await;
+            }
+            conn.close(0u32.into(), b"reloading");
+        }
+    });
+    (e, addr)
+}
+
+/// `req` as `irsync remote` runs it, when the first connection goes to
+/// `first` and every later one to the daemon `d`; the answer and the
+/// number of dials.
+async fn run_after_a_drop(
+    client: &Endpoint,
+    first: &iroh::EndpointAddr,
+    before_the_stream: bool,
+    d: &DaemonHandle,
+    req: RemoteRequest,
+) -> (anyhow::Result<irsync_client::admin::RemoteOutcome>, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dials = AtomicUsize::new(0);
+    let dial = || async {
+        if dials.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Ok(client.connect(d.addr.clone(), ALPN).await?);
+        }
+        let conn = client.connect(first.clone(), ALPN).await?;
+        if before_the_stream {
+            // The close is in before the stream is asked for.
+            conn.closed().await;
+        }
+        Ok(conn)
+    };
+    let answer = within(irsync_client::admin::run_redialling(
+        dial,
+        "myserver",
+        &client.id(),
+        req,
+    ))
+    .await;
+    (answer, dials.load(Ordering::SeqCst))
+}
+
+/// A connection the daemon drops, as a reload that replaces its endpoint
+/// does, is dialled again only when that cannot apply a change twice
+/// (#1422): when the stream never opened, whatever the request, and for a
+/// read also after it was sent. A change that was sent fails instead.
+#[tokio::test]
+async fn a_dropped_connection_is_dialled_again_only_when_that_is_safe() {
+    use irsync_client::admin::RemoteOutcome;
+    let (_tmp, dir) = temp_dir();
+    let client = client_endpoint().await;
+    let (d, path) = spawn_from_file(&dir, &laptop(client.id(), "admin = \"rw\"\n")).await;
+    let data = tempfile::tempdir().unwrap();
+    let change = |name: &str| {
+        RemoteRequest::Change(vec![Change {
+            op: Some(export_add(name, data.path())),
+        }])
+    };
+    let (at_once, at_once_addr) = dropper(false).await;
+    let (later, later_addr) = dropper(true).await;
+
+    // Nothing was sent: the change goes out again, and is applied once.
+    let (answer, dials) = run_after_a_drop(&client, &at_once_addr, true, &d, change("one")).await;
+    assert!(
+        matches!(answer, Ok(RemoteOutcome::Applied(_))),
+        "{:#}",
+        answer.err().unwrap()
+    );
+    assert_eq!(dials, 2);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("[exports.one]").count(), 1, "{text}");
+
+    // A read that was sent is asked again.
+    let (answer, dials) =
+        run_after_a_drop(&client, &later_addr, false, &d, RemoteRequest::View).await;
+    assert!(
+        matches!(answer, Ok(RemoteOutcome::View(_))),
+        "{:#}",
+        answer.err().unwrap()
+    );
+    assert_eq!(dials, 2);
+
+    // A change that was sent may have been applied: it is not sent again.
+    let (answer, dials) = run_after_a_drop(&client, &later_addr, false, &d, change("two")).await;
+    let e = answer
+        .err()
+        .expect("a change whose answer was lost must fail");
+    assert_eq!(dials, 1, "{e:#}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("[exports.two]"), "{text}");
+
+    at_once.close().await;
+    later.close().await;
+    stop(d).await;
+}
+
 /// A change over `ADMIN_MAX_REQUEST` and larger than the stream's window,
 /// sent as `irsync remote` sends it, all before it reads: the client is
 /// told the request is too large. The daemon stops the stream, so the
