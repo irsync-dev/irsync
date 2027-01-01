@@ -193,6 +193,29 @@ async fn a_peer_in_a_bound_network_is_dialled_from_its_socket() {
     server.close().await;
 }
 
+/// A peer outside every `subnet_binds` network is dialled from the socket
+/// bound to all addresses. The rest of the handshake must leave from there
+/// too, although the client learns from the first answer that its own
+/// address is one it has a socket for: the peer takes no other port before
+/// the handshake is done, and the connection hung (#1303). Linux only:
+/// there all of 127.0.0.0/8 is this machine, reached from 127.0.0.1.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_outside_the_bound_networks_completes_the_handshake() {
+    let mut opts = EndpointOpts::isolated(SecretKey::generate());
+    opts.bind_addrs = vec!["127.0.0.2:0".parse().unwrap()];
+    let server = irsync_engine::net::build_endpoint(opts).await.unwrap();
+    let mut opts = EndpointOpts::isolated(SecretKey::generate());
+    opts.subnet_binds = vec![("127.0.0.1".parse().unwrap(), 32)];
+    let client = irsync_engine::net::build_endpoint(opts).await.unwrap();
+    let bound = client.bound_sockets();
+    assert!(bound.iter().any(|a| a.ip().is_loopback()), "{bound:?}");
+
+    connect_pair(&client, &server).await;
+    client.close().await;
+    server.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn isolated_opts_have_no_relay_and_no_lookup() {
     let opts = EndpointOpts::isolated(SecretKey::generate());
