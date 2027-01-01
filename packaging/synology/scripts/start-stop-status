@@ -16,6 +16,15 @@ running() {
   [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null
 }
 
+# Keeps one older log once it passes 5 MB, so the log cannot fill the disk.
+# At start, and whenever DSM asks for the status: irsync runs for months.
+# irsync keeps the file open and appends, so copy and empty it.
+rotate() {
+  if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5000000 ]; then
+    cp -f "$LOG" "$LOG.1" && : > "$LOG"
+  fi
+}
+
 # The panel's folder picker starts at the volumes, the shared folders' home,
 # until the user sets browse_roots themselves. IRSYNC_SPK_VOLUMES is for the
 # tests.
@@ -32,11 +41,10 @@ case "$1" in
   start)
     running && exit 0
     mkdir -p "$VAR/config" "$VAR/state" || exit 1
-    # Keep one old log, so the log cannot fill the disk.
-    if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5000000 ]; then mv -f "$LOG" "$LOG.1"; fi
+    rotate
     echo "$(date): starting irsync" >> "$LOG"
     browse_roots >> "$LOG" 2>&1
-    "$BIN" serve --setup -vv >> "$LOG" 2>&1 < /dev/null &
+    "$BIN" serve --setup >> "$LOG" 2>&1 < /dev/null &
     echo $! > "$PID"
     exit 0
     ;;
@@ -54,6 +62,7 @@ case "$1" in
     exit 0
     ;;
   status)
+    rotate
     running && exit 0
     exit 3
     ;;

@@ -200,7 +200,7 @@ the icons, the panel's port) live once, under `packaging/synology/`. Only
   `conf/privilege` adds `ctrl-script` entries that run the install,
   upgrade and uninstall scripts as root, which the data folder needs
   (point 3). `start-stop-status` runs as the package user on both.
-- **`scripts/start-stop-status`:** `start` runs `irsync serve --setup -vv` in
+- **`scripts/start-stop-status`:** `start` runs `irsync serve --setup` in
   the background, with `XDG_CONFIG_HOME` and `XDG_STATE_HOME` pointing into
   the package's own data folder; `stop` sends `SIGTERM` and waits; `status`
   says whether it runs. Its output goes to the package's log.
@@ -237,7 +237,8 @@ It listens on 8733, as everywhere (the default since #1426). On first start, `ir
 prints the address, the one-time code and the certificate's fingerprint, and
 they land in the package's log, `/var/packages/irsync/var/irsync.log` on
 both DSM versions, which `start-stop-status log` names for DSM 6's Package
-Center. The script keeps one older log once it passes 5 MB. The package adds
+Center. The script keeps one older log once it passes 5 MB, checked at
+start and whenever DSM asks for the status, since irsync runs for months. The package adds
 a link to the panel in DSM's main menu, and on DSM 7 declares the port so
 DSM's firewall offers to open it. (How: the builder's call.)
 
@@ -311,6 +312,10 @@ and dnf.
 
 ### Risks
 
+- A NAS moved from DSM 6 to DSM 7 needs the DSM 7 package, and nothing moves
+  the DSM 6 data folder into DSM 7's. Not tried: the maintainer's DSM 6 NAS
+  cannot run DSM 7. The book says to copy `/var/packages/irsync/var` first,
+  or to pair the devices again.
 - DSM's undocumented source format may change in a later DSM 7 release. The
   test after a DSM update catches it.
 - DSM 6 models on kernel 3.10 need a release with the fix for #1420. The
