@@ -4,7 +4,7 @@
 //! system here, and a driver that changes its answer fails the test (#1304).
 //! The volumes are those `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` name
 //! a directory on; CI makes them on Linux and macOS, and the FreeBSD run a
-//! FAT32 one in its VM (`.github/scripts/freebsd-vm.sh`).
+//! FAT32 one (`.github/scripts/freebsd-vm.sh`).
 
 use std::path::PathBuf;
 

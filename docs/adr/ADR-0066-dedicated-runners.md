@@ -184,6 +184,12 @@ as the runner's user, `runner`, in the checkout, and nothing runs as root
 not wiped, and the next job's checkout must be able to delete what a run
 left behind, also one that died halfway.
 
+One exception since
+[#1344](https://github.com/irsync-dev/irsync/issues/1344): the script makes
+and removes a FAT32 volume with `sudo`, for the tests of FreeBSD's FAT
+driver. It is in the runner's home folder, outside the checkout, and belongs
+to `runner`. Each run first removes the one a dead run left behind.
+
 The packages the build needs are installed in advance, where the runners
 are set up. The script holds the list, the same one it installs in GitHub's
 VM. It first checks that each is there, and stops with the names of those

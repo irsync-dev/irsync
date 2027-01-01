@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds irsync's tarball on FreeBSD, for the workflow. FreeBSD is Tier 3
 # (docs/adr/ADR-0043-target-tiers.md): built, not tested (#696), but for the
-# three tests on a FAT32 volume, which the VM makes (#1304).
+# tests on a FAT32 volume, which this script makes (#1304), and those of its
+# UDP sockets (#1355).
 #
 # .github/workflows/freebsd.yml runs this from the checkout, in one of two
 # ways. After a passing run of either, the tarball and its .sha256 are in
@@ -13,8 +14,10 @@
 #   builds, as a developer would.
 # - On a dedicated runner (ADR-0066-dedicated-runners): with --here, as the
 #   runner's own user. It only checks that the packages are there, then
-#   builds in the checkout. Nothing runs as root, so a run that dies
-#   halfway leaves no file the next job cannot delete (#1137).
+#   builds in the checkout. Only the FAT32 volume is made with sudo (#1344),
+#   outside the checkout and owned by that user, so a run that dies halfway
+#   leaves no file the next job cannot delete (#1137). The next run removes
+#   the volume such a run left behind.
 #
 # On a FreeBSD machine of your own you don't need this script: install the
 # packages below and Rust, then run `tools/ci.sh freebsd-build`.
@@ -74,6 +77,41 @@ run_and_runner() {
     done
 }
 
+# Runs one command as root: as it is in the VM, through sudo on a dedicated
+# runner. Only for the FAT32 volume.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
+}
+
+# A FAT32 volume for the tests of what FreeBSD's msdosfs driver answers
+# (crates/irsync-platform/src/dir_tests/fat.rs, #1304): no other system can
+# show that. Mounted on $fat for the user $1 and the group $2, from the image
+# $fat.img. FreeBSD's kernel has no exFAT driver, so there is no exFAT
+# volume. The image is small, so one sector per cluster gives it the
+# clusters FAT32 needs.
+make_fat_volume() {
+    truncate -s 100M "$fat.img"
+    md=$(as_root mdconfig -a -t vnode -f "$fat.img")
+    as_root newfs_msdos -F 32 -c 1 "/dev/$md"
+    mkdir -p "$fat"
+    as_root mount_msdosfs -u "$1" -g "$2" "/dev/$md" "$fat"
+    mkdir "$fat/tests"
+}
+
+# Removes the volume on $fat, if there is one, from this run or an earlier
+# one. mdconfig names the disks made from the image, such as md0.
+remove_fat_volume() {
+    as_root umount -f "$fat" 2>/dev/null || true
+    for md in $(as_root mdconfig -l -f "$fat.img" 2>/dev/null); do
+        if as_root mdconfig -d -u "${md#md}"; then
+            echo "freebsd-vm.sh: removed the FAT32 volume on $md"
+        else
+            echo "freebsd-vm.sh: could not remove the FAT32 volume on $md" >&2
+        fi
+    done
+    rm -f "$fat.img"
+}
+
 case "${1:-}" in
     '') ;;
     --here)
@@ -91,9 +129,19 @@ case "${1:-}" in
         fi
         start=$(pwd)
         work=$start
+
+        # In the home folder, not the checkout. The path has no symlink in
+        # it: mdconfig finds a disk by the exact path of its image.
+        fat=$(cd "$HOME" && pwd -P)/irfat32
+        remove_fat_volume
+        trap remove_fat_volume EXIT
+        trap 'exit 1' HUP INT TERM
+        make_fat_volume "$(id -u)" "$(id -g)"
+
         code=0
         env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always \
-            IRSYNC_CI_MONITOR_DIR="$work/target/ci-monitor" "$0" || code=$?
+            IRSYNC_CI_MONITOR_DIR="$work/target/ci-monitor" \
+            IRSYNC_TEST_FAT32="$fat/tests" "$0" || code=$?
         hand_over
         ;;
     *) echo "usage: freebsd-vm.sh [--here]" >&2; exit 2 ;;
@@ -115,19 +163,8 @@ if [ "$(id -u)" -eq 0 ]; then
         pw useradd "$user" -m
     fi
 
-    # A FAT32 volume for the tests of what FreeBSD's msdosfs driver answers
-    # (crates/irsync-platform/src/dir_tests/fat.rs, #1304): no other system
-    # can show that. Only here, where the script is root: on a dedicated
-    # runner there is no volume and those tests do not run. FreeBSD's kernel
-    # has no exFAT driver, so there is no exFAT volume. The image is small,
-    # so one sector per cluster gives it the clusters FAT32 needs.
     fat=/home/$user/irfat32
-    truncate -s 100M "$fat.img"
-    md=$(mdconfig -a -t vnode -f "$fat.img")
-    newfs_msdos -F 32 -c 1 "/dev/$md"
-    mkdir -p "$fat"
-    mount_msdosfs -u "$(id -u "$user")" -g "$(id -g "$user")" "/dev/$md" "$fat"
-    mkdir "$fat/tests"
+    make_fat_volume "$(id -u "$user")" "$(id -g "$user")"
 
     # Build on the VM's own disk, outside the folder the VM action syncs:
     # it would copy gigabytes of target/ back to the runner.

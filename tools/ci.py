@@ -1772,12 +1772,14 @@ def job_freebsd_build():
     FreeBSD is built, not tested, with one exception (#1304): what its
     msdosfs driver answers, which irsync-platform has to know and no other
     system can show. Where IRSYNC_TEST_FAT32 names a folder on a FAT32
-    volume, as freebsd-vm.sh sets it in the VM, the tests in
-    FREEBSD_FAT_TESTS run on it first. Then, with or without that volume,
+    volume, as freebsd-vm.sh sets it, the tests in FREEBSD_FAT_TESTS run on
+    it first; where it is not set, a line says they were left out. Then, with or without that volume,
     those in FREEBSD_UDP_TESTS (#1355). A wrong answer stops the build."""
     target = FREEBSD_TARGETS[uname("-m")]
     if os.environ.get("IRSYNC_TEST_FAT32"):
         run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS])
+    else:
+        print(f"\n== skipping {FREEBSD_FAT_TESTS}: IRSYNC_TEST_FAT32 names no folder on a FAT32 volume", flush=True)
     run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_UDP_TESTS])
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])

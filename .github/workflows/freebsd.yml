@@ -180,7 +180,8 @@ jobs:
       # runner's own user. The packages are installed there in advance; the
       # script names any that are missing. Never as root: the runner is not
       # wiped, and the next job's checkout must be able to delete what a run
-      # that died halfway left behind (#1137).
+      # that died halfway left behind (#1137). The script uses sudo only to
+      # make and remove a FAT32 volume outside the checkout (#1344).
       - name: Build on the dedicated runner
         if: needs.runners.outputs.dedicated == 'true'
         run: .github/scripts/freebsd-vm.sh --here

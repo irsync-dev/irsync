@@ -507,7 +507,7 @@ runs. `prerelease-extra.yml` runs it (#718).
 `tools/ci.sh freebsd-build` builds the FreeBSD tarball, on FreeBSD x86_64
 or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
 `prerelease-extra.yml` (see `book/src/contributing/releasing.md`). In the
-VM it first runs the tests of `crates/irsync-platform/src/dir_tests/fat.rs`
+VM and on the dedicated runners it first runs the tests of `crates/irsync-platform/src/dir_tests/fat.rs`
 on a FAT32 volume that `freebsd-vm.sh` makes, and those of
 `crates/irsync-platform/src/unix/udp.rs` (#1355), the only tests FreeBSD
 gets (#1304); a failure there stops the build.
