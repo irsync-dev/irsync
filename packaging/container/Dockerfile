@@ -39,7 +39,7 @@ WORKDIR /data
 
 # The web admin panel (ADR-0059), so a NAS's container screen offers to
 # map it. The daemon needs no open port.
-EXPOSE 8443/tcp
+EXPOSE 8733/tcp
 
 # Any irsync command: `docker run IMAGE --version`, `docker exec NAME irsync
 # export add ...`. Without one, `irsync serve --setup`: the daemon and the

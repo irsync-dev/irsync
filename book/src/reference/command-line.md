@@ -716,7 +716,7 @@ over the admin service with its own key, as the client `panel`, at
 the loopback address in the daemon's `daemon.addr`.
 
 It serves HTTPS with the certificate in `[panel] cert`, on
-`[panel] listen` (port 8443 on every address by default). Plain HTTP
+`[panel] listen` (port 8733 on every address by default). Plain HTTP
 (`tls = false`) only works on a loopback address, for a proxy of your own
 in front. It refuses to start without the web admin panel's key or certificate,
 and says to run `irsync setup --panel=yes`.
@@ -724,7 +724,7 @@ and says to run `irsync setup --panel=yes`.
 When no password is set yet, it prints where to finish the setup:
 
 ```text
-Finish setup at https://mynas:8443/
+Finish setup at https://mynas:8733/
   one-time code: 4F7K-92QD
   certificate:   SHA-256 3A:9C:...:E1
 ```
@@ -783,7 +783,7 @@ each line marked with which one wrote it:
 ```text
 irsync serve: started the daemon (pid 12)
 irsync serve: started the panel (pid 13)
-panel: Finish setup at https://mynas:8443/
+panel: Finish setup at https://mynas:8733/
 panel:   one-time code: 4F7K-92QD
 daemon: endpoint id: 3f2a...
 ```

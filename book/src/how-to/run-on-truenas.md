@@ -68,13 +68,13 @@ The container sees only the folders under `volumes`, nothing else on the NAS.
 1. On **Apps**, select `irsync` and open its log. Find these lines:
 
    ```text
-   panel: Finish setup at https://mynas:8443/
+   panel: Finish setup at https://mynas:8733/
    panel:   one-time code: 4F7K-92QD
    panel:   certificate:   SHA-256 3A:9C:...:E1
    ```
 
 2. In your browser, open that address. If the name does not work, use the
-   address you open TrueNAS with, as in `https://192.168.1.10:8443/`.
+   address you open TrueNAS with, as in `https://192.168.1.10:8733/`.
 3. The browser warns about the certificate, since irsync made it itself. Go on
    only if its SHA-256 fingerprint is the one in the log.
 4. Enter the one-time code and choose a password of at least 12 characters. If
@@ -140,7 +140,7 @@ files you synced to `photos`.**
 - **The log says "going on without mDNS".** TrueNAS keeps the port that mDNS
   uses to itself. That is fine: your devices then find the NAS with irsync's
   other lookups, which need the internet. You can ignore the warning.
-- **The panel does not open.** Look in the log for an error about port 8443:
+- **The panel does not open.** Look in the log for an error about port 8733:
   another app may use it.
 - **The log says that a folder is not mounted, or permission is denied.** Compare
   the paths under `volumes` with your datasets, and check that the

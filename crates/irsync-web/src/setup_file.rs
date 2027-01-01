@@ -79,7 +79,7 @@ mod tests {
     fn the_lines_go_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let l = SetupLines {
-            url: "https://nas.local:8443/".into(),
+            url: "https://nas.local:8733/".into(),
             code: "4F7K-92QD".into(),
             fingerprint: Some("3A:9C".into()),
         };
@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(
             l.lines(),
             [
-                "Finish setup at https://nas.local:8443/",
+                "Finish setup at https://nas.local:8733/",
                 "  one-time code: 4F7K-92QD",
                 "  certificate:   SHA-256 3A:9C",
             ]

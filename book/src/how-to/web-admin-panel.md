@@ -31,7 +31,7 @@ This sets up the daemon, if it isn't set up yet, and then the panel:
 It ends with where to finish the setup:
 
 ```text
-Finish setup at https://myserver:8443/
+Finish setup at https://myserver:8733/
   one-time code: 4F7K-92QD
   certificate:   SHA-256 3A:9C:...:E1
 ```
@@ -46,7 +46,7 @@ container, see [Run the daemon in a container](run-in-a-container.md).
 
 ## 2. The first visit
 
-Open the address from step 1 in a browser. The panel listens on port 8443,
+Open the address from step 1 in a browser. The panel listens on port 8733,
 on every address of the server.
 
 1. **The browser warns about the certificate**, since irsync made it
@@ -163,15 +163,15 @@ run of each folder went. A run goes on when you close the page. See
 ## Who can reach the panel
 
 The panel listens on every address of the server. Anyone who can reach
-port 8443 sees its login page, and whoever has the password can manage the
+port 8733 sees its login page, and whoever has the password can manage the
 server, and read and change every file the daemon's account can. So:
 
-- Keep port 8443 closed to the internet. The panel is for your own network.
+- Keep port 8733 closed to the internet. The panel is for your own network.
 - To listen on one address only, set it in the config and restart the
   panel:
 
   ```sh
-  irsync config set panel.listen 192.168.1.10:8443
+  irsync config set panel.listen 192.168.1.10:8733
   systemctl --user restart irsync-panel
   ```
 

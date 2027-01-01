@@ -75,7 +75,7 @@ otlp_protocol = "http"       # or "grpc"
 
 [panel]
 identity = "~/.config/irsync/panel_ed25519"
-listen = "0.0.0.0:8443"
+listen = "0.0.0.0:8733"
 tls = true                   # false: plain HTTP, loopback only
 cert = "~/.config/irsync/panel_cert.pem"
 cert_key = "~/.config/irsync/panel_cert_key.pem"
@@ -352,8 +352,8 @@ not faster.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `identity` | `~/.config/irsync/panel_ed25519` | The web admin panel's private key. `irsync setup --panel=yes` or `irsync id add panel` makes it. The daemon knows it as the client `panel`, with `admin = "rw"`. Its folder is one of irsync's own: no export may hold it. The password hash, `panel_password`, sits beside it. |
-| `listen` | `0.0.0.0:8443` | Where `irsync panel` serves the panel: `IP:PORT`, or a port on every address. |
-| `tls` | `true` | HTTPS. `false` serves plain HTTP, and only on a loopback address, such as `127.0.0.1:8443`, for an HTTPS proxy of your own in front. |
+| `listen` | `0.0.0.0:8733` | Where `irsync panel` serves the panel: `IP:PORT`, or a port on every address. |
+| `tls` | `true` | HTTPS. `false` serves plain HTTP, and only on a loopback address, such as `127.0.0.1:8733`, for an HTTPS proxy of your own in front. |
 | `cert` | `~/.config/irsync/panel_cert.pem` | The panel's certificate, PEM, the full chain. `irsync setup --panel=yes` makes a self-signed one when there is none, good for 820 days, and the web admin panel makes it again 30 days before it runs out. Name a certificate of your own here, and irsync leaves it alone. |
 | `cert_key` | `~/.config/irsync/panel_cert_key.pem` | The certificate's private key, PEM. Its folder is one of irsync's own, as the keys' folders are. |
 
