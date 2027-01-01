@@ -769,7 +769,8 @@ daemon refuses one, the panel says why.
 ### irsync serve
 
 ```text
-irsync serve [--setup] [--config PATH] [-v|-vv|-q]
+irsync serve [--setup] [--panel-listen ADDR] [--config PATH]
+             [-v|-vv|-q]
 ```
 
 Runs the daemon and the web admin panel together, until it is stopped: for a
@@ -802,7 +803,34 @@ Windows.
 | Flag | Meaning |
 | --- | --- |
 | `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --panel=yes` does: their keys, the `panel` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `--panel-listen ADDR` | Serve the web admin panel on this address (`ip:port`, or a port on every address) instead of `[panel] listen`. |
 | `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
+
+### irsync health
+
+```text
+irsync health [--config PATH] [-q]
+```
+
+Checks that the daemon and the web admin panel of this machine are well, for a
+container's health check. It exits 0 when they are, else 1, and prints one line
+for each:
+
+```text
+the daemon: ok
+the panel: ok
+```
+
+- The daemon is well when it runs and takes connections. The check does not
+  connect to it, so it does not notice a daemon that hangs.
+- The web admin panel is well when it answers a request within 5 seconds, at the
+  address it wrote to [`panel.addr`](files-and-state.md). It is checked only
+  where it is set up.
+
+| Flag | Meaning |
+| --- | --- |
+| `--config PATH` | The config file. |
+| `-q`, `--quiet` | Print only what is wrong. |
 
 ### irsync index
 

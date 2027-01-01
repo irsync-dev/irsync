@@ -663,22 +663,46 @@ fn refused_alias(path: &RelPath, other: Option<&[u8]>) -> NameRefusal {
     }
 }
 
-/// The entry in `at`'s directory that answers to `at`'s name without
-/// being listed under it: `None` when nothing answers, or the name is
-/// listed as it is. Else the listed name of that entry, if one is found.
-fn alias_of(at: &crate::fs::safe::Beneath) -> io::Result<Option<Option<Vec<u8>>>> {
+/// What answers to a name its directory does not list it under: `None`
+/// when nothing answers, or the name is listed as it is. Else the listed
+/// name of that entry, if one is found.
+type Alias = Option<Option<Vec<u8>>>;
+
+/// The [`Alias`] of `at`'s name in `at`'s directory, and that directory
+/// held open, for the next name in it. `held` is that directory from the
+/// name before, if the caller has it: the lookup then costs no walk from
+/// the root, which is most of its cost in a deep tree (#1246).
+///
+/// A held directory that fails (removed meanwhile: Windows then refuses
+/// everything through its handle) is opened anew from the root, as
+/// without one. One swapped for another meanwhile still answers, for the
+/// directory it was: the write to come opens its directory anew
+/// ([`Beneath`]), so it stays below the root either way.
+fn alias_of(at: &Beneath, held: Option<Dir>) -> io::Result<(Alias, Option<Dir>)> {
+    if let Some(d) = held {
+        let (_, name) = crate::fs::safe::split_last(&at.rel)?;
+        if let Ok(alias) = alias_in(&d, &name) {
+            return Ok((alias, Some(d)));
+        }
+    }
     let (d, name) = match at.parent() {
         Ok(p) => p,
-        Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
+        Err(e) if cause(&e) == Cause::NotThere => return Ok((None, None)),
         Err(e) => return Err(e),
     };
-    let st = match d.stat(&name) {
+    let alias = alias_in(&d, &name)?;
+    Ok((alias, Some(d)))
+}
+
+/// The [`Alias`] of `name` in the directory `d`.
+fn alias_in(d: &Dir, name: &[u8]) -> io::Result<Alias> {
+    let st = match d.stat(name) {
         Ok(st) => st,
         Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
         Err(e) => return Err(e),
     };
     let listed = d.list()?;
-    if listed.contains(&name) {
+    if listed.iter().any(|n| n == name) {
         return Ok(None);
     }
     let other = listed.into_iter().find(|n| {
@@ -736,6 +760,12 @@ struct Planner {
     inflight: Arc<Semaphore>,
     /// The names of the directories new names go into, where names fold.
     names: FoldedNames,
+    /// Where a directory may answer to a name it does not list: the
+    /// directory (a session path) the last new name was looked up in, held
+    /// open for the next name in it ([`alias_of`]). Let go when the plan
+    /// moves on to another directory and when it ends: on Windows an open
+    /// directory stops another program from renaming one above it.
+    alias_dir: Option<(RelPath, Dir)>,
     /// `Done::Planned` events still on their way (test hook, see
     /// `SideHooks::delay_planned`); all arrive before `PlannerFinished`.
     #[cfg(feature = "test-hooks")]
@@ -834,6 +864,11 @@ impl Planner {
         }
         let meter = self.ctx.meter.clone();
         let planning = meter.start(Activity::Plan);
+        if let Some((held, _)) = &self.alias_dir {
+            if *held != parent_of(&path) {
+                self.alias_dir = None;
+            }
+        }
         self.report.listed.count(&src.entry);
         self.ctx.busy.counts.list(&src.entry);
         let is_dir = src.entry.kind() == Kind::Directory;
@@ -1444,9 +1479,16 @@ impl Planner {
             && !self.names.holds(&dir, &name)
         {
             let at = self.ctx.place(path);
-            let alias = blocking(move || alias_of(&at))
+            let parent = parent_of(path);
+            let held = self
+                .alias_dir
+                .take()
+                .filter(|(d, _)| *d == parent)
+                .map(|(_, d)| d);
+            let (alias, held) = blocking(move || alias_of(&at, held))
                 .await
                 .map_err(|e| refused(format!("looking its name up: {e}")))?;
+            self.alias_dir = held.map(|d| (parent, d));
             if let Some(other) = alias {
                 return Err(refused_alias(path, other.as_deref()));
             }
@@ -1778,6 +1820,7 @@ async fn plan_listings(
         regular_ok: HashSet::new(),
         inflight,
         names: FoldedNames::default(),
+        alias_dir: None,
         #[cfg(feature = "test-hooks")]
         delayed: Vec::new(),
     };
@@ -1832,6 +1875,7 @@ async fn plan_listings(
             }
         }
     }
+    p.alias_dir = None;
     p.report_below_failed();
     p.report.deletes = p.deletes.take();
     p.report.max_id = p.next_id;
@@ -1851,6 +1895,50 @@ mod tests {
     use super::*;
     use crate::fs::meta::ApplyOpts;
     use crate::platform::testutil::symlink;
+
+    /// A held directory answers as a fresh walk does, and is handed back
+    /// for the next name (#1246). Where the volume makes 8.3 short names,
+    /// it also finds the entry a short name belongs to.
+    #[test]
+    fn a_held_directory_answers_as_a_fresh_one() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("a/b")).unwrap();
+        std::fs::write(t.path().join("a/b/longfilename.txt"), b"x").unwrap();
+        let at = |p: &str| Beneath::new(t.path(), RelPath::new(p.as_bytes()).unwrap());
+        let (alias, held) = alias_of(&at("a/b/new"), None).unwrap();
+        assert_eq!(alias, None);
+        assert!(held.is_some());
+        let (alias, held) = alias_of(&at("a/b/longfilename.txt"), held).unwrap();
+        assert_eq!(alias, None, "listed under this very name");
+        let (alias, held) = alias_of(&at("a/b/LONGFI~1.TXT"), held).unwrap();
+        assert!(held.is_some());
+        if t.path().join("a/b/LONGFI~1.TXT").exists() {
+            assert_eq!(alias, Some(Some(b"longfilename.txt".to_vec())));
+        } else {
+            assert_eq!(alias, None);
+        }
+        // A directory not made yet: nothing to hold.
+        let (alias, held) = alias_of(&at("a/missing/new"), None).unwrap();
+        assert_eq!(alias, None);
+        assert!(held.is_none());
+    }
+
+    /// A held directory that was removed meanwhile, and made again, does
+    /// not fail the lookup: Windows refuses everything through the old
+    /// handle, and the directory is then opened anew (#1246).
+    #[test]
+    fn a_held_directory_removed_meanwhile_does_not_fail_the_lookup() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("a/b")).unwrap();
+        let at = |p: &str| Beneath::new(t.path(), RelPath::new(p.as_bytes()).unwrap());
+        let (_, held) = alias_of(&at("a/b/new"), None).unwrap();
+        assert!(held.is_some());
+        std::fs::remove_dir(t.path().join("a/b")).unwrap();
+        std::fs::create_dir(t.path().join("a/b")).unwrap();
+        let (alias, held) = alias_of(&at("a/b/new"), held).unwrap();
+        assert_eq!(alias, None);
+        assert!(held.is_some());
+    }
 
     /// The folded names of one directory: each check is one lookup, so it
     /// compares a new name with at most the one that has its key, not with

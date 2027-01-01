@@ -219,6 +219,20 @@ fn classify(err: &anyhow::Error, conn: Option<&Connection>) -> Next {
     }
 }
 
+/// Whether `conn` is gone without the daemon's final answer (see
+/// [`FINAL_CLOSE_CODES`]): lost on the way, or closed by the daemon for a
+/// reason a new connection may not meet again, as when a reload replaces
+/// the daemon's endpoint. Not a connection this side closed.
+pub fn lost(conn: &Connection) -> bool {
+    match conn.close_reason() {
+        None | Some(ConnectionError::LocallyClosed) => false,
+        Some(ConnectionError::ApplicationClosed(c)) => !FINAL_CLOSE_CODES
+            .iter()
+            .any(|&code| c.error_code == code.into()),
+        Some(_) => true,
+    }
+}
+
 /// What to do about a key the daemon will not let use `remote` (`HOST:PATH`
 /// as typed). The daemon cannot say which export is missing a grant, or
 /// whether the path is exported at all, so the hint names both remedies.

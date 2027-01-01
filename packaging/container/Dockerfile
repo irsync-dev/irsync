@@ -41,6 +41,12 @@ WORKDIR /data
 # map it. The daemon needs no open port.
 EXPOSE 8733/tcp
 
+# Docker and a NAS's app screen show the container as healthy while the
+# daemon runs and the panel answers (#1322). There is no shell here, so
+# irsync checks itself.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=2s --retries=3 \
+    CMD ["/usr/local/bin/irsync", "health"]
+
 # Any irsync command: `docker run IMAGE --version`, `docker exec NAME irsync
 # export add ...`. Without one, `irsync serve --setup`: the daemon and the
 # panel, set up on the first start (their keys are made because this

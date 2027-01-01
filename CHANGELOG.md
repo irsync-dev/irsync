@@ -29,6 +29,12 @@ the next release is prepared: then rename it to that version, such as
   `dsm6.json`); stable releases come in `synology/dsm7.json` too. The
   package runs the daemon and the web admin panel as a user of its own. See
   "Run the daemon on a Synology NAS" in the book. [#1321]
+- `irsync serve --panel-listen ADDR` sets where the web admin panel listens,
+  such as `--panel-listen 8734`, so a container can choose the port without a
+  change to `irsync.toml`. [#1322]
+- `irsync health` says whether the daemon and the web admin panel are well, as
+  its exit code. The container image runs it as its health check, so Docker
+  and a NAS show whether irsync works. [#1322]
 - The warning that a kernel limits irsync's UDP buffers now comes only when
   that machine has really dropped packets in this sync, with their number.
   Before, it came at the start of every sync, also on links where the limit
@@ -58,9 +64,18 @@ the next release is prepared: then rename it to that version, such as
   while it reloads its settings. They connect again instead. `irsync pair`
   could report that the daemon "refused this client" right after it set
   the server up. [#1379]
+- `irsync remote` and the web admin panel connect again when the daemon
+  drops the connection while it reloads its settings, instead of failing.
+  A change that was already sent is not sent twice: if its answer is lost,
+  the command still fails, and `irsync remote SERVER show` shows whether
+  it was applied. [#1422]
 - When `irsync pair` reaches the new daemon but keeps losing the connection
   before it answers, it now says so and names the daemon's log. Before, it
   said the daemon "refused this client". [#1423]
+- On Windows, a first sync of many small files into deep folders is faster
+  again. Since v0.1.0-beta.12 the check for 8.3 short names walked down to
+  the folder for every new file; now it does so once for each folder.
+  [#1246]
 - On a Mac, a sync with a server outside the Mac's own network could hang
   for minutes after the connection dropped, for example after a change of
   Wi-Fi. This was new in v0.1.0-beta.12. [#1303]

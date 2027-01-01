@@ -866,6 +866,12 @@ pub enum Command {
     /// to this command's, each line marked `daemon:` or `panel:`.
     /// SIGTERM or Ctrl-C stops both. -v, -vv and -q pass on to both.
     Serve(ServeArgs),
+    /// Check that the daemon and the panel of this machine are well: for
+    /// a container's health check.
+    ///
+    /// Exits 0 when the daemon runs and takes connections, and the panel,
+    /// where it is set up, answers; else 1, and says what is wrong.
+    Health,
     /// Garbage-collect resume state.
     ///
     /// Removes abandoned partial files and dormant sessions older than 7
@@ -1775,6 +1781,10 @@ pub struct ServeArgs {
     /// run; does nothing on the next.
     #[arg(long)]
     pub setup: bool,
+    /// Serve the panel on this address (`ip:port`, or a port on every
+    /// address) instead of `[panel] listen`: `irsync panel --listen`.
+    #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
+    pub panel_listen: Option<std::net::SocketAddr>,
 }
 
 /// `irsync setup`.

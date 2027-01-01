@@ -138,6 +138,13 @@ either case. The web admin panel does: publish it with `-p 8733:8733`. To publis
 [Configuration](../reference/configuration.md#daemon)) and publish it with
 `-p 4433:4433/udp`.
 
+When another program already uses port 8733, give the panel a port of its own.
+The command then replaces the image's, so name all of it:
+
+```sh
+docker run -d --name irsync ... $IMAGE serve --setup -vv --panel-listen 8734
+```
+
 ## With Docker Compose
 
 The same daemon as a `compose.yaml`:
@@ -186,6 +193,12 @@ every command with the same `--user`.
 
 - **Logs:** `docker logs irsync`. The daemon and the web admin panel log at info
   level. When either one stops, `irsync serve` starts it again.
+- **Health:** `docker ps` shows the container as `healthy` while the daemon runs
+  and the web admin panel answers. The image runs
+  [`irsync health`](../reference/command-line.md#irsync-health) for that every
+  30 seconds; `docker exec irsync irsync health` says what is wrong. Docker only
+  shows it and restarts nothing. Podman leaves the image's check out: give it
+  one with `--health-cmd '["irsync", "health"]'`.
 - **Settings:** the [management commands](../reference/management.md) run
   with `docker exec irsync irsync ...`. To apply a change to `[daemon]`,
   send the daemon SIGHUP: `docker kill -s HUP irsync`. See
