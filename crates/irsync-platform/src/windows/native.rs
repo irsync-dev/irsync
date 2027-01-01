@@ -792,23 +792,188 @@ pub(super) fn set_event(h: BorrowedHandle<'_>) -> io::Result<()> {
     Ok(())
 }
 
-/// Makes this process's standard input, output and error handles not
-/// inheritable, so a child started after this does not hold them open.
-/// Each is left as it is when it is missing or cannot be changed.
-pub(super) fn std_handles_not_inherited() {
-    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+/// One entry of `PROCESS_HANDLE_SNAPSHOT_INFORMATION` (ntpsapi.h), which
+/// windows-sys leaves out.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HandleEntry {
+    handle: HANDLE,
+    handle_count: usize,
+    pointer_count: usize,
+    granted_access: u32,
+    object_type_index: u32,
+    attributes: u32,
+    reserved: u32,
+}
+
+/// What `PROCESS_HANDLE_SNAPSHOT_INFORMATION` starts with; its entries
+/// follow.
+#[repr(C)]
+struct HandleSnapshotHeader {
+    count: usize,
+    reserved: usize,
+}
+
+/// Makes every handle of this process not inheritable, so a child started
+/// after this holds none of them: Windows gives a child every inheritable
+/// handle of its parent, not only the ones it is told to. Those include
+/// handles this process itself inherited without knowing, such as the pipe
+/// of an ssh session that a shell passed on. The standard input, output and
+/// error are done first, on their own, in case the list cannot be had.
+pub(super) fn handles_not_inherited() {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessHandleInformation,
+    };
+    use windows_sys::Win32::Foundation::{
+        SetHandleInformation, HANDLE_FLAG_INHERIT, OBJ_INHERIT, STATUS_INFO_LENGTH_MISMATCH,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let clear = |h: HANDLE| {
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return;
+        }
+        // SAFETY: `h` is a handle of this process; the call changes only
+        // its flag, and fails harmlessly for one closed meanwhile.
+        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+    };
     for h in [
         io::stdin().as_raw_handle(),
         io::stdout().as_raw_handle(),
         io::stderr().as_raw_handle(),
     ] {
-        if h.is_null() || h == INVALID_HANDLE_VALUE {
+        clear(h);
+    }
+    // u64s, so the buffer is aligned for the header and the entries.
+    let mut buf = vec![0u64; 8192];
+    loop {
+        let bytes = u32::try_from(buf.len() * 8).unwrap_or(u32::MAX);
+        let mut needed = 0u32;
+        // SAFETY: the buffer is `bytes` long and outlives the call, which
+        // writes at most that much; `needed` is a valid u32 to write.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                GetCurrentProcess(),
+                ProcessHandleInformation,
+                buf.as_mut_ptr().cast(),
+                bytes,
+                &mut needed,
+            )
+        };
+        if status == STATUS_INFO_LENGTH_MISMATCH && (needed as usize) > buf.len() * 8 {
+            buf.resize((needed as usize).div_ceil(8) + 512, 0);
             continue;
         }
-        // SAFETY: `h` is one of this process's standard handles, open for
-        // as long as the process runs; the call changes only its flag.
-        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+        if status < 0 {
+            return;
+        }
+        break;
     }
+    let header_size = size_of::<HandleSnapshotHeader>();
+    // SAFETY: the call succeeded, so the buffer starts with the header,
+    // plain integers; the buffer is aligned for it.
+    let count = unsafe { (*buf.as_ptr().cast::<HandleSnapshotHeader>()).count };
+    let room = (buf.len() * 8 - header_size) / size_of::<HandleEntry>();
+    for i in 0..count.min(room) {
+        // SAFETY: entry `i` lies inside the buffer (`room`), after the
+        // header, as the call wrote it; all its fields are plain data.
+        let entry = unsafe {
+            buf.as_ptr()
+                .cast::<u8>()
+                .add(header_size + i * size_of::<HandleEntry>())
+                .cast::<HandleEntry>()
+                .read_unaligned()
+        };
+        if entry.attributes & OBJ_INHERIT != 0 {
+            clear(entry.handle);
+        }
+    }
+}
+
+/// A new job that ends every process in it when its last handle closes;
+/// with `breakaway`, a process in it may start a child outside it
+/// (`CREATE_BREAKAWAY_FROM_JOB`), as the job of an OpenSSH session
+/// allows.
+#[cfg(test)]
+pub(super) fn kill_on_close_job(breakaway: bool) -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // SAFETY: no security attributes and no name: both may be null.
+    let h = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+    if h.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `h` is a new handle, owned by nothing else.
+    let job = unsafe { OwnedHandle::from_raw_handle(h) };
+    // SAFETY: the structure is plain data, valid when all zero.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | if breakaway {
+            JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        } else {
+            0
+        };
+    // SAFETY: `info` is the structure this class takes, and the length
+    // passed is its size; the call only reads it. The job is open.
+    let ok = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
+}
+
+/// Puts the process `process` in the job `job`.
+#[cfg(test)]
+pub(super) fn assign_to_job(
+    job: BorrowedHandle<'_>,
+    process: BorrowedHandle<'_>,
+) -> io::Result<()> {
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    // SAFETY: both borrows keep their handles open for the call.
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Makes `h` inheritable.
+#[cfg(test)]
+pub(super) fn make_inheritable(h: BorrowedHandle<'_>) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    // SAFETY: the borrow keeps the handle open for the call; it changes
+    // only its flag.
+    if unsafe { SetHandleInformation(h.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) }
+        == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether the process `pid` is still running.
+#[cfg(test)]
+pub(super) fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+    // SAFETY: takes integers and returns a new handle, or null.
+    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if h.is_null() {
+        return false;
+    }
+    // SAFETY: `h` is the process handle opened above.
+    let still = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
+    // SAFETY: `h` was opened above and is closed once.
+    unsafe { CloseHandle(h) };
+    still
 }
 
 /// Waits, for as long as it takes, until `h` is signalled.

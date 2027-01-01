@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command};
 
 use anyhow::Context;
 
@@ -57,4 +57,13 @@ pub fn new_session(cmd: &mut Command) {
                 .map_err(std::io::Error::from)
         });
     }
+}
+
+/// Starts `cmd` as a daemon, in a session of its own ([`new_session`]).
+/// With `false`: nothing here ends it with this process's session. (A
+/// child inherits only the descriptors `cmd` names: the standard library
+/// opens all others close-on-exec.)
+pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<(Child, bool)> {
+    new_session(cmd);
+    Ok((cmd.spawn()?, false))
 }

@@ -428,10 +428,14 @@ fn start_daemon(exe: &Path, paths: &Paths, state: &Path, log: &Path) -> anyhow::
     cmd.stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    irsync_engine::platform::daemonize::new_session(&mut cmd);
-    let mut child = cmd
-        .spawn()
+    let (mut child, bound) = irsync_engine::platform::daemonize::spawn_detached(&mut cmd)
         .with_context(|| format!("starting {} daemon", exe.display()))?;
+    if bound {
+        eprintln!(
+            "irsync: warning: this session does not let the daemon leave it, so the daemon \
+             stops when the session ends; run setup without --no-service to make it a service"
+        );
+    }
     let pid = child.id();
     let deadline = Instant::now() + DAEMON_WAIT;
     loop {
