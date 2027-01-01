@@ -19,6 +19,8 @@ PKG = os.path.dirname(HERE)
 BUILD = os.path.join(PKG, "build-packages.sh")
 UPDATE = os.path.join(PKG, "update-repo.sh")
 REPO_VERSION = os.path.join(PKG, "repo-version.sh")
+BUILD_SPK = os.path.join(PKG, "build-spk.sh")
+UPDATE_SPK = os.path.join(PKG, "update-spk-source.sh")
 sys.path.insert(0, PKG)
 import repo_page  # noqa: E402
 UID = "irsync releases <releases@irsync.org>"
@@ -84,6 +86,11 @@ def run(*args, **kw):
     return r
 
 
+def synology(version):
+    """Whether version gets Synology packages: stable and beta releases."""
+    return re.fullmatch(r"\d+\.\d+\.\d+(-beta\.\d+)?", version) is not None
+
+
 class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -127,16 +134,21 @@ class Base(unittest.TestCase):
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def build(self, version):
-        """Build packages for a version once; return the directory."""
+        """Build packages for a version once; return the directory. The
+        Synology packages go into a folder of their own, as in packages.yml."""
         if version not in self.built:
             out = os.path.join(self.root, "out-" + version)
             run(BUILD, self.archives, version, out, env=self.env)
+            if synology(version):
+                run(BUILD_SPK, self.archives, version, out + "-spk", env=self.env)
             self.built[version] = out
         return self.built[version]
 
     def update(self, repo, versions, keep=3):
         for v in versions:
             run(UPDATE, repo, self.build(v), str(keep), env=self.env)
+            if synology(v):
+                run(UPDATE_SPK, repo, self.build(v) + "-spk", str(keep), env=self.env)
 
     def new_repo(self):
         return tempfile.mkdtemp(prefix="repo-", dir=self.root)
@@ -408,7 +420,12 @@ class Tests(Base):
         names = sorted(os.listdir(out))
         self.assertEqual(names, [
             "irsync-0.2.0-1.aarch64.rpm", "irsync-0.2.0-1.x86_64.rpm",
+            "irsync-0.2.0-dsm6-x86_64.spk", "irsync-0.2.0-dsm7-x86_64.spk",
             "irsync_0.2.0_amd64.deb", "irsync_0.2.0_arm64.deb"])
+        for dsm in (6, 7):
+            name = f"irsync-0.2.0-dsm{dsm}-x86_64.spk"
+            with open(f"{out}/{name}", "rb") as a, open(f"{repo}/synology/{name}", "rb") as b:
+                self.assertEqual(a.read(), b.read())
         db = self.import_key(repo)
         for _, rpm_arch in ARCHES.values():
             name = f"irsync-0.2.0-1.{rpm_arch}.rpm"
@@ -530,11 +547,27 @@ class ChannelTests(Base):
         self.assertTrue(self.publish(repo, "0.2.0-beta.1", out))
         self.assertEqual(sorted(os.listdir(out)), [
             "irsync-0.2.0-beta.1-1.aarch64.rpm", "irsync-0.2.0-beta.1-1.x86_64.rpm",
+            "irsync-0.2.0-beta.1-dsm6-x86_64.spk", "irsync-0.2.0-beta.1-dsm7-x86_64.spk",
             "irsync_0.2.0-beta.1_amd64.deb", "irsync_0.2.0-beta.1_arm64.deb"])
         self.assertFalse(self.publish(repo, "0.2.0-beta.1", repo + "-out2"))
         # Missing from the alpha channel only: built again.
         os.remove(f"{repo}/rpm/alpha/x86_64/irsync-0.2.0-beta.1-1.x86_64.rpm")
         self.assertTrue(self.publish(repo, "0.2.0-beta.1", repo + "-out3"))
+
+    def test_has_and_copy_know_the_synology_packages(self):
+        # A stable or beta version is not there until its .spk files are, in
+        # each Synology channel that serves it; an alpha has none.
+        repo = self.new_repo()
+        self.publish(repo, "0.2.0", repo + "-out")
+        self.assertIn("irsync-0.2.0-dsm7-x86_64.spk", os.listdir(repo + "-out"))
+        os.remove(f"{repo}/synology/beta/irsync-0.2.0-dsm6-x86_64.spk")
+        r = run(REPO_VERSION, "has", repo, "0.2.0", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("synology/beta/irsync-0.2.0-dsm6-x86_64.spk", r.stdout)
+        self.assertTrue(self.publish(repo, "0.2.0", repo + "-out2"))
+        out = repo + "-alpha"
+        self.assertTrue(self.publish(repo, "0.3.0-alpha.1", out))
+        self.assertFalse([n for n in os.listdir(out) if n.endswith(".spk")])
 
     def test_static_files_for_every_channel(self):
         repo = self.new_repo()

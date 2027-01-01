@@ -1,7 +1,9 @@
 # Builds the .deb and .rpm packages for a release, adds them to the channels
 # that serve it (stable, beta, alpha; update-repo.sh, #523) of the
 # signed apt/dnf repo (irsync-dev/packages, served at https://dist.irsync.org)
-# and attests them. They are not attached to the GitHub Release: releases are
+# and attests them. A stable or beta release also gets two Synology packages,
+# in the package sources of its channels (update-spk-source.sh,
+# DRAFT-1321-synology-packages). They are not attached to the GitHub Release: releases are
 # immutable once published. release-distribute.yml calls this, in the run
 # sign-release.sh starts on the new tag after it published the release, and
 # in a run started by hand to finish a release. It is never started on its
@@ -119,6 +121,11 @@ jobs:
           set -euo pipefail
           .github/scripts/check-release-tag.sh "$TAG"
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          # Synology packages for stable and beta releases, not alphas.
+          case "$TAG" in
+            *-alpha.*) echo "SYNOLOGY=false" >> "$GITHUB_ENV" ;;
+            *) echo "SYNOLOGY=true" >> "$GITHUB_ENV" ;;
+          esac
 
       - name: Install the packaging tools
         run: .github/scripts/install-packaging-tools.sh
@@ -177,11 +184,19 @@ jobs:
         if: steps.repo.outputs.have != 'true'
         run: packaging/build-packages.sh "$RUNNER_TEMP/archives" "$VERSION" "$RUNNER_TEMP/built"
 
+      - name: Build the Synology packages
+        if: steps.repo.outputs.have != 'true' && env.SYNOLOGY == 'true'
+        run: packaging/build-spk.sh "$RUNNER_TEMP/archives" "$VERSION" "$RUNNER_TEMP/spk"
+
       - name: Add them to the repo and sign it
         if: steps.repo.outputs.have != 'true'
         env:
           GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
         run: packaging/update-repo.sh packages-repo "$RUNNER_TEMP/built" 3
+
+      - name: Add the Synology packages to their sources
+        if: steps.repo.outputs.have != 'true' && env.SYNOLOGY == 'true'
+        run: packaging/update-spk-source.sh packages-repo "$RUNNER_TEMP/spk" 3
 
       - name: Download the page of dist.irsync.org
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -1399,6 +1399,26 @@ class AttestationTests(unittest.TestCase):
         for k, v in self.WRITE.items():
             self.assertEqual(job["permissions"].get(k), v)
 
+    def test_packages_build_the_synology_packages(self):
+        # DRAFT-1321-synology-packages: stable and beta releases get two .spk
+        # files, added to the package sources after the apt and dnf repo;
+        # an alpha gets none.
+        job = jobs(load_workflows()["packages.yml"])["packages"]
+        runs = [s.get("run", "") for s in job["steps"]]
+        version = next(i for i, r in enumerate(runs) if "check-release-tag.sh" in r)
+        self.assertIn("SYNOLOGY=", runs[version])
+        build = next(i for i, r in enumerate(runs) if "build-packages.sh" in r)
+        spk = next(i for i, r in enumerate(runs) if "build-spk.sh" in r)
+        repo = next(i for i, r in enumerate(runs) if "update-repo.sh" in r)
+        source = next(i for i, r in enumerate(runs) if "update-spk-source.sh" in r)
+        copy = next(i for i, r in enumerate(runs) if "repo-version.sh copy" in r)
+        self.assertLess(build, spk)
+        self.assertLess(repo, source)
+        self.assertLess(source, copy)
+        for i in (spk, source):
+            self.assertEqual(job["steps"][i]["if"],
+                             "steps.repo.outputs.have != 'true' && env.SYNOLOGY == 'true'")
+
     def test_container_image_signed_and_attested(self):
         # ADR-0055: pushed by digest, checked, then tagged, signed and
         # attested; a dry run pushes, signs and attests nothing.
