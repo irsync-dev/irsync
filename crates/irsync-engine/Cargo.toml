@@ -9,7 +9,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-test-hooks = []
+# `iroh/test-utils`: the relay hook (net/endpoint.rs) skips certificate checks
+# with a call iroh only has then. Tests only, never in a release build.
+test-hooks = ["iroh/test-utils"]
 # Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
 netsim = [
     "iroh/unstable-custom-transports",
