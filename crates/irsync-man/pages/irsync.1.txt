@@ -950,9 +950,9 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   macOS. irsync pair runs it on a server it sets up (see “Run the daemon as a
   user service” in the book). With no service manager, or with --no-service,
   it starts the daemon in the background, until the machine reboots (on
-  Windows, until you sign out). On a CPU without AES instructions it also sets
-  ciphers = "chacha20" (irsync.toml(5)) in the config file, unless ciphers is
-  there already.
+  Windows, when setup ran in a window, until you sign out). On a CPU without
+  AES instructions it also sets ciphers = "chacha20" (irsync.toml(5)) in the
+  config file, unless ciphers is there already.
 - As the web admin panel's host (--panel=yes, never asked) it makes the
   panel's key, panel_ed25519 beside the config, when there is none, and lets
   that key manage this daemon: a client panel with admin = "rw" and no

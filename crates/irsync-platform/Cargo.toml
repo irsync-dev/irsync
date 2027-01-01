@@ -26,6 +26,8 @@ windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Wdk_System_SystemServices",
+    # `NtQueryInformationProcess`: this process's handles, for `daemonize`.
+    "Wdk_System_Threading",
     "Win32_Foundation",
     # `timeBeginPeriod`, for `raise_timer_resolution`.
     "Win32_Media",
@@ -41,6 +43,8 @@ windows-sys = { workspace = true, features = [
     # `RegGetValueW`, for the Windows version (`os_info`).
     "Win32_System_Registry",
     "Win32_System_Ioctl",
+    # Job objects, for the tests of `daemonize::spawn_detached`.
+    "Win32_System_JobObjects",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     # `GetDriveTypeW`'s answers (`DRIVE_FIXED` and the rest).
