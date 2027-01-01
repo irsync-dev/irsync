@@ -79,6 +79,8 @@ jobs:
             echo "::error::dist wrote a manifest for $got, not $TAG."
             exit 1
           fi
+          # dist names the same Homebrew formula for every channel (#1461).
+          .github/scripts/formula-channel.sh dist-manifest.json "$TAG"
           jq -r .announcement_github_body dist-manifest.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the Mac signature

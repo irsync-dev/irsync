@@ -527,7 +527,9 @@ release starts. It does this, in order:
    file still there (GitHub keeps them 90 days). It also deletes a draft
    release left over for the tag.
 3. **Draft.** It downloads the run's files, has dist write the release
-   notes and title from them and `main`'s [`CHANGELOG.md`](../../../CHANGELOG.md), attests every file, and
+   notes and title from them and `main`'s [`CHANGELOG.md`](../../../CHANGELOG.md), puts the
+   Homebrew formula of the release's channel into the notes
+   ([`formula-channel.sh`](../../../.github/scripts/formula-channel.sh)), attests every file, and
    creates a **draft** GitHub Release at that commit with the tarballs and
    zips, checksums, our installers and the Homebrew formula. (The
    signatures added later have no attestation.) A draft is not public and
