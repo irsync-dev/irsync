@@ -14,7 +14,8 @@
 # and packaging/trial.sh installs the result the way users will.
 #
 # Not tried here: crates.io (tools/ci.sh check packs every crate and builds it
-# from its packed files), winget, the formula on a Mac, and the page of
+# from its packed files), winget, the formula on a Mac, installing the Synology
+# packages (built, but only a NAS can install them), and the page of
 # dist.irsync.org, which is built from main.
 
 name: Candidate trial
@@ -132,8 +133,17 @@ jobs:
       - name: Build the packages
         run: packaging/build-packages.sh "$RUNNER_TEMP/archives" "$VERSION" "$RUNNER_TEMP/built"
 
+      # Alphas get none (ADR-0079-synology-packages).
+      - name: Build the Synology packages
+        if: ${{ !contains(env.VERSION, '-alpha.') }}
+        run: packaging/build-spk.sh "$RUNNER_TEMP/archives" "$VERSION" "$RUNNER_TEMP/spk"
+
       - name: Add them to a repo and sign it
         run: packaging/update-repo.sh "$RUNNER_TEMP/repo" "$RUNNER_TEMP/built" 3
+
+      - name: Add the Synology packages to their sources
+        if: ${{ !contains(env.VERSION, '-alpha.') }}
+        run: packaging/update-spk-source.sh "$RUNNER_TEMP/repo" "$RUNNER_TEMP/spk" 3
 
       - name: Collect this version's packages
         run: |

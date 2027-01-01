@@ -295,7 +295,8 @@ without any secret:
 - **Release:** dist writes the release's page with placeholder notes. The Mac
   signatures and the checksums are checked.
 - **Packages:** the `.deb` and `.rpm` files go into a repo signed with a
-  throwaway key. apt on Debian and dnf on Fedora install from it.
+  throwaway key. apt on Debian and dnf on Fedora install from it. The Synology
+  packages and their sources are built, but not installed: that takes a NAS.
 - **Container:** the image is built, started and checked.
 - **Homebrew:** the formula is made and installed, on Linux.
 - **Installers:** both run, on Linux and on Windows, and uninstall again.
