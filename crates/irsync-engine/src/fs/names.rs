@@ -47,24 +47,16 @@ pub fn refused(name: &[u8], platform: Platform) -> Option<&'static str> {
 /// (`\\?\C:\…`): the long form of a drive-absolute path, which Windows
 /// needs for a target of 260 characters or more, and gives back from such
 /// a link. Drive-absolute (`C:\…`) and relative targets are made as before.
+/// The target is sorted into its kind in one place,
+/// [`link_target::kind`](crate::platform::link_target::kind).
 ///
 /// On Unix every target is allowed: `None` for any bytes.
 pub fn link_target_refused(target: &[u8], platform: Platform) -> Option<&'static str> {
     match platform {
         Platform::Unix => None,
-        Platform::Windows => {
-            let sep = |b: Option<&u8>| matches!(b, Some(b'\\' | b'/'));
-            let two = sep(target.first()) && sep(target.get(1));
-            let nt =
-                sep(target.first()) && target.get(1..3) == Some(&b"??"[..]) && sep(target.get(3));
-            let long_drive = two
-                && target.get(2) == Some(&b'?')
-                && sep(target.get(3))
-                && target.get(4).is_some_and(u8::is_ascii_alphabetic)
-                && target.get(5) == Some(&b':')
-                && sep(target.get(6));
-            ((two && !long_drive) || nt).then_some(NETWORK_LINK)
-        }
+        Platform::Windows => crate::platform::link_target::kind(target, platform)
+            .is_network_or_device()
+            .then_some(NETWORK_LINK),
     }
 }
 

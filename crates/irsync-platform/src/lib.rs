@@ -10,6 +10,7 @@
 //! `write_all_at`) take their offset and never rely on the file's
 //! position. On Unix they leave it as it was; on Windows they move it.
 
+pub mod link_target;
 pub mod mounts;
 pub mod paths;
 pub mod service_types;
