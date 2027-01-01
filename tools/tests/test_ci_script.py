@@ -714,17 +714,17 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
         r, calls = self.run_check(["check"], "echo Linux", fakes,
                                   env={"GITHUB_ACTIONS": "true", "RUNNER_TEMP": temp,
-                                       "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"})
+                                       "CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"pack target {temp}/pack-target", calls)
         probe = [c for c in calls if "unpack-probe/Cargo.toml" in c]
         self.assertTrue(probe and f"{temp}/pack-target/package/" in probe[0], calls)
 
-    def test_check_on_github_packs_on_the_arm64_linux_job_only(self):
+    def test_check_on_github_packs_on_the_x86_64_linux_job_only(self):
         # Packing gives the same result on both Linux jobs; the x86_64 one
-        # most often sets the length of a run, so only arm64 packs (#1065).
+        # ends first, so only it packs (#1065).
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
-        for target, packs in (("aarch64-unknown-linux-musl", 1), ("x86_64-unknown-linux-musl", 0),
+        for target, packs in (("x86_64-unknown-linux-musl", 1), ("aarch64-unknown-linux-musl", 0),
                               ("x86_64-unknown-linux-gnu", 0), ("", 0)):
             with self.subTest(target=target):
                 r, calls = self.run_check(["check"], "echo Linux", fakes,
@@ -733,7 +733,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                 self.assertEqual(len([c for c in calls if c.startswith("cargo package")]), packs, calls)
         # Off GitHub, Linux packs whatever the target.
         r, calls = self.run_check(["check"], "echo Linux", fakes,
-                                  env={"CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"})
+                                  env={"CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len([c for c in calls if c.startswith("cargo package")]), 1, calls)
 
@@ -834,17 +834,17 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                                  calls)
 
     def test_check_on_github_runs_the_tool_tests_on_one_linux_job(self):
-        # Their result is the same on both Linux jobs; the x86_64 one is most
-        # often the one a run waits for, so only arm64 runs them (#1076).
+        # Their result is the same on both Linux jobs; the x86_64 one
+        # ends first, so only it runs them (#1076).
         # macOS runs them too, and a Linux machine of your own whatever its
         # target.
         tool_tests = "python3 tools/run-unittests.py -s tools/tests"
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         for uname, env, want in [
-            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"}, 1),
-            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"}, 0),
+            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"}, 1),
+            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"}, 0),
             ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "x86_64-unknown-linux-gnu"}, 0),
-            ("echo Linux", {"CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"}, 1),
+            ("echo Linux", {"CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"}, 1),
             ("echo Darwin", {"GITHUB_ACTIONS": "true"}, 1),
         ]:
             with self.subTest(uname=uname, env=env):

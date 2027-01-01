@@ -1,6 +1,9 @@
 # ADR-0078: Core maintainers' arm64 Windows jobs on dedicated runners too
 
-- **Status:** Accepted
+- **Status:** Accepted. Since 2027-01-01 only the tests (`windows`) use our
+  arm64 Windows runners; `release-build` is back on GitHub's. With both jobs
+  on two runners, the release build waited a median of 35 minutes for one (at
+  most 89), and arm64 Windows ended last in 27 of 29 runs.
 - **Date:** 2026-12-31
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`

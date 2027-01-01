@@ -16,7 +16,7 @@ local run and CI run the same commands.
                  the slow ones, the doc tests, and the check that the
                  flags the book shows exist. On GitHub it leaves the
                  clippy with all features to typecheck, and of the
-                 Linux jobs only the arm64 one runs the dev-setup and
+                 Linux jobs only the x86_64 one runs the dev-setup and
                  man page tests and cargo package. On Windows (Git Bash)
                  it runs formatting, one clippy run, the tests and doc
                  tests (the harnesses' end-to-end tests need Unix still,
@@ -740,9 +740,9 @@ def workspace_crates():
 
 # The Linux target whose check job, on GitHub, runs what one Linux job is
 # enough for: the pack (#1065) and the Python tool tests (#1076), whose
-# results are the same on both. The arm64 job usually ends first; the x86_64
-# one is most often the one a run waits for.
-GITHUB_ONE_LINUX_TARGET = "aarch64-unknown-linux-musl"
+# results are the same on both. The x86_64 job ends first: on the dedicated
+# runners it took 12 minutes, the arm64 one with this work 22.
+GITHUB_ONE_LINUX_TARGET = "x86_64-unknown-linux-musl"
 
 
 def remove_unpacked_crates(target):
@@ -898,7 +898,7 @@ def job_check():
     if not (on_github and os_name == "Windows"):
         run([stand_in("tools/sync-fuzz-lock.sh"), "--check"])
     one_linux = os.environ.get("CARGO_BUILD_TARGET") == GITHUB_ONE_LINUX_TARGET
-    # On GitHub, of the two Linux jobs only the arm64 one (#1076).
+    # On GitHub, of the two Linux jobs only the x86_64 one (#1076).
     if os_name != "Windows" and not (on_github and os_name == "Linux" and not one_linux):
         # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so
         # no cargo command runs them. A missing pandoc or mandoc fails here
@@ -975,10 +975,10 @@ def job_check():
     # Packs every crate and builds it from its packed files, so a file that
     # reaches outside its crate fails here and not at publish time. Whether
     # a crate packs is the same on every system, so on GitHub only one job
-    # runs it, the arm64 Linux one: on Windows its second build of every
+    # runs it, the x86_64 Linux one: on Windows its second build of every
     # crate filled the disk (#490), on macOS it took eight minutes, and the
-    # x86_64 Linux job is most often the one a run waits for, while the
-    # arm64 one ends first (#1065). A Mac of your own runs it.
+    # arm64 Linux job ends after the x86_64 one (#1065). A Mac of your own
+    # runs it.
     if (one_linux if on_github
             else os_name != "Windows"):
         # On GitHub, in a target folder outside target/, which the Rust cache
