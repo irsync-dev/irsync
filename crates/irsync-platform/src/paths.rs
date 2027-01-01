@@ -124,9 +124,25 @@ fn native_separators(bytes: &[u8], platform: Platform) -> Vec<u8> {
         .collect()
 }
 
+/// Component by component, in the order of the components' bytes: a
+/// directory's entries follow it directly, `a` < `a/b` < `a-b`. Compared
+/// byte by byte with `/` as the lowest byte, which gives that order without
+/// splitting the paths: no component is empty or holds a NUL (#1396).
 impl Ord for RelPath {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.components().cmp(other.components())
+        fn key(b: u8) -> u8 {
+            if b == b'/' {
+                0
+            } else {
+                b
+            }
+        }
+        let (a, b) = (&self.0, &other.0);
+        let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        match (a.get(same), b.get(same)) {
+            (Some(&x), Some(&y)) => key(x).cmp(&key(y)),
+            (x, y) => x.is_some().cmp(&y.is_some()),
+        }
     }
 }
 
@@ -279,6 +295,40 @@ pub fn escape_path(p: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every path of up to five bytes from a few that sort around `/`
+    /// (`-` and `.` below it, `0` and `\xff` above) compares as its
+    /// components do.
+    #[test]
+    fn paths_compare_as_their_components_do() {
+        const BYTES: &[u8] = b"-./0a\xff";
+        let mut paths = vec![RelPath::root()];
+        let mut level = vec![Vec::new()];
+        for _ in 0..5 {
+            level = level
+                .iter()
+                .flat_map(|p: &Vec<u8>| {
+                    BYTES.iter().map(move |&b| {
+                        let mut p = p.clone();
+                        p.push(b);
+                        p
+                    })
+                })
+                .collect();
+            paths.extend(level.iter().filter_map(|p| RelPath::new(p).ok()));
+        }
+        assert!(paths.len() > 1000, "{}", paths.len());
+        for a in &paths {
+            for b in &paths {
+                assert_eq!(a.cmp(b), a.components().cmp(b.components()), "{a:?} {b:?}");
+            }
+        }
+        let mut sorted = [b"a-b".as_slice(), b"a/b", b"a", b"a0", b"a/b/c", b"a.b"]
+            .map(|p| RelPath::new(p).unwrap());
+        sorted.sort();
+        let names: Vec<&[u8]> = sorted.iter().map(RelPath::as_bytes).collect();
+        assert_eq!(names, [&b"a"[..], b"a/b", b"a/b/c", b"a-b", b"a.b", b"a0"]);
+    }
 
     #[test]
     fn debug_shows_the_escaped_path_not_the_bytes() {
