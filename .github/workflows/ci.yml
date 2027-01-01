@@ -539,10 +539,10 @@ jobs:
           rustup toolchain install
           rustup target add "${{ matrix.target }}"
           rustc --version
-      - name: Install musl-tools, pandoc, mandoc and man-db (with groff)
+      - name: Install musl-tools, strace, pandoc, mandoc and man-db (with groff)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools pandoc mandoc man-db
+          sudo apt-get update && sudo apt-get install -y musl-tools strace pandoc mandoc man-db
           pandoc --version | head -1
       # For the HTML pages in the zip's doc/ (#546): the pandoc in
       # crates/irsync-man/pages/pandoc-version, from its release page. Its

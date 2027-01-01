@@ -463,16 +463,23 @@ dist: "dist build --artifacts=local\n--target=ARCH-unknown-linux-musl\n(runs pac
 look: "the tarball holds irsync, fileset,\n3 man pages, 3 HTML pages"
 lint: "mandoc -T lint and groff -ww\non each man page"
 smoke: "the smoke run, with the tarball's\nirsync and fileset (filegen:\na debug build)"
+old: "the smoke run again, with strace\nrefusing getrandom, as on\nLinux before 3.17"
 inst: "build our installer; dist's global build\nmust produce the same file"
 run: "run the installer into a temp HOME\nfrom target/distrib"
 ver: "the installed irsync reports\nthe version in dist.toml;\nman -w finds each page"
 
-yml -> dist -> look -> lint -> smoke -> inst -> run -> ver
+yml -> dist -> look -> lint -> smoke -> old -> inst -> run -> ver
 ```
 
 The smoke run is the one `check` ends with on Windows, run here with the
 release's own programs: the tests run a debug build, so this is the one
 place the optimised `irsync` and `fileset` copy files ([#711](https://github.com/irsync-dev/irsync/issues/711)).
+
+The second smoke run is for old kernels, such as the 3.10 of Synology's
+DSM 6. They have no `getrandom` system call, so irsync must read random
+numbers from `/dev/urandom`. aws-lc, the crypto library, can do that only
+when it was compiled with the kernel's headers, which `build.py` gives it
+([#1420](https://github.com/irsync-dev/irsync/issues/1420)).
 
 On Windows it builds the zip instead, checks that it holds both programs
 and the HTML pages and no man pages, runs the smoke run with the zip's

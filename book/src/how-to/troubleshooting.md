@@ -485,6 +485,25 @@ net.core.wmem_max = 16777216
 On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
 `/etc/sysctl.conf`.
 
+## An old Linux system starts slowly and prints RNDGETENTCNT
+
+On Linux older than 3.17, such as Synology's DSM 6 or CentOS 7, irsync can
+take a few seconds to start and print this line several times:
+
+```text
+RNDGETENTCNT on /dev/urandom indicates that the entropy pool does not have enough entropy. Rather than continue with poor entropy, this process will block until entropy is available.
+```
+
+**Cause.** irsync needs good random numbers for its encryption. These
+kernels lack the newer way to ask for them, so irsync waits until the
+kernel says it has gathered enough, and prints the line each time it looks.
+
+**What to do.** Nothing: it goes on by itself, and this is not an error. It
+can happen each time irsync starts.
+
+If irsync stops with `getentropy failed.` instead, it is v0.1.0-beta.12 or
+older, which cannot run on these kernels. Install a newer version.
+
 ## Errors only on Windows
 
 Each of these fails one file, folder or link, and the rest of the sync goes
