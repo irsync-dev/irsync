@@ -1960,6 +1960,79 @@ class WingetLeaveOutTests(unittest.TestCase):
         self.assertEqual(left, sorted(self.IDS))
 
 
+class TrialTests(unittest.TestCase):
+    """candidate-trial.yml tries what the publishing workflows do (ADR-0075),
+    with the same scripts, no secrets and nothing published."""
+    NAME = "candidate-trial.yml"
+    # Publishing workflow and job -> the trial's job.
+    PAIRS = {("release-gate.yml", "promote"): "release",
+             ("packages.yml", "packages"): "packages",
+             ("publish-container.yml", "container"): "container",
+             ("publish-homebrew.yml", "homebrew"): "homebrew"}
+    # What only publishing does, and why the trial leaves it out.
+    ONLY_PUBLISHING = {
+        ".github/scripts/promote-check.sh",      # picks the run; the trial is in it
+        ".github/scripts/changelog-section.sh",  # the real notes, written later
+        ".github/scripts/check-release-tag.sh",  # trial.sh version checks the same
+        ".github/scripts/container-tags.sh",     # the tags in the registry
+        "packaging/repo_page.sh",                # the page is main's, not the release's
+    }
+    SCRIPT = re.compile(r"(?:packaging|\.github/scripts)/[\w./-]+\.sh(?: (?:context|build|smoke|has|copy)\b)?")
+
+    def scripts(self, name, job):
+        return {s for step in jobs(load_workflows()[name])[job]["steps"]
+                for s in self.SCRIPT.findall(step.get("run", ""))}
+
+    def test_the_trial_runs_the_scripts_that_publish(self):
+        # A script added to a publishing job goes into the trial, or into
+        # ONLY_PUBLISHING with its reason.
+        used = set()
+        for (name, job), trial in self.PAIRS.items():
+            with self.subTest(name):
+                publishing = self.scripts(name, job)
+                used |= publishing
+                self.assertEqual(publishing - self.ONLY_PUBLISHING - self.scripts(self.NAME, trial),
+                                 set())
+        self.assertEqual(self.ONLY_PUBLISHING - used, set())
+
+    def test_the_same_dist_makes_the_manifest(self):
+        gate, trial = (jobs(load_workflows()[n])[j]["steps"]
+                       for n, j in [("release-gate.yml", "promote"), (self.NAME, "release")])
+
+        def run(steps, name):
+            return next(s["run"] for s in steps if s.get("name") == name)
+        self.assertEqual(run(gate, "Install dist"), run(trial, "Install dist"))
+        host = next(l for l in run(gate, "Write the release manifest").splitlines() if "dist host" in l)
+        self.assertIn(host, run(trial, "Write the release manifest"))
+
+    def test_the_same_builder_makes_the_image(self):
+        def start(name):
+            return next(s["run"] for s in jobs(load_workflows()[name])["container"]["steps"]
+                        if s.get("name") == "Start a builder")
+        self.assertEqual(start("publish-container.yml"), start(self.NAME))
+
+    def test_the_trial_has_no_secrets_and_cannot_write(self):
+        wf = load_workflows()[self.NAME]
+        self.assertEqual(set(triggers(wf)), {"workflow_call"})
+        self.assertEqual(wf["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets.", read(self.NAME))
+        self.assertNotIn("github.token", read(self.NAME))
+        for job_id, job in jobs(wf).items():
+            self.assertNotIn("permissions", job, job_id)
+            self.assertIsNone(env_name(job), job_id)
+        for word in ["docker login", "--push", "git push", "gh release", "actions/attest"]:
+            self.assertNotIn(word, read(self.NAME))
+
+    def test_every_candidate_is_tried(self):
+        trial = jobs(load_workflows()["prerelease.yml"])["trial"]
+        self.assertEqual(trial["uses"], "./.github/workflows/candidate-trial.yml")
+        self.assertEqual(trial["needs"], "build")
+        self.assertEqual(trial["if"], "startsWith(github.ref, 'refs/heads/release-') || "
+                                      "startsWith(github.ref, 'refs/heads/candidate-')")
+        self.assertEqual(trial["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", trial)
+
+
 class PrereleaseTests(unittest.TestCase):
     """prerelease.yml, prerelease-extra.yml and the release candidates
     (#683, ADR-0043, ADR-0075)."""

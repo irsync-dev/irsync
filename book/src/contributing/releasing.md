@@ -288,6 +288,24 @@ To make one now, such as after a fix:
 gh workflow run candidate.yml --ref main
 ```
 
+Once its files are built, the run also tries what comes after the build
+([`candidate-trial.yml`](../../../.github/workflows/candidate-trial.yml)), without publishing anything and
+without any secret:
+
+- **Release:** dist writes the release's page with placeholder notes. The Mac
+  signatures and the checksums are checked.
+- **Packages:** the `.deb` and `.rpm` files go into a repo signed with a
+  throwaway key. apt on Debian and dnf on Fedora install from it.
+- **Container:** the image is built, started and checked.
+- **Homebrew:** the formula is made and installed, on Linux.
+- **Installers:** both run, on Linux and on Windows, and uninstall again.
+
+It builds with the same scripts as the workflows that publish, and a test
+fails when one of them starts to use a script the trial does not. The
+installing is done by [`trial.sh`](../../../packaging/trial.py), which also runs
+on your own computer with the files of a run. These are only seen on release
+day: winget, the formula on a Mac, and the pushes themselves.
+
 There is no new candidate when the newest ready one was made from the same
 commit of `main` with the same version. Candidate branches never change and are
 deleted after 14 days.
