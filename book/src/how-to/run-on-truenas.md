@@ -115,11 +115,49 @@ The panel cannot make a new folder yet
 ([#1354](https://github.com/irsync-dev/irsync/issues/1354)). To share another
 one:
 
-1. Add a dataset inside `irsync`, such as `music`, and give it to `apps` as in
-   step 1.
+1. Add a dataset inside `irsync`, such as `music`. Select `music` itself, choose
+   **Edit** on its **Permissions** card, set **User** and **Group** to `apps`,
+   tick **Apply User** and **Apply Group**, and save.
 2. Edit the app and add a line under `volumes`:
    `- /mnt/POOL/irsync/music:/data/music`.
 3. Share `/data/music` in the panel.
+
+Do not repeat step 1 on `irsync` once the app has run. Saving permissions
+recursively also opens irsync's keys to other users, and irsync then refuses to
+start.
+
+## Share a folder you already have
+
+Say your photos are in a dataset of their own, `/mnt/POOL/home/anna/MyPhotos`.
+irsync can sync them where they are. It still runs as `apps`, and you let `apps`
+into that one dataset.
+
+1. Take a snapshot of the dataset `MyPhotos`.
+2. On **Datasets**, select `MyPhotos` itself, not a dataset above it, and choose
+   **Edit** on the **Permissions** card. You should see a list of entries. If you
+   see boxes for **Read**, **Write** and **Execute** instead, the dataset has no
+   access list, and these steps do not fit it.
+3. Choose **Add Item** and set:
+   - **Who** to **User**, **User** to `apps`, and **ACL Type** to **Allow**.
+   - **Permissions** to **Basic**, then **Read** or **Modify**, see below.
+   - **Flags** to **Basic**, then **Inherit**.
+4. Tick **Apply permissions recursively**, so that the files already there get
+   the entry too. Every file below then gets the list you see, in place of any
+   permissions of its own.
+5. Save. If TrueNAS warns that `apps` cannot traverse to the dataset, choose
+   **Save Anyway**: the container gets the folder directly.
+6. Edit the app and add a line under `volumes`:
+   `- /mnt/POOL/home/anna/MyPhotos:/data/MyPhotos`.
+7. In the panel, share `/data/MyPhotos` and give your computer access to it.
+8. Try it with one small file before you sync everything.
+
+**Read** is enough to copy from the NAS to other devices. irsync then cannot
+change anything in the folder.
+
+**Modify** is for copying to the NAS too. Files that irsync writes belong to
+`apps`, and `anna` may not be able to edit them. irsync may also end with
+"Operation not permitted" for folders that were there before, since only their
+owner may set their date. The files in them are copied all the same.
 
 ## Update
 
@@ -144,7 +182,13 @@ files you synced to `photos`.**
   another app may use it.
 - **The log says that a folder is not mounted, or permission is denied.** Compare
   the paths under `volumes` with your datasets, and check that the
-  **Permissions** card of each shows `apps` as user and group.
+  **Permissions** card of each dataset inside `irsync` shows `apps` as user and
+  group.
+- **The log says that a file "is open to other users".** Permissions were saved
+  recursively on irsync's datasets. Stop the app. Edit the permissions of
+  `config`: under **Access Mode**, untick everything for **Group** and **Other**,
+  tick **Apply Permissions Recursively**, and save. Do the same for `state`, then
+  start the app.
 
 ## See also
 
