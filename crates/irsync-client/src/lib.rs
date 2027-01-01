@@ -560,11 +560,17 @@ async fn check_over(c: &Connected, remote: &str, limit: std::time::Duration) -> 
     }
 }
 
+/// Whether [`check_paired`] failed because the daemon was reached but the
+/// connection was lost before its answer, each time until the limit. Not
+/// a daemon that was never found, and not one that answered and refused.
+pub fn lost_before_answer(e: &anyhow::Error) -> bool {
+    no_answer_yet(e) && e.downcast_ref::<NeverReached>().is_none()
+}
+
 /// Whether a failed try of [`check_over`] says nothing about the grant:
 /// the daemon was not found, or the connection was lost before its answer.
 fn no_answer_yet(e: &anyhow::Error) -> bool {
-    e.chain()
-        .any(|c| c.is::<NeverReached>() || c.is::<TransportError>())
+    e.downcast_ref::<NeverReached>().is_some() || e.chain().any(|c| c.is::<TransportError>())
 }
 
 async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<ExportEntry>> {
@@ -592,10 +598,13 @@ mod tests {
         let lost = anyhow::Error::new(TransportError("opening control stream: closed".into()))
             .context("gave up after 1 attempt");
         assert!(no_answer_yet(&lost));
-        assert!(no_answer_yet(&lost.context(NeverReached)));
-        assert!(!no_answer_yet(&anyhow::anyhow!(
-            "the daemon rejected this client's key"
-        )));
+        assert!(lost_before_answer(&lost));
+        let never = lost.context(NeverReached);
+        assert!(no_answer_yet(&never));
+        assert!(!lost_before_answer(&never));
+        let refused = anyhow::anyhow!("the daemon rejected this client's key");
+        assert!(!no_answer_yet(&refused));
+        assert!(!lost_before_answer(&refused));
     }
 
     #[test]
