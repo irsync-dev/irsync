@@ -679,7 +679,10 @@ pub async fn read_hello_reply(
 /// `irsync HOST:`: sends a `list_exports` hello and returns the daemon's
 /// list (sorted by name). A refusal is a [`SessionRefused`].
 pub async fn list_exports(conn: &Connection, hello: Hello) -> anyhow::Result<Vec<ExportEntry>> {
-    let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| TransportError(format!("opening control stream: {e}")))?;
     let tap = ConnTap::of(conn).stream(TapStream::Control, u64::from(send.id()));
     write_msg_tapped(&mut send, &hello, &tap)
         .await
@@ -695,7 +698,10 @@ pub async fn list_exports(conn: &Connection, hello: Hello) -> anyhow::Result<Vec
 /// `irsync pair --code`: sends a `pair` hello and returns what the daemon
 /// made of it. A refusal is a [`SessionRefused`].
 pub async fn pair(conn: &Connection, hello: Hello) -> anyhow::Result<irsync_proto::v1::Paired> {
-    let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| TransportError(format!("opening control stream: {e}")))?;
     let tap = ConnTap::of(conn).stream(TapStream::Control, u64::from(send.id()));
     write_msg_tapped(&mut send, &hello, &tap)
         .await

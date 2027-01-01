@@ -984,6 +984,64 @@ async fn never_reached_is_marked_and_first_dial_is_bounded() {
     .await;
 }
 
+/// A connection the daemon closes before the request's stream is open, as
+/// a reload that replaces the endpoint does, is a failed try like any lost
+/// connection: it is dialled again, not taken for the daemon's answer (#1379).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_closed_before_the_request_is_dialled_again() {
+    use irsync_engine::session::reconnect::{ask_with_retries, NeverReached};
+    use irsync_proto::v1::{hello, ListExports};
+    within60(async {
+        let server = common::client_endpoint().await;
+        let client = common::client_endpoint().await;
+        let addr = iroh::EndpointAddr::from_parts(
+            server.id(),
+            server
+                .bound_sockets()
+                .into_iter()
+                .map(iroh::TransportAddr::Ip),
+        );
+        let accepting = server.clone();
+        let closer = tokio::spawn(async move {
+            while let Some(inc) = accepting.accept().await {
+                if let Ok(conn) = inc.await {
+                    conn.close(0u32.into(), b"reloading");
+                }
+            }
+        });
+        let hello = irsync_engine::session::hello(hello::Request::ListExports(ListExports {}));
+        let res = ask_with_retries(
+            &client,
+            addr,
+            "server:",
+            ReconnectOpts {
+                dial_retries: 1,
+                backoff_min: Duration::from_millis(10),
+                ..ReconnectOpts::default()
+            },
+            |conn| {
+                let hello = hello.clone();
+                async move {
+                    // The close is in before the stream is asked for.
+                    conn.closed().await;
+                    irsync_engine::session::engine::list_exports(&conn, hello).await
+                }
+            },
+        )
+        .await;
+        let err = res.expect_err("no listing from a daemon that only closes");
+        assert!(
+            format!("{err:#}").contains("gave up after 2 attempts"),
+            "{err:#}"
+        );
+        // It was reached: this is not a daemon that cannot be found.
+        assert!(err.downcast_ref::<NeverReached>().is_none(), "{err:#}");
+        closer.abort();
+        server.close().await;
+    })
+    .await;
+}
+
 /// A session resumed from its stored plan lists nothing again, so what it
 /// reports as listed (`--stats`, the "total size" trailer) has to come from
 /// the first connection's listing: the same totals as an undisturbed run.

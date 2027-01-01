@@ -33,6 +33,11 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- `irsync pair`, `irsync list` and a pull no longer fail when the daemon
+  drops the connection just as they ask their first question, as it does
+  while it reloads its settings. They connect again instead. `irsync pair`
+  could report that the daemon "refused this client" right after it set
+  the server up. [#1379]
 - On a Mac, a sync with a server outside the Mac's own network could hang
   for minutes after the connection dropped, for example after a change of
   Wi-Fi. This was new in v0.1.0-beta.12. The change behind it is off again,
