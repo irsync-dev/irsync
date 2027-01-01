@@ -637,6 +637,16 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(smoke, ["smoke_run(built('filegen'), f'{programs}/fileset{exe}', "
                                  "f'{programs}/irsync{exe}')"])
 
+    def test_linux_release_build_runs_it_again_without_getrandom(self):
+        # As on a kernel older than 3.17, where an aws-lc built without the
+        # kernel's headers aborts (#1420).
+        src = {n.name: ast.unparse(n) for n in ci_program().body if isinstance(n, ast.FunctionDef)}
+        self.assertIn("old_kernel_smoke_run(", src["job_release_build"])
+        self.assertNotIn("old_kernel_smoke_run(", src["job_release_build_windows"])
+        self.assertIn("inject=getrandom:error=ENOSYS", src["old_kernel_smoke_run"])
+        self.assertIn("smoke_run(built('filegen'), f'{programs}/fileset', wrapper)",
+                      src["old_kernel_smoke_run"])
+
     def test_check_needs_uv(self):
         # uv runs tools/ci.py and the other Python programs: without it the
         # stand-in stops before anything else, as a stand-in does (#389).

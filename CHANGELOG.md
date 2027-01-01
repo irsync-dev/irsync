@@ -94,6 +94,10 @@ the next release is prepared: then rename it to that version, such as
   of a Windows drive does. They are left out, as the book says. Before,
   such files landed in the Recycle Bin and were sent again on every run.
   [#1234]
+- irsync now runs on Linux kernels older than 3.17, such as those of
+  Synology's DSM 6 and CentOS 7. Before, it stopped at start with
+  "getentropy failed.". On such a kernel a start can take a few seconds and
+  print lines about `RNDGETENTCNT`; that is not an error. [#1420]
 
 ### Behind the scenes
 

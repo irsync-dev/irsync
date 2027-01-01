@@ -1322,6 +1322,10 @@ def system_tools():
             ok("musl-gcc")
         else:
             warn("musl-gcc, for release builds and tools/ci.sh release-build", hint("musl-gcc"))
+        if have("strace"):
+            ok("strace")
+        else:
+            warn("strace, for tools/ci.sh release-build", hint("strace"))
         # clang and lld cross-build the arm64 FreeBSD tarball. clang finds
         # ld.lld in its own folder too, where Ubuntu's lld-NN puts it.
         if have("clang") and os.path.isabs(output(["clang", "--print-prog-name=ld.lld"],

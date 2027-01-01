@@ -449,6 +449,7 @@ def needs_release_build():
         return
     need("dist (cargo-dist)", ["dist", "--version"])
     need("musl-gcc", ["musl-gcc", "--version"])
+    need("strace", ["strace", "--version"])
     need("pandoc", ["pandoc", "--version"])
     if not shutil.which("man"):
         err("ci.sh: man not found; tools/dev-setup.sh installs it or says how")
@@ -707,6 +708,23 @@ def release_smoke_run(programs):
     run(["cargo", "build", "--locked", "-p", "filegen"])
     exe = ".exe" if os_name == "Windows" else ""
     smoke_run(built("filegen"), f"{programs}/fileset{exe}", f"{programs}/irsync{exe}")
+
+
+def old_kernel_smoke_run(programs):
+    """The smoke run once more, with the release's irsync as on a Linux kernel
+    older than 3.17: strace answers each getrandom call with "no such system
+    call", so irsync must read /dev/urandom instead. An aws-lc built without
+    the kernel's headers aborts there (#1420)."""
+    print("\n== the smoke run again, without getrandom, as on Linux before 3.17", flush=True)
+    remove_smoke_dir()
+    wrapper = f"{programs}/irsync-old-kernel"
+    with open(wrapper, "w", newline="\n") as f:
+        # -I2: strace ends on SIGTERM, and irsync with it; with -o it would
+        # ignore the signal that stops the daemon.
+        f.write("#!/bin/sh\nexec strace -f -qq -I2 -o /dev/null -e trace=getrandom "
+                f"-e inject=getrandom:error=ENOSYS '{programs}/irsync' \"$@\"\n")
+    os.chmod(wrapper, 0o755)
+    smoke_run(built("filegen"), f"{programs}/fileset", wrapper)
 
 
 def workspace_crates():
@@ -1664,6 +1682,7 @@ def job_release_build():
     at_exit.append(lambda: shutil.rmtree(unpacked, ignore_errors=True))
     run(["tar", "-xJf", f"target/distrib/irsync-{target}.tar.xz", "-C", unpacked])
     release_smoke_run(f"{unpacked}/irsync-{target}")
+    old_kernel_smoke_run(f"{unpacked}/irsync-{target}")
 
     print("\n== our installer installs from the tarball", flush=True)
     tmp = tempfile.mkdtemp()

@@ -12,7 +12,8 @@ BUILD = os.path.join(ROOT, "packaging", "dist", "build.sh")
 
 # Records what cargo was run with, then fails so build.sh stops there.
 FAKE_CARGO = """#!/bin/sh
-{ echo "args=$*"; echo "CC=${CC-<unset>}"; echo "CXX=${CXX-<unset>}"; echo "RUSTFLAGS=${RUSTFLAGS-<unset>}"; } > "$FAKE_LOG"
+{ echo "args=$*"; echo "CC=${CC-<unset>}"; echo "CXX=${CXX-<unset>}"; echo "RUSTFLAGS=${RUSTFLAGS-<unset>}"
+  env | grep '^CFLAGS_'; } > "$FAKE_LOG"
 exit 3
 """
 
@@ -31,13 +32,31 @@ class BuildScriptTests(unittest.TestCase):
         self.log = os.path.join(self.tmp, "cargo.log")
         self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
                         FAKE_LOG=self.log)
+        # Stand-ins for the kernel's headers, which a Mac has not, and which
+        # Linux has for its own CPU only.
+        self.include = os.path.join(self.tmp, "include")
+        for d in ("linux", "asm-generic", "x86_64-linux-gnu/asm", "aarch64-linux-gnu/asm"):
+            os.makedirs(os.path.join(self.include, d))
+        open(os.path.join(self.include, "linux", "random.h"), "w").close()
+        self.env["IRSYNC_KERNEL_INCLUDE"] = self.include
         for name in ("IRSYNC_MACOS_SIGNING", "CODESIGN_CERTIFICATE",
                      "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY", "NOTARY_KEY",
                      "NOTARY_KEY_ID", "NOTARY_ISSUER"):
             self.env.pop(name, None)
 
-    def cargo_run(self, **env):
-        r = subprocess.run([BUILD], env=dict(self.env, **env), capture_output=True, text=True)
+    def bare_checkout(self):
+        """build.sh and what it reads in a checkout of its own, so a test
+        never touches this one's target/. Returns the checkout."""
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="repo-", dir=self.tmp))
+        pkg = os.path.join(repo, "packaging", "dist")
+        os.makedirs(pkg)
+        for name in ("build.sh", "build.py", "macos_signing.py", "dist.toml"):
+            shutil.copy(os.path.join(os.path.dirname(BUILD), name), pkg)
+        return repo
+
+    def cargo_run(self, repo=None, **env):
+        build = os.path.join(repo or self.bare_checkout(), "packaging", "dist", "build.sh")
+        r = subprocess.run([build], env=dict(self.env, **env), capture_output=True, text=True)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         with open(self.log) as f:
             return dict(line.rstrip("\n").split("=", 1) for line in f)
@@ -53,6 +72,34 @@ class BuildScriptTests(unittest.TestCase):
             self.assertEqual(got["CXX"], "<unset>", target)
             self.assertIn(f"--target {target}", got["args"], target)
             self.assertIn("--locked", got["args"], target)
+
+    def test_gives_musl_targets_the_kernel_headers(self):
+        # Without <linux/random.h> aws-lc has no way back to /dev/urandom, and
+        # irsync aborts on kernels older than 3.17 (#1420).
+        for cpu in ("x86_64", "aarch64"):
+            repo = self.bare_checkout()
+            headers = os.path.join(repo, "target", "kernel-headers", f"{cpu}-unknown-linux-musl")
+            name = f"CFLAGS_{cpu}_unknown_linux_musl"
+            # Twice: the links of the build before are no obstacle.
+            for given, want in (({}, f"-isystem {headers}"), ({name: "-g"}, f"-g -isystem {headers}")):
+                got = self.cargo_run(repo, CARGO_DIST_TARGET=f"{cpu}-unknown-linux-musl", **given)
+                self.assertEqual(got[name], want)
+            # The kernel's headers and nothing of glibc's.
+            self.assertEqual({n: os.readlink(os.path.join(headers, n)) for n in os.listdir(headers)},
+                             {"linux": f"{self.include}/linux",
+                              "asm-generic": f"{self.include}/asm-generic",
+                              "asm": f"{self.include}/{cpu}-linux-gnu/asm"})
+        got = self.cargo_run(CARGO_DIST_TARGET="aarch64-apple-darwin")
+        self.assertFalse([k for k in got if k.startswith("CFLAGS_")], got)
+
+    def test_refuses_a_musl_build_without_the_kernel_headers(self):
+        os.remove(os.path.join(self.include, "linux", "random.h"))
+        r = subprocess.run([BUILD], capture_output=True, text=True,
+                           env=dict(self.env, CARGO_DIST_TARGET="x86_64-unknown-linux-musl"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("linux/random.h not found", r.stderr)
+        # Before the build: nothing was compiled.
+        self.assertFalse(os.path.exists(self.log))
 
     def test_builds_the_c_runtime_in_on_windows_only(self):
         # On Windows the programs carry the C runtime (crt-static), so they

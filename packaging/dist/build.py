@@ -96,6 +96,34 @@ def check_cross_binary(path, target):
                    f"not {osabi} and {machine} ({target})")
 
 
+def kernel_headers(target):
+    """A folder with the Linux kernel's headers alone, for a musl target.
+    musl-gcc sees only musl's own headers. Without <linux/random.h> aws-lc
+    leaves out its way back to /dev/urandom, and irsync then aborts on kernels
+    older than 3.17, which have no getrandom (#1420). Links to the kernel's
+    three folders, not /usr/include itself: that holds glibc's headers too.
+    The folder keeps its name from build to build, so cargo sees the same
+    CFLAGS and does not compile the C code again."""
+    include = os.environ.get("IRSYNC_KERNEL_INCLUDE", "/usr/include")
+    # Debian and Ubuntu keep asm/ in a folder for each CPU, others do not.
+    multiarch = target.split("-")[0] + "-linux-gnu"
+    asm = os.path.join(include, multiarch, "asm")
+    if not os.path.isdir(asm):
+        asm = os.path.join(include, "asm")
+    sources = {"linux": os.path.join(include, "linux"),
+               "asm-generic": os.path.join(include, "asm-generic"), "asm": asm}
+    for needed in (os.path.join(sources["linux"], "random.h"), sources["asm-generic"], asm):
+        if not os.path.exists(needed):
+            raise Fail(f"{needed} not found: {target} needs the Linux kernel headers "
+                       "(linux-libc-dev on Debian and Ubuntu)")
+    out = os.path.join(REPO_ROOT, "target", "kernel-headers", target)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    for name, source in sources.items():
+        os.symlink(source, os.path.join(out, name))
+    return out
+
+
 def build(target):
     with open(os.path.join(PKG_DIR, "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
@@ -130,6 +158,11 @@ def build(target):
     # the link would fail. Without them cc-rs picks the compiler for the
     # target (musl-gcc from musl-tools), just as in CI.
     env = {k: v for k, v in os.environ.items() if k not in ("CC", "CXX")}
+
+    # The kernel's headers, for aws-lc's way back to /dev/urandom (#1420).
+    if target.endswith("-linux-musl"):
+        name = "CFLAGS_" + target.replace("-", "_")
+        env[name] = f"{env.get(name, '')} -isystem {kernel_headers(target)}".strip()
 
     # On Windows, put the C runtime into the programs (crt-static), so they
     # run without Microsoft's Visual C++ Redistributable installed. RUSTFLAGS
