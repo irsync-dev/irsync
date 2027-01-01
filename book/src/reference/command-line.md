@@ -806,6 +806,32 @@ Windows.
 | `--panel-listen ADDR` | Serve the web admin panel on this address (`ip:port`, or a port on every address) instead of `[panel] listen`. |
 | `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
+### irsync health
+
+```text
+irsync health [--config PATH] [-q]
+```
+
+Checks that the daemon and the web admin panel of this machine are well, for a
+container's health check. It exits 0 when they are, else 1, and prints one line
+for each:
+
+```text
+the daemon: ok
+the panel: ok
+```
+
+- The daemon is well when it runs and takes connections. The check does not
+  connect to it, so it does not notice a daemon that hangs.
+- The web admin panel is well when it answers a request within 5 seconds, at the
+  address it wrote to [`panel.addr`](files-and-state.md). It is checked only
+  where it is set up.
+
+| Flag | Meaning |
+| --- | --- |
+| `--config PATH` | The config file. |
+| `-q`, `--quiet` | Print only what is wrong. |
+
 ### irsync index
 
 ```text
