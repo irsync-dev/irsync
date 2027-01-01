@@ -506,6 +506,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                 calls = f.read().splitlines()
         return r, calls
 
+    def runner(self, name):
+        """The option that starts each test through own_temp_dir (#1341)."""
+        return f"""--config target.'cfg(all())'.runner=["{self.target}/debug/examples/{name}"]"""
+
     def test_windows_check_runs_the_whole_workspace(self):
         # No python3, pandoc, mandoc or rsync on the path: check needs none.
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
@@ -520,7 +524,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             # The release-script tests, which run in Windows' check (#720).
             " ".join(ci_constant("SCRIPT_TESTS")),
             f"cargo clippy --locked {scope} --all-targets --all-features -- -D warnings",
-            f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all",
+            f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all "
+            + self.runner("own_temp_dir.exe"),
             f"netsim bins {self.target}/debug",
             f"cargo test --locked {scope} --all-features --doc",
         ])
@@ -674,7 +679,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             # the netstress tests take the fault binaries from the tests'
             # own build, which --all-features makes one (#1073)
-            "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
+            "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all "
+            + self.runner("own_temp_dir"),
             f"netsim bins {self.target}/debug",
             "cargo test --locked --workspace --all-features --doc",
             # the flags the book shows, against the irsync the tests built:
@@ -1452,9 +1458,27 @@ class RefuseLeftoversTests(unittest.TestCase):
                          r"\.tmpA, \d\d:\d\d:\d\d UTC: index/, index/x\.sqlite, root/\n")
         self.assertRegex(e.getvalue(), r"\.tmpB, \d\d:\d\d:\d\d UTC: empty\n")
 
+    def test_it_names_the_test_that_left_a_folder(self):
+        # As crates/irsync-stress/examples/own_temp_dir.rs lays them out.
+        os.makedirs(os.path.join(self.tmp, "4711", ".tmpA", "index"))
+        with open(os.path.join(self.tmp, "4711.test"), "w", encoding="utf-8") as f:
+            f.write("irsync::gc old_state_goes\n")
+        # One that left nothing is not named.
+        os.mkdir(os.path.join(self.tmp, "4712"))
+        with open(os.path.join(self.tmp, "4712.test"), "w", encoding="utf-8") as f:
+            f.write("irsync::gc clean\n")
+        with self.assertRaises(self.ci.Failed), contextlib.redirect_stderr(io.StringIO()) as e:
+            self.ci.refuse_leftovers(self.tmp)
+        self.assertIn("left 1 temporary folders in ", e.getvalue())
+        self.assertRegex(e.getvalue(),
+                         r"  4711/\.tmpA, \d\d:\d\d:\d\d UTC, by irsync::gc old_state_goes: index/\n")
+        self.assertNotIn("clean", e.getvalue())
+
     def test_it_removes_the_folder_when_nothing_was_left(self):
         top = os.path.join(self.tmp, "t")
-        os.mkdir(top)
+        os.makedirs(os.path.join(top, "4711"))
+        with open(os.path.join(top, "4711.test"), "w", encoding="utf-8") as f:
+            f.write("irsync::gc clean\n")
         self.ci.refuse_leftovers(top)
         self.assertFalse(os.path.exists(top))
 

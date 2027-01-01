@@ -135,6 +135,12 @@ still open. So drop the folder last:
 - When a test takes the access to a folder away (mode 000), give it back at the
   end, in the copy too.
 
+The message names the test that left each folder. For that, `check` starts
+every test through
+[`own_temp_dir.rs`](../../../crates/irsync-stress/examples/own_temp_dir.rs),
+which gives it a temporary folder of its own, `N`, and writes the test's name
+into `N.test` beside it.
+
 A run that fails keeps the tests' files in `irsync-` and eight characters in
 the system's temporary folder. The next run in the same checkout removes them.
 
