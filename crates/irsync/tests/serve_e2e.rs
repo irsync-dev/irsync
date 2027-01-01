@@ -283,3 +283,22 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
     signal("-TERM", s.child.id());
     assert!(wait(&mut s.child, Duration::from_secs(20)).success());
 }
+
+/// `--panel-listen` wins over `[panel] listen`, and only the panel gets it.
+#[test]
+fn panel_listen_reaches_the_panel() {
+    let home = home();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let mut s = Serve::start(home.path(), &["--setup", "--panel-listen", &addr]);
+    s.until(&format!("panel: irsync panel: serving https://{addr}/"));
+    // The config file keeps its own address.
+    let cfg = std::fs::read_to_string(config_dir(home.path()).join("irsync.toml")).unwrap();
+    assert!(!cfg.contains(&addr), "{cfg}");
+    signal("-TERM", s.child.id());
+    assert!(wait(&mut s.child, Duration::from_secs(20)).success());
+}

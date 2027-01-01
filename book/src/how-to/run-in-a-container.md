@@ -138,6 +138,13 @@ either case. The web admin panel does: publish it with `-p 8733:8733`. To publis
 [Configuration](../reference/configuration.md#daemon)) and publish it with
 `-p 4433:4433/udp`.
 
+When another program already uses port 8733, give the panel a port of its own.
+The command then replaces the image's, so name all of it:
+
+```sh
+docker run -d --name irsync ... $IMAGE serve --setup -vv --panel-listen 8734
+```
+
 ## With Docker Compose
 
 The same daemon as a `compose.yaml`:
