@@ -5,11 +5,12 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
-## Next release
+## v0.1.0-beta.13
 
-<!-- A temporary heading. Notes that must not be forgotten collect here until
-the next release is prepared: then rename it to that version, such as
-`## v1.2.3`, and write the rest of the section. -->
+This release adds packages for Synology NAS, and on Windows the daemon can
+run as a service that starts with Windows. Every release file now has a
+second, post-quantum signature. A repeated sync of many files takes less
+time, and irsync runs on older Linux kernels.
 
 ### Upgrading
 
@@ -53,6 +54,22 @@ the next release is prepared: then rename it to that version, such as
   `--service-account=user` runs it as your own account instead, with your
   password. `install.ps1` takes `-Daemon yes|no` and `-NoService`, and
   `-Uninstall` removes the service first. [#791] [#1402]
+- Releases are signed twice from this one on: each file has a
+  `FILE.minisig2`, made with a new post-quantum key, next to the
+  `FILE.minisig` of the Ed25519 key. The install scripts check the new
+  signature when they find minisign 2 or an irsync of this release or
+  newer, and the Ed25519 one otherwise. An install over ssh requires the
+  new signature for this release and later ones. See "Verify a download"
+  in the book. [#767]
+
+### Faster
+
+- A repeated sync of a tree with many files takes about a third less time
+  and CPU on both sides. In a test with 63,000 files and nothing changed,
+  it took 5 s instead of 7 s. [#1392]
+- The Linux builds of each release use a faster memory allocator
+  (jemalloc). A daemon needs about a quarter less CPU for a repeated sync.
+  A client uses about 25 MiB more memory at its peak. [#1395]
 
 ### Fixed
 
@@ -99,11 +116,21 @@ the next release is prepared: then rename it to that version, such as
   Synology's DSM 6 and CentOS 7. Before, it stopped at start with
   "getentropy failed.". On such a kernel a start can take a few seconds and
   print lines about `RNDGETENTCNT`; that is not an error. [#1420]
+- irsync's own temporary names, `.irsync.NAME.part` and `.irsync.NAME.tmp`,
+  are now told apart in any mix of upper and lower case, on every system. A
+  name such as `.IRSYNC.x.TMP` from the other side is refused, as the
+  lower-case one always was, so it cannot stand in for a temporary file on
+  a volume that ignores case. Such names are not synced. [#1233]
+- On Windows, a daemon that `irsync setup --no-service` started can now be
+  stopped and replaced by `irsync setup`, and a Ctrl-Break in the window
+  it was started from no longer stops it. When setup ran over ssh, the
+  daemon now keeps running after the ssh session ends. [#1403] [#1430]
 
 ### Behind the scenes
 
 - The release archives no longer hold `CHANGELOG.md`. Each release's notes
   are on its page on GitHub. [#1332]
+- The releases are built with Rust 1.101. [#1398]
 
 ## v0.1.0-beta.12
 
