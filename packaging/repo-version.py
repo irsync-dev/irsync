@@ -10,13 +10,16 @@
 
 "has" exits 0 if the repo already holds VERSION as .deb and .rpm for both
 architectures in every channel that serves it (see update-repo.sh: a stable
-version is in all three, a beta in beta and alpha), and 1 if any file is
+version is in all three, a beta in beta and alpha), and for a stable or beta
+version the Synology packages for DSM 7 and DSM 6 in each Synology channel
+that serves it (update-spk-source.sh: stable and beta), and 1 if any file is
 missing. The packages
 workflow then skips the build and the repo update, so a re-run for a version
 that is already published changes nothing.
 
-"copy" copies the four files of VERSION's own channel from the repo to OUT,
-for the attestations. The .rpm files in the repo are signed.
+"copy" copies the files of VERSION's own channel from the repo to OUT, for
+the attestations: four, and the two Synology packages of a stable or beta
+version. The .rpm files in the repo are signed.
 """
 import argparse
 import os
@@ -35,13 +38,19 @@ def channels_of(version):
 
 
 def files(version, channel):
-    """The four files of version in channel, relative to the repo."""
+    """The files of version in channel, relative to the repo. Only the stable
+    and beta channels have Synology packages."""
     pool = "apt/pool/main/i/irsync" if channel == "stable" else f"apt/pool/{channel}/i/irsync"
     rpm = "rpm" if channel == "stable" else f"rpm/{channel}"
-    return [f"{pool}/irsync_{version}_amd64.deb",
-            f"{pool}/irsync_{version}_arm64.deb",
-            f"{rpm}/x86_64/irsync-{version}-1.x86_64.rpm",
-            f"{rpm}/aarch64/irsync-{version}-1.aarch64.rpm"]
+    found = [f"{pool}/irsync_{version}_amd64.deb",
+             f"{pool}/irsync_{version}_arm64.deb",
+             f"{rpm}/x86_64/irsync-{version}-1.x86_64.rpm",
+             f"{rpm}/aarch64/irsync-{version}-1.aarch64.rpm"]
+    if channel in ("stable", "beta"):
+        spk = "synology" if channel == "stable" else "synology/beta"
+        found += [f"{spk}/irsync-{version}-dsm7-x86_64.spk",
+                  f"{spk}/irsync-{version}-dsm6-x86_64.spk"]
+    return found
 
 
 def main(argv):
@@ -64,7 +73,7 @@ def main(argv):
             if not os.path.isfile(os.path.join(a.repo, f)):
                 print(f"The repo does not have {f} yet.")
                 return 1
-        print(f"The repo already has irsync {a.version} for every architecture.")
+        print(f"The repo already has irsync {a.version} for every architecture and DSM.")
         return 0
     os.makedirs(a.out, exist_ok=True)
     for f in files(a.version, channels[0]):

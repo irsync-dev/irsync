@@ -271,10 +271,12 @@ There are two sources, as the apt and dnf repos have channels
 - **beta:** `synology/beta/dsm7.json` and `synology/beta/dsm6.json`, the
   newest of the stable and beta releases.
 
-Each file lists only its own DSM's package, with `link`,
-`md5`, `size` and the icons' addresses. Each file lists only the newest
+Each channel keeps its `.spk` files in its own folder, `synology/` and
+`synology/beta/`, as apt and dnf keep a pool per channel, so a newer beta
+never pushes a stable package out. Each file lists only its own DSM's
+package, with `link`, `md5`, `size` and the icons' addresses. Each file lists only the newest
 version, one entry, as SynoCommunity's server answers: two entries named
-`irsync` would bring back the doubt that ruled out a shared file. The folder
+`irsync` would bring back the doubt that ruled out a shared file. Each folder
 keeps the newest three versions' `.spk` files, as `update-repo.py` does, for
 anyone who installs by hand, and the script is safe to run again. Users add
 `https://dist.irsync.org/synology/dsm7.json` or `.../dsm6.json`, or the
@@ -283,10 +285,12 @@ anyone who installs by hand, and the script is safe to run again. Users add
 ### 8. In the release
 
 `packages.yml` gets two steps after "Build the packages": build the `.spk`
-files, and add them to the source. `repo-version.sh copy` collects them with
-the `.deb` and `.rpm` files, so they are attested the same way.
-`distribute-check.py` checks that a stable or beta release has both, in
-the sources of its channels. The page of
+files, and add them to the source. `repo-version.sh` knows them: `has` counts a stable or beta release
+as published only with both `.spk` files in each Synology channel that
+serves it, so a re-run builds what is missing, and `copy` collects them
+with the `.deb` and `.rpm` files, so they are attested the same way.
+(`distribute-check.py` only decides which parts of a release run, and
+looks at no files.) The page of
 `dist.irsync.org` (`repo_page.py`) links to the packages and the source
 addresses of the most stable channel that has them, as it does for apt
 and dnf.
