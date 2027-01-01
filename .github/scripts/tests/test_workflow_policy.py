@@ -2092,17 +2092,18 @@ class PrereleaseTests(unittest.TestCase):
     def test_candidate_result_runs_mains_scripts(self):
         wf = load_workflows()["candidate-result.yml"]
         on = triggers(wf)
-        self.assertEqual(set(on), {"workflow_run", "workflow_dispatch"})
-        self.assertEqual(on["workflow_run"], {"workflows": [load_workflows()["prerelease.yml"]["name"]],
-                                              "types": ["completed"], "branches": ["candidate-*"]})
+        # Not workflow_run: candidate.yml starts the run with its own token,
+        # and GitHub starts nothing when such a run ends.
+        self.assertEqual(set(on), {"schedule", "workflow_dispatch"})
+        self.assertEqual(wf["concurrency"], {"group": "candidate-result", "cancel-in-progress": False})
         job = jobs(wf)["result"]
         self.assertEqual(job["permissions"],
                          {"contents": "read", "actions": "write", "statuses": "write"})
         self.assertNotIn("secrets.", read("candidate-result.yml"))
-        # No ref: on workflow_run that is main, never the candidate.
+        # No ref: on a schedule that is main, never the candidate.
         checkout = next(s for s in job["steps"] if step_uses(s, "actions/checkout"))
         self.assertEqual(checkout["with"], {"persist-credentials": False})
-        judge = next(s for s in job["steps"] if s.get("name") == "Judge the run")
+        judge = next(s for s in job["steps"] if s.get("name") == "Judge the runs")
         self.assertEqual(judge["shell"], "bash")
 
 

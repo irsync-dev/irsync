@@ -188,7 +188,9 @@ A run is a candidate only when all of it is green.
 
 ### 4. When GitHub has no Mac
 
-A workflow on `main` looks at each candidate run when it ends:
+A workflow on `main` looks every hour for candidate runs that have ended. (The
+end of the run can't start it: the run was started with a workflow's own token,
+and GitHub starts nothing from the events of that token.)
 
 - **Green:** the candidate is ready.
 - **Only jobs that never got a runner are missing:** it runs those again, up
