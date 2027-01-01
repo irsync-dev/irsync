@@ -1,7 +1,7 @@
-# DRAFT: Package irsync for Synology as two .spk files on dist.irsync.org
+# ADR-0079: Package irsync for Synology as two .spk files on dist.irsync.org
 
-- **Status:** Proposed
-- **Date:** 2026-12-29
+- **Status:** Accepted
+- **Date:** 2027-01-01
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `packaging/`, `.github/workflows/packages.yml`, `area:packaging`,
   `os:linux`
