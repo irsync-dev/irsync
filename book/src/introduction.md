@@ -18,9 +18,11 @@ mostly unchanged tree cheap.
 Correctness comes first. [How we verify irsync's correctness](explanation/correctness.md)
 states what a completed sync promises, and how you can check it yourself.
 
-> **Beta.** irsync is beta software. The command line and the network
-> protocol may still change before the first stable release, and versions may
-> then not talk to each other. Keep another copy of anything you sync with it.
+> **Beta.** irsync is young. The command line and the network protocol may
+> still change, also in later versions. From v0.1.0 on, changes are backward
+> compatible, and a new version converts the files an older one keeps on disk.
+> Until v0.1.0, neither holds, and two versions may not talk to each other.
+> Keep another copy of anything you sync with irsync.
 
 ## Install
 

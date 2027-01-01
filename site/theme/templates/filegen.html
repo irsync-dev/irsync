@@ -122,7 +122,13 @@
           >
             <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
             The command line and the state file may still change, and a
-            new version may not take an older version's state file.
+            new version may not take an older version's state file. From
+            v0.1.0 on, changes are backward compatible, and a new version
+            converts an older state file.
+          </p>{% else %}<p class="mt-5 text-small text-muted">
+            The command line and the state file may still change in later
+            versions, but changes are backward compatible, and a new version
+            converts an older state file.
           </p>{% endif %}
         </section>
       </section>

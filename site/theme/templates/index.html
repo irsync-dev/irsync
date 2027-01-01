@@ -132,9 +132,15 @@
             role="note"
           >
             <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
-            The command line and the protocol may still change: keep a backup.
+            The command line and the protocol may still change, and only from
+            v0.1.0 on are changes backward compatible: keep a backup.
             Extended attributes and ACLs are not supported yet, and Windows
             has limits of its own.
+            <a href="/book/reference/limitations.html">Known limitations</a>.
+          </p>{% else %}<p class="mt-5 text-small text-muted">
+            irsync is young. The command line and the protocol may still
+            change in later versions, but changes are backward compatible.
+            Keep a backup.
             <a href="/book/reference/limitations.html">Known limitations</a>.
           </p>{% endif %}
         </section>

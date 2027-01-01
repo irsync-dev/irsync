@@ -320,7 +320,9 @@ hover. It says "Copied" for 1.5s.
 ### Beta badge and note
 The badge: signal fill, on-signal text, 2px corners, small Barlow 600 text,
 next to the logo. The note: a 4px signal bar on the left of a small
-paragraph. Both show only while there is no stable release.
+paragraph. Both show only while there is no stable release. After that, a
+small muted paragraph without the bar takes the note's place, and says that
+things may still change but stay backward compatible.
 
 ### Release versions
 One line per channel on the Install heading's line, in Barlow Semi

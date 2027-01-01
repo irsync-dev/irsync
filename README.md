@@ -13,10 +13,11 @@ one-way directory synchroniser in the mould of rsync, rebuilt for today's
 networks. It runs on both ends of a transfer, and it ships with `fileset`, a
 separate tool that checks that a copy is exact.
 
-> **Beta.** irsync is beta software. The command line and the network
-> protocol may still change before the first stable release, v0.1.0, and
-> versions may then not talk to each other. Keep another copy of anything you
-> sync with it.
+> **Beta.** irsync is young. The command line and the network protocol may
+> still change, also in later versions. From v0.1.0 on, changes are backward
+> compatible, and a new version converts the files an older one keeps on disk.
+> Until v0.1.0, neither holds, and two versions may not talk to each other.
+> Keep another copy of anything you sync with irsync.
 
 ## What it does
 

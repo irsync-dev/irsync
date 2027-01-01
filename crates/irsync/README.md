@@ -10,9 +10,10 @@ A sync session outlives any single network connection: when the wifi drops,
 the laptop sleeps or the process is killed, running the same command again
 resumes where it stopped.
 
-> **Beta.** The command line and the network protocol may still change
-> before the first stable release. Keep another copy of anything you sync
-> with it.
+> **Beta.** irsync is young. The command line and the network protocol may
+> still change, also in later versions. Changes are backward compatible from
+> v0.1.0 on, but not until v0.1.0 is out. Keep another copy of anything you
+> sync with irsync.
 
 ## Install
 
