@@ -14,7 +14,8 @@ irsync has dependencies with C code, so `cargo check --target TARGET` stops
 when the build scripts find no C compiler for TARGET. A check never links,
 though: it only needs those build scripts to finish. This program hands them a
 stand-in compiler and a stand-in archiver (tools/typecheck-stubs) that write
-empty files, and runs clippy with warnings as errors.
+empty files, and an empty library in place of jemalloc, whose configure script
+the stand-in cannot satisfy. Then it runs clippy with warnings as errors.
 
 What it finds: code that does not compile or lint on TARGET, in the crate and
 in every test. What it cannot do: build or run anything. A check that passes
@@ -57,6 +58,14 @@ def main(argv):
     cc = f"{stubs}/cc.cmd" if os.name == "nt" else f"{stubs}/cc.sh"
     env = dict(os.environ, **{f"CC_{key}": cc, f"CXX_{key}": cc, f"AR_{key}": f"sh {stubs}/ar.sh"})
     env["CARGO_TARGET_DIR"] = os.environ.get("TYPECHECK_TARGET_DIR") or "target/typecheck"
+    # jemalloc, the allocator of the musl builds, runs its own configure
+    # script, which the stand-in compiler cannot satisfy. Its build script
+    # takes a ready-made library instead, and a check never links it: an
+    # empty file will do.
+    stub_lib = os.path.join(os.path.abspath(env["CARGO_TARGET_DIR"]), "stubs", "libjemalloc.a")
+    os.makedirs(os.path.dirname(stub_lib), exist_ok=True)
+    open(stub_lib, "ab").close()
+    env[f"{key.upper()}_JEMALLOC_OVERRIDE"] = stub_lib
     if not rest:
         rest = ["-p", "irsync", "-p", "irsync-proto", "--all-targets", "--all-features"]
     cmd = ["cargo", "clippy", "--locked", *rest, "--target", target, "--", "-D", "warnings"]

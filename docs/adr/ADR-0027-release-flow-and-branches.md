@@ -243,7 +243,8 @@ and the `.rpm` alike.
   multithreaded allocation. Measuring that, and switching to another
   allocator such as mimalloc if needed, was named a follow-up and not
   part of the work. Measured since: mimalloc saves a daemon CPU but costs a client
-  too much memory, so musl's stays ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
+  too much memory ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14); jemalloc costs far less, and the
+  musl builds use it (decision 20).
 
 ### Two programs in one release package (2026-11-11)
 
@@ -672,8 +673,9 @@ only one.
 - **Dependencies:** cargo dist 0.34.0, nfpm, `apt-ftparchive`,
   `createrepo_c` and, for FreeBSD, `vmactions/freebsd-vm`. The FreeBSD
   work added the `sysinfo` crate for the open-file count.
-- **Performance:** musl's allocator costs a daemon about 11% more CPU on a
-  large push, but mimalloc costs a client too much memory ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
+- **Performance:** the musl builds use jemalloc, not musl's allocator,
+  which cost a daemon 7% more CPU on a first copy and over a third more
+  on a re-sync ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decisions 14 and 20).
 - **Documentation:** `book/src/contributing/releasing.md` is the guide.
   The README and the book's introduction list the ways to install.
 
