@@ -87,8 +87,9 @@
         <p class="mt-3">
           Synology has not checked these packages, so DSM asks you to allow
           them first.
-          The chapter &ldquo;Run the daemon on a Synology NAS&rdquo; in the
-          <a href="https://irsync.org/book/">book</a> says how, and how to
+          {% if not v.book or "how-to/run-on-synology" in v.book %}<a href="https://irsync.org/book/how-to/run-on-synology">Run the daemon on a Synology NAS</a>
+          says how{% else %}The chapter &ldquo;Run the daemon on a Synology NAS&rdquo; in the
+          <a href="https://irsync.org/book/">book</a> says how{% endif %}, and how to
           give irsync your shared folders.
         </p>
       </section>

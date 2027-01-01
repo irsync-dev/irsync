@@ -372,16 +372,32 @@ $ sudo apt install irsync""")
 $ sudo curl -fsSL https://dist.irsync.org/{repo} -o /etc/yum.repos.d/{repo}
 $ sudo dnf install irsync""")
 
-    def test_the_synology_section_names_the_book_chapter(self):
+    def test_the_synology_section_links_the_book_chapter(self):
         # ADR-0079-synology-packages. The sources themselves: above, with
-        # the commands (an alpha has none, so its page names beta's). The
-        # chapter is new: the released book has it only after a release, so
-        # the page links to the book and names the chapter.
+        # the commands (an alpha has none, so its page names beta's). Built
+        # alone, as a release builds it: the release's book has the chapter.
         for channel in ("stable", "beta", "alpha"):
             with self.subTest(channel):
                 page = self.read(f"{channel}/index.html")
-                self.assertIn("Run the daemon on a Synology NAS", page)
-                self.assertNotIn("run-on-synology", page)
+                self.assertIn('href="https://irsync.org/book/how-to/run-on-synology"', page)
+
+    def test_a_book_without_the_chapter_gets_it_named_not_linked(self):
+        # The site's build hands over the /book/ it built, the one the link
+        # check reads; a book from before the chapter has no page to link.
+        book = self.root / "target" / "test-book"
+        for have in (False, True):
+            with self.subTest(have=have):
+                shutil.rmtree(book, ignore_errors=True)
+                (book / "how-to").mkdir(parents=True)
+                (book / "index.html").write_text("x")
+                if have:
+                    (book / "how-to" / "run-on-synology.html").write_text("x")
+                shutil.rmtree(self.out)
+                pages.build_dist(self.root, ZOLA, self.out, book=book)
+                for channel in ("stable", "beta", "alpha"):
+                    page = self.read(f"{channel}/index.html")
+                    self.assertIn("Run the daemon on a Synology NAS", page)
+                    self.assertEqual("run-on-synology" in page, have)
 
     def test_the_beta_note_goes_away_with_the_first_stable_release(self):
         for channel in ("beta", "alpha"):

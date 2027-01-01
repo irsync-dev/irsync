@@ -137,14 +137,16 @@ def tokens():
          "-o", os.path.join(ROOT, "book", "theme", "tokens.css"))
 
 
-def build_dist(out):
+def build_dist(out, book=None):
     """The page of dist.irsync.org into OUT/CHANNEL/, once per channel, each
     with its stylesheet, fonts and icon (site/tools/pages.py). No books: the
-    release builds this alone, without mdbook, d2 or the git history."""
+    release builds this alone, without mdbook, d2 or the git history. The
+    site's build hands over its /book/, so the page links only the chapters
+    that book has (check.py --dist checks the links against it)."""
     zola = book_tools.check_zola(ROOT)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    pages.build_dist(ROOT, zola, out)
+    pages.build_dist(ROOT, zola, out, book)
     shared = os.path.join(out, ".shared")
     os.makedirs(shared)
     stylesheet(shared)
@@ -240,7 +242,7 @@ def build(out, local, drafts=False):
 
     # The page of dist.irsync.org, next to the site, for check.py --dist.
     # It is not part of irsync.org.
-    build_dist(out + "-dist")
+    build_dist(out + "-dist", os.path.join(out, "book"))
 
 
 def main(argv):
