@@ -7,3 +7,8 @@
 # 40 MiB more at its peak. jemalloc's build script reads only the name with
 # its target in front.
 AARCH64_UNKNOWN_LINUX_MUSL_JEMALLOC_SYS_WITH_LG_PAGE = "16"
+# GCC on arm64 turns atomic operations into calls to helpers in libgcc,
+# which need glibc's __getauxval: with musl they do not link, and jemalloc's
+# configure script then finds no atomics and stops. Built in place, they
+# need no helper. The cc crate reads this for the C code of that target only.
+CFLAGS_aarch64_unknown_linux_musl = "-mno-outline-atomics"

@@ -1386,6 +1386,11 @@ much to call them faster.
   it works on every page size, for about 40 MiB more at a client's peak
   as measured on x86_64. x86_64 kernels use 4 KiB pages, so that build
   keeps jemalloc's default. The setting is in `.cargo/config.toml`.
+- **The arm64 build's C code is compiled with `-mno-outline-atomics`.**
+  GCC there turns atomic operations into calls to helpers in libgcc,
+  which need glibc's `__getauxval`. With musl those do not link, and
+  jemalloc's configure script stops for want of atomics. The setting is
+  in `.cargo/config.toml` too, and covers SQLite's C code as well.
 - **`tools/typecheck-target.sh` hands jemalloc an empty library:** its
   configure script cannot work with the stand-in compiler, and a check
   never links.
