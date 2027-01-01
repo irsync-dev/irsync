@@ -2,7 +2,7 @@
 //! found, which files are in flight, and the rsync-style transfer percent.
 //! Nothing here touches the terminal; the renderer reads it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use irsync_engine::fs::paths::RelPath;
@@ -109,7 +109,7 @@ pub struct Row {
 /// The row of `p`, made with `new` if there is none. The path is cloned
 /// only for a new row: every event of a file in flight looks its row up.
 fn row_mut<'a>(
-    rows: &'a mut BTreeMap<RelPath, Row>,
+    rows: &'a mut HashMap<RelPath, Row>,
     p: &RelPath,
     new: impl FnOnce() -> Row,
 ) -> &'a mut Row {
@@ -229,7 +229,9 @@ pub struct Live {
     /// this connection reports are the other files, so the two add up.
     pub placed_before: u64,
     pub xfr: u64,
-    pub rows: BTreeMap<RelPath, Row>,
+    /// The files in flight, pending or waiting for their ack. Not sorted:
+    /// the block sorts the few it draws (`render::order_rows`).
+    pub rows: HashMap<RelPath, Row>,
     pub conn: ConnState,
     /// The UDP receive buffer of this machine, once known.
     pub udp_local: Option<UdpSide>,
@@ -268,7 +270,7 @@ impl Live {
             settled: 0,
             placed_before: 0,
             xfr: 0,
-            rows: BTreeMap::new(),
+            rows: HashMap::new(),
             conn: ConnState::Connecting,
             udp_local: None,
             udp_peer: None,

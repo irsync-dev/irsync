@@ -138,7 +138,17 @@ impl Ord for RelPath {
             }
         }
         let (a, b) = (&self.0, &other.0);
-        let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        // Paths in one folder share a long start: skip it 8 bytes at a time.
+        let n = a.len().min(b.len());
+        let mut same = 0;
+        while same + 8 <= n && a[same..same + 8] == b[same..same + 8] {
+            same += 8;
+        }
+        same += a[same..n]
+            .iter()
+            .zip(&b[same..n])
+            .take_while(|(x, y)| x == y)
+            .count();
         match (a.get(same), b.get(same)) {
             (Some(&x), Some(&y)) => key(x).cmp(&key(y)),
             (x, y) => x.is_some().cmp(&y.is_some()),
