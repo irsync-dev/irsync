@@ -32,7 +32,9 @@ Synology has not checked irsync's packages, so DSM asks you to allow them:
    Until the first stable release, only the beta addresses have a package.
 3. Save, open **Community**, select irsync and choose **Install**.
 
-Package Center then offers each new release as an update.
+Package Center then offers each new release as an update. It checks the
+source now and then by itself. To look for an update at once, remove the
+source in **Settings → Package Sources** and add it again.
 
 To install by hand instead, download
 `https://dist.irsync.org/synology/irsync-VERSION-dsm7-x86_64.spk`, with the
