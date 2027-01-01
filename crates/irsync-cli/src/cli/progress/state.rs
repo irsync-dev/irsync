@@ -2,7 +2,7 @@
 //! found, which files are in flight, and the rsync-style transfer percent.
 //! Nothing here touches the terminal; the renderer reads it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use irsync_engine::fs::paths::RelPath;
@@ -104,6 +104,19 @@ pub struct Row {
     /// This file's share of [`Live::matched`]: its latest `FileMatched`.
     /// Kept when the row is hashed again, so a retry replaces it.
     pub matched_counted: u64,
+}
+
+/// The row of `p`, made with `new` if there is none. The path is cloned
+/// only for a new row: every event of a file in flight looks its row up.
+fn row_mut<'a>(
+    rows: &'a mut HashMap<RelPath, Row>,
+    p: &RelPath,
+    new: impl FnOnce() -> Row,
+) -> &'a mut Row {
+    if !rows.contains_key(p) {
+        rows.insert(p.clone(), new());
+    }
+    rows.get_mut(p).expect("the row was just made")
 }
 
 impl Row {
@@ -216,7 +229,9 @@ pub struct Live {
     /// this connection reports are the other files, so the two add up.
     pub placed_before: u64,
     pub xfr: u64,
-    pub rows: BTreeMap<RelPath, Row>,
+    /// The files in flight, pending or waiting for their ack. Not sorted:
+    /// the block sorts the few it draws (`render::order_rows`).
+    pub rows: HashMap<RelPath, Row>,
     pub conn: ConnState,
     /// The UDP receive buffer of this machine, once known.
     pub udp_local: Option<UdpSide>,
@@ -255,7 +270,7 @@ impl Live {
             settled: 0,
             placed_before: 0,
             xfr: 0,
-            rows: BTreeMap::new(),
+            rows: HashMap::new(),
             conn: ConnState::Connecting,
             udp_local: None,
             udp_peer: None,
@@ -333,7 +348,7 @@ impl Live {
                 // file: pending until its first bytes, however long that
                 // takes. What the row has (a file planned again on a new
                 // connection) is kept.
-                let row = self.rows.entry(p.clone()).or_insert_with(|| {
+                let row = row_mut(&mut self.rows, p, || {
                     Row::new(
                         *size,
                         RowState::Moving {
@@ -356,7 +371,7 @@ impl Live {
             }
             Event::FileBytes(p, n) => {
                 self.literal = self.literal.saturating_add(*n);
-                let row = self.rows.entry(p.clone()).or_insert_with(|| {
+                let row = row_mut(&mut self.rows, p, || {
                     Row::new(
                         0,
                         RowState::Moving {
@@ -389,7 +404,7 @@ impl Live {
             Event::FileMatched(p, n) => {
                 // The sender knows the match before its first stream opens:
                 // the row starts here, sized by the `FileStart` to come.
-                let row = self.rows.entry(p.clone()).or_insert_with(|| {
+                let row = row_mut(&mut self.rows, p, || {
                     Row::new(
                         0,
                         RowState::Moving {
