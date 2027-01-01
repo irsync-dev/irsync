@@ -30,10 +30,10 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Wdk::System::SystemServices::FILE_ATTRIBUTE_TAG_INFORMATION;
 use windows_sys::Win32::Foundation::{
-    RtlNtStatusToDosError, ERROR_DELETE_PENDING, ERROR_DIRECTORY_NOT_SUPPORTED, ERROR_IO_PENDING,
-    HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_DONT_REPARSE, STATUS_DELETE_PENDING,
-    STATUS_FILE_IS_A_DIRECTORY, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_PENDING,
-    UNICODE_STRING,
+    RtlNtStatusToDosError, SetLastError, ERROR_ALREADY_EXISTS, ERROR_DELETE_PENDING,
+    ERROR_DIRECTORY_NOT_SUPPORTED, ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS,
+    OBJ_DONT_REPARSE, STATUS_DELETE_PENDING, STATUS_FILE_IS_A_DIRECTORY, STATUS_NO_MORE_FILES,
+    STATUS_NO_SUCH_FILE, STATUS_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Media::{timeBeginPeriod, TIMERR_NOERROR};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -42,7 +42,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
 };
 use windows_sys::Win32::System::Ioctl::{FSCTL_GET_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
-use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
+};
 use windows_sys::Win32::System::IO::{
     GetOverlappedResult, IO_STATUS_BLOCK, IO_STATUS_BLOCK_0, OVERLAPPED, OVERLAPPED_0,
     OVERLAPPED_0_0,
@@ -744,6 +746,76 @@ pub(super) fn long_path_name(path: &[u16]) -> io::Result<Vec<u16>> {
         }
         buf.resize(n, 0);
     }
+}
+
+/// `CreateEventW`: the named auto-reset event `name` (NUL-terminated),
+/// not set, with the default security of this process's token. With
+/// whether it existed already, in which case the handle is to that one.
+pub(super) fn create_event(name: &[u16]) -> io::Result<(OwnedHandle, bool)> {
+    assert_eq!(name.last(), Some(&0), "the name must end in a NUL");
+    // So that a new event is not taken for an old one: the call sets the
+    // error only when the event existed.
+    // SAFETY: takes a plain integer and touches no memory of ours.
+    unsafe { SetLastError(0) };
+    // SAFETY: `name` ends in a NUL and outlives the call; null security
+    // attributes ask for the default ones. The call reads nothing else.
+    let h = unsafe { CreateEventW(ptr::null(), 0, 0, name.as_ptr()) };
+    // Read at once: the next call may change it.
+    let existed = io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32);
+    if h.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `h` is a new handle, owned by nothing else.
+    Ok((unsafe { OwnedHandle::from_raw_handle(h) }, existed))
+}
+
+/// `OpenEventW`: the named event `name` (NUL-terminated), opened only to
+/// set it. `NotFound` when there is none.
+pub(super) fn open_event_to_set(name: &[u16]) -> io::Result<OwnedHandle> {
+    assert_eq!(name.last(), Some(&0), "the name must end in a NUL");
+    // SAFETY: `name` ends in a NUL and outlives the call.
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if h.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `h` is a new handle, owned by nothing else.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// `SetEvent`: sets the event `h`.
+pub(super) fn set_event(h: BorrowedHandle<'_>) -> io::Result<()> {
+    // SAFETY: the borrow keeps the handle open for the call; it touches no
+    // memory of ours.
+    if unsafe { SetEvent(h.as_raw_handle()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Makes this process's standard input, output and error handles not
+/// inheritable, so a child started after this does not hold them open.
+/// Each is left as it is when it is missing or cannot be changed.
+pub(super) fn std_handles_not_inherited() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    for h in [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ] {
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        // SAFETY: `h` is one of this process's standard handles, open for
+        // as long as the process runs; the call changes only its flag.
+        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+/// Waits, for as long as it takes, until `h` is signalled.
+pub(super) fn wait_for(h: BorrowedHandle<'_>) {
+    // SAFETY: the borrow keeps the handle open for the call; it touches no
+    // memory of ours.
+    unsafe { WaitForSingleObject(h.as_raw_handle(), INFINITE) };
 }
 
 /// `timeBeginPeriod(ms)`: asks for a system timer resolution of `ms`

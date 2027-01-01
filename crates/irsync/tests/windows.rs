@@ -1124,6 +1124,72 @@ fn ctrl_break_stops_a_daemon_cleanly() {
     assert_eq!(irsync_daemon::daemon_addr::read(&state), None);
 }
 
+/// A daemon started as setup starts one in the background, with a console
+/// of its own that no window shows, stops through its stop event as
+/// cleanly as Ctrl-Break stops one: exit 0, the lock released and
+/// `daemon.addr` removed.
+#[test]
+fn the_stop_event_stops_a_background_daemon_cleanly() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("xdg").join("irsync");
+    let mut d = common::spawn_daemon_binary_with(home.path(), |cmd| {
+        irsync_engine::platform::daemonize::new_session(cmd);
+    });
+    let addr =
+        irsync_daemon::daemon_addr::wait_for(&state, d.pid(), false, Duration::from_secs(10));
+    assert!(addr.is_some(), "daemon wrote no address");
+    irsync_engine::platform::daemonize::send_stop(d.pid()).unwrap();
+    let status = wait_up_to_10s(&mut d.guard.0);
+    assert!(status.success(), "daemon exit status: {status:?}");
+    assert!(irsync_daemon::daemon_lock::probe(&state).is_none());
+    assert_eq!(irsync_daemon::daemon_addr::read(&state), None);
+}
+
+/// Stops the daemon `pid` when dropped, in case a test fails while a
+/// daemon it did not start itself still runs.
+struct StopOnDrop(Option<u32>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = irsync_engine::platform::daemonize::send_stop(pid);
+        }
+    }
+}
+
+/// `irsync setup --no-service` starts the daemon in the background, and
+/// `setup --daemon=no` stops it again, cleanly (#1403).
+#[test]
+fn setup_without_a_service_starts_the_daemon_and_daemon_no_stops_it() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let state = home.join("xdg").join("irsync");
+    let o = common::irsync_bin(
+        &home,
+        &[
+            "setup",
+            "--client=no",
+            "--daemon=yes",
+            "--yes",
+            "--no-service",
+        ],
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(err.contains("until you sign out"), "{err}");
+    let pid = irsync_daemon::daemon_lock::probe(&state)
+        .map(|i| i.pid)
+        .filter(|&p| p != 0)
+        .expect("the daemon holds the lock");
+    let _guard = StopOnDrop(Some(pid));
+    let o = common::irsync_bin(&home, &["setup", "--daemon=no", "--yes"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(irsync_daemon::daemon_lock::probe(&state).is_none(), "{err}");
+    assert_eq!(irsync_daemon::daemon_addr::read(&state), None);
+}
+
 /// A pull killed in the middle of a file leaves its part file, which no
 /// handle holds; the next run completes the file and leaves no part file.
 #[test]

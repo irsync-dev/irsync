@@ -949,9 +949,10 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   daemon as a user service: a systemd service on Linux, a launchd agent on
   macOS. irsync pair runs it on a server it sets up (see “Run the daemon as a
   user service” in the book). With no service manager, or with --no-service,
-  it starts the daemon in the background, until the machine reboots. On a CPU
-  without AES instructions it also sets ciphers = "chacha20" (irsync.toml(5))
-  in the config file, unless ciphers is there already.
+  it starts the daemon in the background, until the machine reboots (on
+  Windows, until you sign out). On a CPU without AES instructions it also sets
+  ciphers = "chacha20" (irsync.toml(5)) in the config file, unless ciphers is
+  there already.
 - As the web admin panel's host (--panel=yes, never asked) it makes the
   panel's key, panel_ed25519 beside the config, when there is none, and lets
   that key manage this daemon: a client panel with admin = "rw" and no
@@ -2551,7 +2552,9 @@ in both directions. What is different there:
 - No reload. The daemon does not re-read its [daemon] settings while it runs:
   Windows has no SIGHUP. Restart the daemon to apply them. Exports, grants and
   clients still apply from the next connection, as on Unix. Ctrl-C, Ctrl-Break
-  and closing the daemon's console window stop it cleanly.
+  and closing the daemon's console window stop it cleanly. A daemon that
+  irsync setup --no-service started has no window: setup restarts it when it
+  changes its settings, and irsync setup --daemon=no stops it.
 - The daemon's service needs an administrator to set it up, change it, remove
   it, and to stop or start it. Over ssh, setup cannot ask for one: run it as
   an administrator there. The web admin panel cannot be set up on Windows.

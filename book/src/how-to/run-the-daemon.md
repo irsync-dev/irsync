@@ -566,8 +566,11 @@ runs and how it last stopped.
 ### Without a service
 
 `irsync setup --daemon=yes --no-service` starts the daemon in the
-background instead, and it runs until you sign out. Or start it yourself in
-a PowerShell window that you leave open:
+background instead, with no window, and it runs until you sign out. Closing
+the window you ran setup in does not stop it. `irsync setup --daemon=no`
+stops it, and setup restarts it when an upgrade brings a new build or setup
+changes its `[daemon]` settings. Its log is `daemon.log` in your state
+folder. Or start it yourself in a PowerShell window that you leave open:
 
 ```powershell
 irsync daemon

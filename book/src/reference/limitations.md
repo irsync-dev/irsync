@@ -132,7 +132,9 @@ macOS in both directions. What is different there:
   it runs: Windows has no SIGHUP. Restart the daemon to apply them.
   Exports, grants and clients still apply from the next connection, as on
   Unix. Ctrl-C, Ctrl-Break and closing the daemon's console window stop it
-  cleanly.
+  cleanly. A daemon that `irsync setup --no-service` started has no window:
+  setup restarts it when it changes its settings, and
+  `irsync setup --daemon=no` stops it.
 - **The daemon's service needs an administrator** to set it up, change
   it, remove it, and to stop or start it. Over ssh, setup cannot ask for
   one: run it as an administrator there. The web admin panel cannot be

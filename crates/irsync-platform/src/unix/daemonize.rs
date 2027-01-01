@@ -9,6 +9,12 @@ use std::process::Command;
 
 use anyhow::Context;
 
+/// Whether [`send_reload`] can tell a daemon to re-read its settings.
+pub const RELOAD: bool = true;
+
+/// How long a daemon started in the background runs, as setup says it.
+pub const BACKGROUND_UNTIL: &str = "until this machine reboots";
+
 /// Tells the daemon `pid` to re-read its settings (SIGHUP).
 pub fn send_reload(pid: u32) -> anyhow::Result<()> {
     use nix::sys::signal::{kill, Signal};

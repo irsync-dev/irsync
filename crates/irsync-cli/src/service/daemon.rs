@@ -270,8 +270,15 @@ fn background(
         }
         Some(i) if ours(&i) => {
             if i.version == *LONG_VERSION && i.exe == exe && reload {
-                reload_daemon(i.pid)?;
-                DaemonOutcome::Reloaded
+                if irsync_engine::platform::daemonize::RELOAD {
+                    reload_daemon(i.pid)?;
+                    DaemonOutcome::Reloaded
+                } else {
+                    // Windows: no reload, so started again on the new settings.
+                    stop_daemon(i.pid, state)?;
+                    start_daemon(exe, paths, state, log)?;
+                    DaemonOutcome::Started
+                }
             } else if i.version == *LONG_VERSION && i.exe == exe {
                 DaemonOutcome::Running
             } else {
@@ -369,7 +376,8 @@ fn reload_daemon(pid: u32) -> anyhow::Result<()> {
     irsync_engine::platform::daemonize::send_reload(pid)
 }
 
-/// Sends SIGTERM to this copy's daemon `pid` and waits for its lock to go.
+/// Tells this copy's daemon `pid` to stop (SIGTERM, or its stop event on
+/// Windows) and waits for its lock to go.
 fn stop_daemon(pid: u32, state: &Path) -> anyhow::Result<()> {
     irsync_engine::platform::daemonize::send_stop(pid)?;
     let deadline = Instant::now() + DAEMON_WAIT;
