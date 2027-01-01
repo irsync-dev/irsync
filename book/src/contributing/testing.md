@@ -226,6 +226,8 @@ one, which needs an admin and changes the machine. So
 installs, starts, stops and removes the service only when
 `IRSYNC_TEST_SERVICE=1`, once with the service's own virtual account and
 once with a throwaway local user, and prints a `skipping:` line otherwise.
+Its setup test also puts an older program in `%ProgramFiles%\irsync` and
+checks that setup restarts a second service that ran it.
 CI's x86_64 Windows job sets it; its runner runs as an admin. To run them
 yourself, from an admin prompt:
 
