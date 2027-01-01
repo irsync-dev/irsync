@@ -653,7 +653,8 @@ fn public_id(path: &Path) -> anyhow::Result<iroh::EndpointId> {
 /// What became of the daemon, and how it runs; `log` is where it keeps
 /// its own log outside systemd.
 fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String> {
-    const UNTIL: &str = "the daemon runs in the background until this machine reboots";
+    let until = irsync_engine::platform::daemonize::BACKGROUND_UNTIL;
+    let until = format!("the daemon runs in the background {until}");
     let log = log.display();
     let mut out = Vec::new();
     match d {
@@ -678,16 +679,16 @@ fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String
             "the daemon runs as a launchd agent (org.irsync.daemon); after a reboot it \
              starts when you log in. Its log: {log}"
         )),
-        ServiceOutcome::Skipped => Some(format!("{UNTIL} (--no-service). Its log: {log}")),
+        ServiceOutcome::Skipped => Some(format!("{until} (--no-service). Its log: {log}")),
         ServiceOutcome::Unavailable => Some(format!(
-            "no systemd or launchd user session here: {UNTIL}. Its log: {log}"
+            "no systemd or launchd user session here: {until}. Its log: {log}"
         )),
         ServiceOutcome::Failed(e) => Some(format!(
-            "warning: could not make the daemon a user service: {}; {UNTIL}. Its log: {log}",
+            "warning: could not make the daemon a user service: {}; {until}. Its log: {log}",
             e.replace(['\r', '\n'], " ")
         )),
         ServiceOutcome::Foreign(p) => Some(format!(
-            "{} was not written by irsync; left it alone, and {UNTIL}. Its log: {log}",
+            "{} was not written by irsync; left it alone, and {until}. Its log: {log}",
             p.display()
         )),
         ServiceOutcome::WindowsService(name) => Some(format!(
@@ -696,7 +697,7 @@ fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String
              network, public ones too. Its log: {log}"
         )),
         ServiceOutcome::ForeignService(name) => Some(format!(
-            "the Windows service {name} was not set up by irsync; left it alone, and {UNTIL}. \
+            "the Windows service {name} was not set up by irsync; left it alone, and {until}. \
              Its log: {log}"
         )),
         ServiceOutcome::NotTouched => None,

@@ -112,8 +112,8 @@ pub async fn wait_for_exit_signal(signals: Option<ExitSignals>) {
     }
 }
 
-/// Returns when the daemon is told to stop: Ctrl-C, Ctrl-Break, or its
-/// console closing. Where Ctrl-Break or the close cannot be listened for,
+/// Returns when the daemon is told to stop: Ctrl-C, Ctrl-Break, its
+/// console closing, or its stop event ([`super::daemonize::send_stop`]). Where Ctrl-Break or the close cannot be listened for,
 /// the others alone; at once when Ctrl-C cannot be listened for, as on
 /// Unix. The listeners are set up by this call, before the future is first
 /// polled, so an event that arrives right after it is not lost. Called
@@ -125,16 +125,21 @@ pub async fn wait_for_exit_signal(signals: Option<ExitSignals>) {
 pub fn stop_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
     use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
     let service = super::service::stop_requested();
-    let console = service
-        .is_none()
-        .then(|| (ctrl_c(), ctrl_break().ok(), ctrl_close().ok()));
+    let console = service.is_none().then(|| {
+        (
+            ctrl_c(),
+            ctrl_break().ok(),
+            ctrl_close().ok(),
+            super::daemonize::stop_requests(),
+        )
+    });
     async move {
         if let Some(mut stop) = service {
             // The sender lives as long as the process.
             let _ = stop.wait_for(|stop| *stop).await;
             return;
         }
-        let Some((c, brk, close)) = console else {
+        let Some((c, brk, close, request)) = console else {
             return;
         };
         let Ok(mut c) = c else { return };
@@ -154,10 +159,20 @@ pub fn stop_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
                 None => std::future::pending().await,
             }
         };
+        let request = async {
+            match request {
+                Some(mut r) => {
+                    // The sender lives as long as the process.
+                    let _ = r.wait_for(|stop| *stop).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = c.recv() => {}
             () = brk => {}
             () = close => {}
+            () = request => {}
         }
     }
 }

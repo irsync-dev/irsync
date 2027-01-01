@@ -564,7 +564,8 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   on macOS. `irsync pair` runs it on a server it sets up (see
   [Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
   With no service manager, or with `--no-service`, it starts the daemon in
-  the background, until the machine reboots. On a CPU without AES
+  the background, until the machine reboots (on Windows, until you sign
+  out). On a CPU without AES
   instructions it also sets [`ciphers = "chacha20"`](configuration.md#ciphers)
   in the config file, unless `ciphers` is there already.
 - **As the web admin panel's host** (`--panel=yes`, never asked) it
