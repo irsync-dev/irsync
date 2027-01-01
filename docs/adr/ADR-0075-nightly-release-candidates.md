@@ -128,7 +128,8 @@ own, and release by promoting a green one.
 
 ### 1. The candidate branch
 
-`nightly.yml` gets a job that replaces today's `prerelease` job. It:
+A workflow of its own, `candidate.yml`, replaces the `prerelease` job of
+`nightly.yml`, so one can be started by hand without the fuzzing. Every night it:
 
 1. works out the version (decision 2);
 2. stops, with a note, when `main` and the version are the same as in the

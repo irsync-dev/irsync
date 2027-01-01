@@ -62,9 +62,9 @@ permissions:
 
 env:
   # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
-  # and each job uploads the files. Not on a release-* branch: nothing we do
-  # not need runs beside a build we ship.
-  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+  # and each job uploads the files. Not on a release-* or candidate-* branch:
+  # nothing we do not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && '1' || '' }}
 
 jobs:
   # The offline book, built on Linux (ADR-0051): the VM has no mdbook or d2.

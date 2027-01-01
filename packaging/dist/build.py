@@ -14,7 +14,7 @@ doc/book/, the man pages inside it (ADR-0051): the one in IRSYNC_BOOK_DIR,
 as tools/build-book.sh left it, when that is set (the release builds it once,
 on Linux), else one built here. Windows, which has no man, gets the man
 pages with its own text (#546).
-On a release-* branch the Mac binaries are signed and notarized
+On a release-* or candidate-* branch the Mac binaries are signed and notarized
 (macos_signing.py, ADR-0048).
 With IRSYNC_CROSS_BUILD=1 (tools/ci.sh freebsd-cross) it builds for another
 system and cannot run the binaries: it checks their ELF headers and the
@@ -196,7 +196,7 @@ def build(target):
                 if dll in data:
                     raise Fail(f"{b}{exe} needs {dll.decode()}: the C runtime is not built in")
 
-    # The Mac builds of a release-* branch are signed and notarized
+    # The Mac builds of a release-* or candidate-* branch are signed and notarized
     # (ADR-0048, macos_signing.py); elsewhere this only says it skipped.
     if target.endswith("-apple-darwin"):
         try:

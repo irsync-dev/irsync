@@ -11,10 +11,8 @@
 # The numbers are on the run's page, in its coverage artifact and on
 # Codecov. See "Coverage" in the same chapter.
 #
-# And starts a prerelease run (prerelease.yml: Tier 1 and 2 with the
-# release files, ADR-0043) for main. Not for the release-X.Y branches: they
-# change only when a release is made, and its prerelease run is started by
-# hand (ADR-0075). advisories.yml checks their dependencies every day.
+# The release candidate that is built every night is candidate.yml's work
+# (ADR-0075).
 
 name: Nightly
 
@@ -28,27 +26,11 @@ permissions:
 
 env:
   # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
-  # and each job uploads the files. Not on a release-* branch: nothing we do
-  # not need runs beside a build we ship.
-  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+  # and each job uploads the files. Not on a release-* or candidate-* branch:
+  # nothing we do not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && '1' || '' }}
 
 jobs:
-  prerelease:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # actions: write starts the runs; a run started with this token is
-    # started all the same (workflow_dispatch is the exception to the rule
-    # that the token's events start nothing).
-    permissions:
-      contents: read
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Start a prerelease run for main
-        run: gh workflow run prerelease.yml --ref main
-
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 90

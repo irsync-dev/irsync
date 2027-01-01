@@ -1,4 +1,5 @@
 """Tests for the scripts in .github/scripts, with a fake gh (fake_gh.py)."""
+import datetime
 import json
 import os
 import re
@@ -17,6 +18,7 @@ RELEASE_YML = os.path.join(SCRIPTS, "release-yml.sh")
 DISTRIBUTE = os.path.join(SCRIPTS, "distribute-check.sh")
 CRATES = os.path.join(SCRIPTS, "crates-to-publish.sh")
 BUMP = os.path.join(SCRIPTS, "bump-version.sh")
+CANDIDATES = os.path.join(SCRIPTS, "candidates.sh")
 NEXT_VERSION = os.path.join(SCRIPTS, "next-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
@@ -1140,6 +1142,139 @@ class BumpBranchTests(unittest.TestCase):
             r = self.bump_branch(version, main_version)
             self.assertNotEqual(r.returncode, 0, (version, main_version))
             self.assertEqual(r.stdout, "", (version, main_version))
+
+
+class CandidatesTests(FakeGh):
+    """candidates.sh: the list, which is ready, which are old, and how a run
+    is judged (ADR-0075)."""
+    MAIN = "a" * 40
+    MAC = {"name": "test / aarch64-apple-darwin / aarch64-apple-darwin", "conclusion": "cancelled",
+           "runner_name": "", "steps": []}
+    SUMMARY = {"name": "test / CI result", "conclusion": "failure", "runner_name": "GitHub Actions 1",
+               "steps": [{"name": "x"}]}
+    TEST = {"name": "test / x86_64-pc-windows-msvc", "conclusion": "failure",
+            "runner_name": "GitHub Actions 2", "steps": [{"name": "x"}]}
+    GOOD = {"name": "test / deny", "conclusion": "success", "runner_name": "GitHub Actions 3",
+            "steps": [{"name": "x"}]}
+
+    @staticmethod
+    def name(days, n=1):
+        d = datetime.datetime.now(datetime.UTC).date() - datetime.timedelta(days=days)
+        return f"candidate-1.3-{d:%Y%m%d}" + (f"-{n}" if n > 1 else "")
+
+    def candidates(self, *made):
+        """made: (branch, version, main's commit, state or None)."""
+        # Not a candidate, by its name.
+        refs, commits, statuses = {"candidate-notes": "f" * 40}, {}, {}
+        for i, (branch, version, main, state) in enumerate(made):
+            sha = f"{i + 1:040x}"
+            refs[branch] = sha
+            commits[sha] = {"commit": {"message": f"Release v{version}"}, "parents": [{"sha": main}]}
+            statuses[sha] = [{"context": "other", "state": "failure"}]
+            if state:
+                statuses[sha].append({"context": "candidate", "state": state, "description": "why",
+                                      "target_url": "https://example.com/1"})
+        self.set_state(releases={}, tags=[], refs=refs, commits=commits, statuses=statuses,
+                       branches=list(refs))
+
+    def test_list(self):
+        self.candidates((self.name(2), "1.3.0-beta.1", self.MAIN, "failure"),
+                        (self.name(0), "1.3.0-beta.1", self.MAIN, "success"),
+                        (self.name(0, 10), "1.3.0-beta.1", self.MAIN, None),
+                        (self.name(0, 2), "1.3.0-beta.1", self.MAIN, "error"))
+        r = self.run_script(CANDIDATES)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = [line.split() for line in r.stdout.splitlines()[1:]]
+        self.assertEqual([row[0] for row in rows],
+                         [self.name(0, 10), self.name(0, 2), self.name(0), self.name(2)])
+        self.assertEqual(rows[0][3:], ["today", "running"])
+        self.assertEqual(rows[1][3:], ["today", "incomplete:", "why", "https://example.com/1"])
+        self.assertEqual(rows[2][3], "today")
+        self.assertEqual(rows[3][3:6], ["2", "days", "failed:"])
+
+    def test_no_candidates(self):
+        self.candidates()
+        self.assertIn("no release candidates", self.run_script(CANDIDATES).stdout)
+
+    def test_built(self):
+        yesterday, today = self.name(1), self.name(0)
+        for made, want in [
+                ([], ""),
+                ([(yesterday, "1.3.0-beta.1", self.MAIN, "success")], yesterday),
+                # Tonight's failed: yesterday's is still the newest ready one.
+                ([(yesterday, "1.3.0-beta.1", self.MAIN, "success"),
+                  (today, "1.3.0-beta.1", self.MAIN, "failure")], yesterday),
+                ([(today, "1.3.0-beta.1", self.MAIN, "failure")], ""),
+                ([(today, "1.3.0-beta.1", self.MAIN, None)], ""),
+                ([(today, "1.3.0-beta.2", self.MAIN, "success")], ""),
+                ([(today, "1.3.0-beta.1", "b" * 40, "success")], "")]:
+            with self.subTest(made=made):
+                self.candidates(*made)
+                r = self.run_script(CANDIDATES, "built", "1.3.0-beta.1", self.MAIN)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, want), r.stderr)
+
+    def test_old(self):
+        self.candidates(*((self.name(d), "1.3.0", self.MAIN, "success") for d in (0, 14, 15, 40)))
+        r = self.run_script(CANDIDATES, "old")
+        self.assertEqual(r.stdout.split(), [self.name(15), self.name(40)])
+
+    def test_a_failed_lookup_stops(self):
+        self.set_state(releases={}, tags=[], api_fails=["git/matching-refs/heads/"])
+        for args in [(), ("old",), ("built", "1.3.0", self.MAIN)]:
+            self.assertEqual(self.run_script(CANDIDATES, *args).returncode, 1, args)
+
+    def judge(self, conclusion, jobs=(), attempt=1, **run):
+        run = {"path": ".github/workflows/prerelease.yml", "head_branch": self.name(0),
+               "head_sha": self.MAIN, "status": "completed", "conclusion": conclusion,
+               "run_attempt": attempt, "html_url": "https://example.com/7", **run}
+        self.set_state(releases={}, tags=[], run_ids={"7": run}, run_jobs={"7": list(jobs)})
+        r = self.run_script(CANDIDATES, "judge", "7")
+        state = self.state()
+        status = state.get("statuses", {}).get(self.MAIN, [None])[0]
+        return r, status, state.get("reruns", [])
+
+    def test_judge_ready(self):
+        r, status, reruns = self.judge("success")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(status, {"context": "candidate", "state": "success",
+                                  "description": "every job passed",
+                                  "target_url": "https://example.com/7"})
+        self.assertEqual(reruns, [])
+
+    def test_judge_no_runner_tries_three_times(self):
+        # Runs 52496209711 and 52274668070 ended like this.
+        for jobs in [[self.GOOD, self.MAC, self.SUMMARY], [self.GOOD, self.MAC]]:
+            for attempt in (1, 2, 3):
+                _, status, reruns = self.judge("failure", jobs, attempt)
+                self.assertEqual((status["state"], reruns), ("pending", ["7"]))
+                self.assertIn(f"no runner for aarch64-apple-darwin, trying again ({attempt} of 3)",
+                              status["description"])
+            _, status, reruns = self.judge("failure", jobs, 4)
+            self.assertEqual((status["state"], reruns), ("error", []))
+
+    def test_judge_failed(self):
+        for jobs, want in [([self.TEST, self.SUMMARY], "x86_64-pc-windows-msvc"),
+                           # A Mac would not help.
+                           ([self.TEST, self.MAC, self.SUMMARY], "x86_64-pc-windows-msvc"),
+                           ([self.SUMMARY], "CI result"),
+                           ([], "the run ended as failure"),
+                           ([dict(self.TEST, name=f"job {i} {'x' * 30}") for i in range(9)], "...")]:
+            with self.subTest(want=want):
+                _, status, reruns = self.judge("failure", jobs)
+                self.assertEqual((status["state"], reruns), ("failure", []))
+                self.assertIn(want, status["description"])
+                self.assertLessEqual(len(status["description"]), 140)
+
+    def test_judge_leaves_a_run_alone_that_goes_again(self):
+        r, status, reruns = self.judge(None, status="in_progress")
+        self.assertEqual((r.returncode, status, reruns), (0, None, []))
+
+    def test_judge_refuses_other_runs(self):
+        for run in [{"path": ".github/workflows/ci.yml"}, {"head_branch": "main"},
+                    {"head_branch": "release-1.3"}, {"head_branch": "candidate-x"}]:
+            with self.subTest(run=run):
+                r, status, reruns = self.judge("failure", [self.MAC], **run)
+                self.assertEqual((r.returncode, status, reruns), (1, None, []))
 
 
 class NextVersionTests(FakeGh):
@@ -2994,7 +3129,7 @@ class ReleaseYmlTests(unittest.TestCase):
     BUILD = "      - name: Build artifacts\n        run: |\n          dist build\n"
     LOCAL = LOCAL_HEAD + RUSTUP + SETUP + MATRIX + BUILD
     # What release-yml.sh adds for the Mac signing (ADR-0048).
-    MAC = ("startsWith(github.ref, 'refs/heads/release-') && "
+    MAC = ("(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && "
            "contains(join(matrix.targets, ','), '-apple-darwin')")
     # The offline book, built once for every build (ADR-0051).
     BOOK_JOB = ("  # The offline book (ADR-0051), built once on Linux for every build:\n"
@@ -3010,19 +3145,19 @@ class ReleaseYmlTests(unittest.TestCase):
     LOCAL_HEAD_WRITTEN = (
         "  # Build them\n  build-local-artifacts:\n    needs:\n      - plan\n      - book\n"
         "    runs-on: ${{ matrix.runner }}\n    timeout-minutes: 60\n"
-        "    # The signing secrets, for a Mac build of a release-* branch only\n"
-        "    # (ADR-0048, release-yml.sh).\n"
+        "    # The signing secrets, for a Mac build of a release-* or candidate-*\n"
+        "    # branch only (ADR-0048, release-yml.sh).\n"
         f"    environment: ${{{{ {MAC} && 'macos-signing' || '' }}}}\n    steps:\n")
     # What the build uses of its machine (#1103), never on a release branch.
     MONITOR_START = (
         "      - name: Start the resource monitor\n"
-        "        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}\n"
+        "        if: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}\n"
         "        continue-on-error: true\n        shell: bash\n        run: |\n"
         '          echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"\n'
         '          tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"\n')
     MONITOR_STOP = (
         "      - name: Stop the resource monitor\n"
-        "        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}\n"
+        "        if: ${{ always() && !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}\n"
         "        continue-on-error: true\n        shell: bash\n"
         '        run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"\n'
         "      - name: Upload the resource measurements\n"
@@ -3035,8 +3170,8 @@ class ReleaseYmlTests(unittest.TestCase):
     BUILD_WRITTEN = (
         BOOK_STEP + MONITOR_START
         + "      - name: Build artifacts\n"
-        "        # ADR-0048: required on a Mac build of a release-* branch, empty\n"
-        "        # elsewhere (packaging/dist/macos_signing.py). The secrets are\n"
+        "        # ADR-0048: required on a Mac build of a release-* or candidate-*\n"
+        "        # branch, empty elsewhere (packaging/dist/macos_signing.py). The secrets are\n"
         "        # empty without the macos-signing environment.\n"
         "        env:\n"
         + BOOK_ENV

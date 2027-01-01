@@ -5,7 +5,8 @@
 # release is made from such a run: the release gate takes the files of a
 # green run of the branch's tip (docs/adr/ADR-0045-release-from-a-prerelease-run.md).
 #
-# Nightly for main (nightly.yml starts it), or by hand on any branch:
+# Nightly for a release candidate made from main (candidate.yml starts it,
+# ADR-0075), or by hand on any branch:
 #
 #   gh workflow run prerelease.yml --ref release-1.2
 #   gh run download <run-id>
@@ -47,7 +48,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: dry-run
-    # The Mac build of a release-* branch signs with the secrets of the
+    # The Mac build of a release-* or candidate-* branch signs with the secrets of the
     # macos-signing environment (ADR-0048). A called workflow's job sees its
     # environment's secrets only when the caller passes them all: without
     # this they arrive empty. None is stored repo-wide.

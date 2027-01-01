@@ -144,9 +144,9 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # The signing secrets, for a Mac build of a release-* branch only
-    # (ADR-0048, release-yml.sh).
-    environment: ${{ startsWith(github.ref, 'refs/heads/release-') && contains(join(matrix.targets, ','), '-apple-darwin') && 'macos-signing' || '' }}
+    # The signing secrets, for a Mac build of a release-* or candidate-*
+    # branch only (ADR-0048, release-yml.sh).
+    environment: ${{ (startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && contains(join(matrix.targets, ','), '-apple-darwin') && 'macos-signing' || '' }}
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -213,20 +213,20 @@ jobs:
           name: book
           path: ${{ runner.temp }}/book
       - name: Start the resource monitor
-        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}
+        if: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}
         continue-on-error: true
         shell: bash
         run: |
           echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"
           tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"
       - name: Build artifacts
-        # ADR-0048: required on a Mac build of a release-* branch, empty
-        # elsewhere (packaging/dist/macos_signing.py). The secrets are
+        # ADR-0048: required on a Mac build of a release-* or candidate-*
+        # branch, empty elsewhere (packaging/dist/macos_signing.py). The secrets are
         # empty without the macos-signing environment.
         env:
           # The book of the job `book`, for this system (ADR-0051).
           IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/${{ runner.os == 'Windows' && 'windows' || 'unix' }}
-          IRSYNC_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release-') && contains(join(matrix.targets, ','), '-apple-darwin') && 'required' || '' }}
+          IRSYNC_MACOS_SIGNING: ${{ (startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && contains(join(matrix.targets, ','), '-apple-darwin') && 'required' || '' }}
           CODESIGN_CERTIFICATE: ${{ secrets.CODESIGN_CERTIFICATE }}
           CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
@@ -238,7 +238,7 @@ jobs:
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
       - name: Stop the resource monitor
-        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}
+        if: ${{ always() && !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}
         continue-on-error: true
         shell: bash
         run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"

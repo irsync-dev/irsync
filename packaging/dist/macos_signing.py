@@ -1,7 +1,7 @@
 """Signs and notarizes the Mac binaries, for build.py (ADR-0048).
 
-Only the Mac builds of a release-* branch do this: release.yml and
-prerelease-extra.yml set IRSYNC_MACOS_SIGNING=required there, and give the
+Only the Mac builds of a release-* or candidate-* branch (ADR-0075) do this:
+release.yml and prerelease-extra.yml set IRSYNC_MACOS_SIGNING=required there, and give the
 build the secrets of the macos-signing environment. Everywhere else
 (main, pull requests, a developer's machine) IRSYNC_MACOS_SIGNING is empty
 and the binaries keep the ad-hoc signature the linker gives them.

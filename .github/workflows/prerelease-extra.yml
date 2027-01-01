@@ -26,9 +26,9 @@ concurrency:
 
 env:
   # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
-  # and each job uploads the files. Not on a release-* branch: nothing we do
-  # not need runs beside a build we ship.
-  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+  # and each job uploads the files. Not on a release-* or candidate-* branch:
+  # nothing we do not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && '1' || '' }}
 
 jobs:
   # The offline book, built once on Linux (ADR-0051); the Mac and arm64
@@ -47,8 +47,9 @@ jobs:
     runs-on: macos-26-intel
     continue-on-error: true
     timeout-minutes: 45
-    # The signing secrets, on a release-* branch only (ADR-0048).
-    environment: ${{ startsWith(github.ref, 'refs/heads/release-') && 'macos-signing' || '' }}
+    # The signing secrets, on a release-* or candidate-* branch only
+    # (ADR-0048, ADR-0075).
+    environment: ${{ (startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && 'macos-signing' || '' }}
     permissions:
       contents: read
     steps:
@@ -93,7 +94,7 @@ jobs:
       # What the build uses of the machine, as tools/ci.sh records it for the
       # other jobs. Not on a release-* branch, whose build has the secrets.
       - name: Start the resource monitor
-        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}
+        if: ${{ !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}
         continue-on-error: true
         run: |
           echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"
@@ -104,7 +105,7 @@ jobs:
         env:
           CARGO_DIST_TARGET: x86_64-apple-darwin
           IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/unix
-          IRSYNC_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release-') && 'required' || '' }}
+          IRSYNC_MACOS_SIGNING: ${{ (startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) && 'required' || '' }}
           CODESIGN_CERTIFICATE: ${{ secrets.CODESIGN_CERTIFICATE }}
           CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
@@ -113,7 +114,7 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: packaging/dist/build.sh
       - name: Stop the resource monitor
-        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}
+        if: ${{ always() && !(startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/heads/candidate-')) }}
         continue-on-error: true
         run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"
       - name: Upload the resource measurements

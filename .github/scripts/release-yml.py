@@ -321,12 +321,14 @@ def pin_dist(lines):
     return lines
 
 
-# On a release-* branch, the Mac build signs and notarizes the binaries
-# (ADR-0048): packaging/dist/build.py does it, with the secrets of the
-# macos-signing environment, which only release-* branches may use. The
+# On a release-* or candidate-* branch, the Mac build signs and notarizes the
+# binaries (ADR-0048, ADR-0075): packaging/dist/build.py does it, with the
+# secrets of the macos-signing environment, which only those may use. The
 # job asks for that environment only then; everywhere else the build has
 # no secrets and keeps the ad-hoc signature.
-MAC_RELEASE = ("startsWith(github.ref, 'refs/heads/release-') && "
+SHIPPED = ("(startsWith(github.ref, 'refs/heads/release-') || "
+           "startsWith(github.ref, 'refs/heads/candidate-'))")
+MAC_RELEASE = (f"{SHIPPED} && "
                "contains(join(matrix.targets, ','), '-apple-darwin')")
 BUILD_STEP = "      - name: Build artifacts"
 SIGNING_SECRETS = ["CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY",
@@ -335,7 +337,7 @@ SIGNING_SECRETS = ["CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD", "COD
 
 def sign_macos(lines):
     """Gives build-local-artifacts the macos-signing environment for a Mac
-    build of a release-* branch, and its build step the signing secrets."""
+    build of a SHIPPED branch, and its build step the signing secrets."""
     start = lines.index("  build-local-artifacts:")
     end = next(i for i in range(start + 1, len(lines)) if JOB_RE.fullmatch(lines[i]))
     job = lines[start:end]
@@ -347,8 +349,8 @@ def sign_macos(lines):
     if not job[step + 1].startswith("        run:"):
         die("the 'Build artifacts' step does not go on with run:; did dist change its template?")
     job[step + 1:step + 1] = [
-        "        # ADR-0048: required on a Mac build of a release-* branch, empty",
-        "        # elsewhere (packaging/dist/macos_signing.py). The secrets are",
+        "        # ADR-0048: required on a Mac build of a release-* or candidate-*",
+        "        # branch, empty elsewhere (packaging/dist/macos_signing.py). The secrets are",
         "        # empty without the macos-signing environment.",
         "        env:",
         f"          IRSYNC_MACOS_SIGNING: ${{{{ {MAC_RELEASE} && 'required' || '' }}}}",
@@ -356,8 +358,8 @@ def sign_macos(lines):
     ]
     i = job.index(timeout) + 1
     job[i:i] = [
-        "    # The signing secrets, for a Mac build of a release-* branch only",
-        "    # (ADR-0048, release-yml.sh).",
+        "    # The signing secrets, for a Mac build of a release-* or candidate-*",
+        "    # branch only (ADR-0048, release-yml.sh).",
         f"    environment: ${{{{ {MAC_RELEASE} && 'macos-signing' || '' }}}}",
     ]
     return lines[:start] + job + lines[end:]
@@ -416,9 +418,9 @@ def add_book(lines):
 
 
 # What each build uses of its machine (tools/ci-monitor.py), as tools/ci.sh
-# records it in the other jobs. Never on a release-* branch: its build has the
+# records it in the other jobs. Never on a SHIPPED branch: its build has the
 # signing secrets, and we ship what it makes. Nothing here can fail a build.
-NOT_A_RELEASE = "!startsWith(github.ref, 'refs/heads/release-')"
+NOT_A_RELEASE = f"!{SHIPPED}"
 MONITOR_START = [
     "      - name: Start the resource monitor",
     f"        if: ${{{{ {NOT_A_RELEASE} }}}}",

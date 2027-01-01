@@ -213,20 +213,12 @@ one line what `main` works towards:
 | `1.3.0-alpha` | the next alpha, counted the same way |
 | `1.3.0` | the stable release |
 
-It is for the release candidates that will be built from `main` every night
-([ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md)). They
-don't run yet, and until they do, releases are made as described above. Two
-commands are there already, to look at a candidate's commit on your own
-computer:
+The [release candidates](#release-candidates) get this version. To see what it
+is now:
 
 ```sh
 GH_REPO=irsync-dev/irsync .github/scripts/next-version.sh       # such as 1.3.0-beta.4
-.github/scripts/bump-version.sh --candidate 1.3.0-beta.4
 ```
-
-The second one makes the commit `Release v1.3.0-beta.4` on a new branch such
-as `candidate-1.3-20261231`, on top of the commit of `main` you are on. It
-pushes nothing.
 
 Change the file in a pull request when `main` starts to work towards
 something else: from the betas to the stable release, and after that to the
@@ -240,6 +232,46 @@ out". No candidate is made while such a line is left. To list them:
 
 It also lists the places that name the version to install. Leave those:
 the candidate's commit sets them.
+
+### Release candidates
+
+Every night [`candidate.yml`](../../../.github/workflows/candidate.yml) makes a
+release candidate from `main`
+([ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md)): a
+branch such as `candidate-1.3-20261231`, with one commit on top of `main` that
+sets [the next version](#the-next-release). A prerelease run then tests it in
+full and builds every release file, with the Mac ones signed and notarized. So
+each morning shows whether a release can be made from `main`. List the
+candidates with:
+
+```sh
+.github/scripts/candidates.sh
+```
+
+| Result | What it means |
+|---|---|
+| `ready` | every job passed |
+| `failed` | a job failed; the list names it and links to the run |
+| `incomplete` | GitHub never had a runner for a job, mostly a Mac. Nothing else is wrong |
+| `running` | no result yet, or the jobs without a runner are being tried again |
+
+[`candidate-result.yml`](../../../.github/workflows/candidate-result.yml)
+writes the result when the run ends. It starts jobs that never got a runner
+again, up to three times, before it calls the candidate incomplete.
+
+To make one now, such as after a fix:
+
+```sh
+gh workflow run candidate.yml --ref main
+```
+
+There is no new candidate when the newest ready one was made from the same
+commit of `main` with the same version. Candidate branches never change and are
+deleted after 14 days.
+
+A candidate can't be released yet. Until that is built, releases are made as
+described above. To look at a candidate's commit on your own computer, without
+pushing it: `.github/scripts/bump-version.sh --candidate 1.3.0-beta.4`.
 
 ### Main between releases
 
@@ -1244,8 +1276,8 @@ git ls-remote --heads origin 'release-*'
 
 and delete each one with `git push origin --delete <name>`.
 
-**Mac signing.** The Mac builds of a prerelease run on a `release-X.Y`
-branch sign `irsync` and `fileset` with a Developer ID certificate and
+**Mac signing.** The Mac builds of a prerelease run on a `release-X.Y` or
+`candidate-*` branch sign `irsync` and `fileset` with a Developer ID certificate and
 have Apple notarize them
 ([ADR-0048](../../../docs/adr/ADR-0048-sign-and-notarize-macos-builds.md)).
 The certificate, the App Store Connect API key and the six secrets they
@@ -1266,8 +1298,8 @@ The team ID also goes in
 [`packaging/signing/apple-team-id`](../../../packaging/signing/apple-team-id).
 The release gate and `release-extra.yml` refuse a Mac tarball unless both
 binaries are signed for that team, with the hardened runtime and a secure
-timestamp (`.github/scripts/macos-signature.sh`). A prerelease run of a
-release branch without the secrets fails at the Mac build, saying which
+timestamp (`.github/scripts/macos-signature.sh`). A prerelease run of
+such a branch without the secrets fails at the Mac build, saying which
 are missing. Runs on `main` and pull requests don't sign. The certificate
 lasts five years; renew it as the setup guide says, before it runs out.
 
@@ -1293,8 +1325,8 @@ key, so the private half never passes through that tool.
 **Candidate App.** The release candidates of
 [ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md) are
 built on branches named `candidate-*`, and their Mac builds are signed. So
-only a GitHub App of our own may make such a branch. Nothing uses it yet:
-the nightly job that will is still to come.
+only a GitHub App of our own may make such a branch:
+[`candidate.yml`](../../../.github/workflows/candidate.yml) uses it.
 
 1. As an owner of `irsync-dev`, open
    [New GitHub App](https://github.com/organizations/irsync-dev/settings/apps/new)

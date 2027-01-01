@@ -39,7 +39,12 @@ State lives in the JSON file named by FAKE_GH_STATE:
     actions/workflows/NAME/runs?...&head_sha=SHA lists: those of NAME (path,
     default ci.yml) with head_sha SHA, and, when the query has them, on
     branch=B (head_branch, default B) and with status=S (conclusion))
-  refs: {branch: sha} (git/ref/heads/BRANCH; also written when a ref is made)
+  refs: {branch: sha} (git/ref/heads/BRANCH; also written when a ref is made;
+    matching-refs/heads gives them when --jq asks for .object.sha)
+  commits: {sha: {...}} (commits/SHA)
+  statuses: {sha: [{"context", "state", "description", "target_url"}, ...]}
+    (commits/SHA/status; a POST to statuses/SHA replaces the context's one)
+  reruns: ["ID", ...] (the runs whose failed jobs were started again)
   calls: [argv, ...] (appended by every call)
 Only the calls the scripts make are understood; anything else fails.
 """
@@ -188,7 +193,7 @@ elif args[0] == "api":
     elif endpoint.startswith(heads_prefix):
         for b in state.get("branches", []):
             if b.startswith(endpoint[len(heads_prefix):]):
-                print(b)
+                print(f"{b} {state['refs'][b]}" if ".object.sha" in (opt("--jq") or "") else b)
     elif endpoint.startswith(f"repos/{repo}/compare/"):
         if (opt("--jq") or "").startswith(".files"):
             for name in state.get("compare_files", []):
@@ -230,6 +235,18 @@ elif args[0] == "api":
                                           immutable=not state.get("not_immutable"))
             state["releases"][tag]["assets"].update(state.get("swap_on_publish", {}))
             state["tags"].append(tag)
+    elif endpoint.startswith(f"repos/{repo}/commits/") and "/status?" in endpoint:
+        print(json.dumps({"statuses": state.get("statuses", {}).get(endpoint.split("/")[-2], [])}))
+    elif endpoint.startswith(f"repos/{repo}/statuses/") and opt("-X") == "POST":
+        new = fields()
+        have = state.setdefault("statuses", {}).setdefault(endpoint.rsplit("/", 1)[1], [])
+        have[:] = [s for s in have if s["context"] != new["context"]] + [new]
+        print("{}")
+    elif endpoint.endswith("/rerun-failed-jobs") and opt("-X") == "POST":
+        state.setdefault("reruns", []).append(endpoint.split("/")[-2])
+        print("{}")
+    elif endpoint.startswith(f"repos/{repo}/commits/") and endpoint.count("/") == 4:
+        print(json.dumps(state["commits"][endpoint.rsplit("/", 1)[1]]))
     elif endpoint.startswith(f"repos/{repo}/commits/") and endpoint.endswith("/pulls"):
         sha = endpoint.split("/")[-2]
         print(json.dumps([{"head": {"sha": h}, "number": state.get("pull_number", 1)}
