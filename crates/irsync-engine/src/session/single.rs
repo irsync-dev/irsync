@@ -210,7 +210,10 @@ pub async fn probe(
     let hello = super::hello(hello::Request::Probe(Probe {
         path: path.to_vec(),
     }));
-    let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| TransportError(format!("opening control stream: {e}")))?;
     let tap = ConnTap::of(conn).stream(TapStream::Control, u64::from(send.id()));
     write_msg_tapped(&mut send, &hello, &tap)
         .await

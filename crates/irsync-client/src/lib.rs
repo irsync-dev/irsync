@@ -28,6 +28,7 @@ use irsync_engine::index::Index;
 use irsync_engine::location::Location;
 use irsync_engine::net::udp_watch::UdpWatch;
 use irsync_engine::options::{Direction, SyncOptions};
+use irsync_engine::session::engine::TransportError;
 use irsync_engine::session::reconnect::{
     ask_with_retries, probe_path, run_with_reconnect, ConnState, NeverReached, ReconnectOpts,
 };
@@ -514,8 +515,10 @@ pub async fn pair_with_code(
 /// will (its lookups, or the addresses `opts` gives) and asks its daemon
 /// for the exports this client may use, which also proves the grant works.
 /// A daemon that cannot be found yet is tried again until `limit` has
-/// passed; then the error carries [`NeverReached`]. A daemon that answers
-/// and refuses fails at once.
+/// passed; then the error carries [`NeverReached`]. So is one that drops
+/// the connection before it answers, as a daemon does while a reload
+/// replaces its endpoint (#1379). A daemon that answers and refuses fails
+/// at once.
 pub async fn check_paired(
     host: &str,
     opts: &SyncOptions,
@@ -548,16 +551,20 @@ async fn check_over(c: &Connected, remote: &str, limit: std::time::Duration) -> 
         );
         match ask_with_retries(&c.endpoint, c.target.clone(), remote, opts, ask).await {
             Ok(_) => return Ok(()),
-            Err(e)
-                if e.downcast_ref::<NeverReached>().is_some()
-                    && Instant::now() + PAIR_CHECK_RETRY < deadline =>
-            {
-                tracing::info!(error = %format!("{e:#}"), "pair check: not found yet; retrying");
+            Err(e) if no_answer_yet(&e) && Instant::now() + PAIR_CHECK_RETRY < deadline => {
+                tracing::info!(error = %format!("{e:#}"), "pair check: no answer yet; retrying");
                 tokio::time::sleep(PAIR_CHECK_RETRY).await;
             }
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Whether a failed try of [`check_over`] says nothing about the grant:
+/// the daemon was not found, or the connection was lost before its answer.
+fn no_answer_yet(e: &anyhow::Error) -> bool {
+    e.chain()
+        .any(|c| c.is::<NeverReached>() || c.is::<TransportError>())
 }
 
 async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<ExportEntry>> {
@@ -577,6 +584,19 @@ async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pair check tries again after a lost connection or a daemon it
+    /// did not find, and stops at the daemon's own answer.
+    #[test]
+    fn the_pair_check_retries_only_what_is_no_answer() {
+        let lost = anyhow::Error::new(TransportError("opening control stream: closed".into()))
+            .context("gave up after 1 attempt");
+        assert!(no_answer_yet(&lost));
+        assert!(no_answer_yet(&lost.context(NeverReached)));
+        assert!(!no_answer_yet(&anyhow::anyhow!(
+            "the daemon rejected this client's key"
+        )));
+    }
 
     #[test]
     fn a_first_relay_path_does_not_claim_the_sync_runs_there() {
