@@ -37,6 +37,9 @@ message SessionPlan {
   // Receiver, once complete: of `skipped`, the files an earlier connection
   // of this session placed. The metrics count those as transferred.
   uint64 skipped_before = 10;
+  // Receiver, once complete: what the sender could not list, and why. A
+  // resumed session gets no listing, and names these.
+  repeated irsync.v1.PathError peer_gaps = 11;
 }
 message SessionProgress {
   repeated uint64 done_file_ids = 1; // files acknowledged DONE

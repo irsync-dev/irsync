@@ -184,8 +184,8 @@ pub(super) enum Ev<M> {
     /// The peer started its listing (sent once, at its first listing frame).
     PeerListing,
     /// The peer's listing ended (its last listing frame), with the paths its
-    /// walk could not list and why (its gaps below the root, the first
-    /// [`MAX_DONE_ERRORS`]).
+    /// walk could not list and why (the first [`MAX_DONE_ERRORS`] gaps; one
+    /// at the root may name its directory in the reason alone).
     PeerListingEnd(ListingEnd, Vec<(RelPath, String)>),
     /// The peer finished its control stream.
     PeerEof,
@@ -1308,7 +1308,7 @@ impl Persister {
         dirs: Vec<FileEntry>,
         errors: Vec<PathError>,
         (skipped, skipped_before): (u64, u64),
-        peer_listing_incomplete: bool,
+        (peer_listing_incomplete, peer_gaps): (bool, Vec<PathError>),
         listed: &crate::scan::ListStats,
         created: u64,
     ) {
@@ -1319,6 +1319,7 @@ impl Persister {
         p.skipped = skipped;
         p.skipped_before = skipped_before;
         p.peer_listing_incomplete = peer_listing_incomplete;
+        p.peer_gaps = peer_gaps;
         p.listed = Some(listed.to_wire());
         p.created = created;
         self.dirty = true;

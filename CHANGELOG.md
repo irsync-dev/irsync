@@ -33,6 +33,10 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- A pull that says "the sender's listing is incomplete" now also names the
+  folder that could not be listed. Before, the folder was missing when a
+  file went away while the server listed it, and when the connection
+  dropped and the sync went on over a new one. [#1417]
 - `irsync pair`, `irsync list` and a pull no longer fail when the daemon
   drops the connection just as they ask their first question, as it does
   while it reloads its settings. They connect again instead. `irsync pair`

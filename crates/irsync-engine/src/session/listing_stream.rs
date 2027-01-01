@@ -277,7 +277,7 @@ async fn read_listing<M: InMsg, R: tokio::io::AsyncRead + Unpin>(
     let mut last: Option<RelPath> = None;
     // Entries received, against `ListingEnd.count`.
     let mut entries = 0u64;
-    // The gaps below the root, for the receiver to name in its errors.
+    // The gaps, for the receiver to name in its errors.
     let mut gaps: Vec<(RelPath, String)> = Vec::new();
     // Why the listing stopped short, if it did.
     let failure = loop {
@@ -377,10 +377,16 @@ async fn read_listing<M: InMsg, R: tokio::io::AsyncRead + Unpin>(
                         break Some(out_of_order(&path, l));
                     }
                     last = Some(path.clone());
-                    // A directory may have two gaps under its path.
-                    if gaps.len() < MAX_DONE_ERRORS && gaps.last().is_none_or(|(p, _)| *p != path) {
-                        gaps.push((path.clone(), e.message.clone()));
-                    }
+                }
+                // A directory may have two gaps under its path: the first
+                // names it. Those at the root are about different
+                // directories, which only their messages name.
+                let known = || {
+                    let mut below = gaps.iter().rev().filter(|(p, _)| !p.as_bytes().is_empty());
+                    !path.as_bytes().is_empty() && below.next().is_some_and(|(p, _)| *p == path)
+                };
+                if gaps.len() < MAX_DONE_ERRORS && !known() {
+                    gaps.push((path.clone(), e.message.clone()));
                 }
                 if let Some(tx) = &planner {
                     let _ = tx.send(Listed::Gap(path)).await;
@@ -455,5 +461,67 @@ mod tests {
             }
             reader.abort();
         }
+    }
+
+    /// A gap at the root names the folder in its message alone
+    /// (`scan::run_walk`), so the receiver must get it like any other, or
+    /// its user is not told which folder was not listed (#1417).
+    #[tokio::test]
+    async fn gaps_at_the_root_reach_the_receiver() {
+        let gap = |path: &str, message: &str| {
+            Frame::Error(irsync_proto::v1::PathError {
+                path: path.as_bytes().to_vec(),
+                message: message.into(),
+            })
+        };
+        let mut bytes = Vec::new();
+        for frame in [
+            gap("a", "not stat'ed"),
+            gap("", "b: an entry was gone before it could be read"),
+            // The same directory again: named once.
+            gap("a", "not read"),
+            gap("", "c: an entry was gone before it could be read"),
+            Frame::End(irsync_proto::v1::ListingEnd {
+                incomplete: true,
+                ..Default::default()
+            }),
+        ] {
+            let frame = ListingFrame { frame: Some(frame) };
+            write_msg_tapped(&mut bytes, &frame, &StreamTap::off())
+                .await
+                .unwrap();
+        }
+        let (tx, mut rx) =
+            PeerTx::<irsync_proto::v1::sender_frame::Msg>::channel(&SideHooks::default());
+        read_listing(
+            &bytes[..],
+            ListingSink::Drain,
+            None,
+            tx,
+            Arc::default(),
+            SideHooks::default(),
+            crate::session::EventBus::default(),
+            Arc::default(),
+            Arc::default(),
+            StreamTap::off(),
+        )
+        .await;
+        assert!(matches!(rx.recv().await, Some(Ev::PeerListing)));
+        let Some(Ev::PeerListingEnd(end, gaps)) = rx.recv().await else {
+            panic!("no end of the listing");
+        };
+        assert!(end.incomplete);
+        let gaps: Vec<(&[u8], &str)> = gaps
+            .iter()
+            .map(|(p, why)| (p.as_bytes(), why.as_str()))
+            .collect();
+        assert_eq!(
+            gaps,
+            [
+                (&b"a"[..], "not stat'ed"),
+                (b"", "b: an entry was gone before it could be read"),
+                (b"", "c: an entry was gone before it could be read"),
+            ]
+        );
     }
 }

@@ -636,6 +636,58 @@ async fn incomplete_plan_resumes_with_fresh_listing() {
     .await;
 }
 
+/// A folder the sender could not list is still named when the connection
+/// drops after planning: the resumed session has no listing of its own to
+/// learn it from (#1417).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resumed_pull_names_the_folder_the_sender_could_not_list() {
+    use irsync_engine::platform::testutil::set_mode;
+    if irsync_engine::platform::is_root() {
+        eprintln!("skipping: root can read a mode-000 directory");
+        return;
+    }
+    within60(async {
+        let opts = archive_opts();
+        let flow = Flow::Pull;
+        let h = Harness::new().await;
+        twenty_files(h.src(flow));
+        let locked = h.src(flow).join("locked");
+        fs::create_dir(&locked).unwrap();
+        set_mode(&locked, 0o000).unwrap();
+        h.daemon.sender_parallel(4);
+        h.daemon.fault.drop_after_files(5);
+        let (first, _) = h
+            .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
+            .await;
+        assert!(first.is_err());
+        let id = h.daemon.session_ids()[0];
+        {
+            let ix =
+                irsync_engine::index::Index::open(h.client_state.path(), h.local.path()).unwrap();
+            let row = ix.load_session_by_id(&id).unwrap().expect("stored session");
+            let rec = irsync_engine::session::SessionRecord::from_row(&row).unwrap();
+            assert!(rec.plan.plan_complete);
+        }
+
+        let (out, _) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
+        set_mode(&locked, 0o755).unwrap();
+        // The copy has the mode too, and with it the temporary folder could
+        // not be removed.
+        set_mode(&h.dst(flow).join("locked"), 0o755).unwrap();
+        let out = out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(out.resumed);
+        let named = out
+            .errors
+            .iter()
+            .filter(|(p, _)| p.as_bytes() == b"locked")
+            .count();
+        assert_eq!(named, 1, "{:?}", out.errors);
+        assert_eq!(out.exit_code(), 23);
+    })
+    .await;
+}
+
 /// A session whose plan was not saved complete before the drop plans
 /// again on the next connection. What the first connection created is at
 /// the destination by then, but still counts as created: `--stats` shows
