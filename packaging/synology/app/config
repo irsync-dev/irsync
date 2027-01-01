@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "org.irsync.panel": {
+      "type": "url",
+      "title": "irsync",
+      "desc": "The irsync web admin panel",
+      "icon": "images/irsync-{0}.png",
+      "protocol": "https",
+      "port": "8443",
+      "url": "/",
+      "allUsers": false,
+      "grantPrivilege": "all",
+      "advanceGrantPrivilege": true
+    }
+  }
+}

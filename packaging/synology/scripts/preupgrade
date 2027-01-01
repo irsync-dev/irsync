@@ -1,0 +1,10 @@
+#!/bin/sh
+# DSM 6 only, as root: an upgrade replaces the package's folder, so keep the
+# data folder (keys, config, state) in DSM's upgrade folder until postupgrade.
+# A failed copy stops the upgrade rather than lose the keys.
+[ -n "$SYNOPKG_PKGVAR" ] && exit 0
+VAR=$SYNOPKG_PKGDEST/var
+[ -d "$VAR" ] || exit 0
+mkdir -p "$SYNOPKG_TEMP_UPGRADE_FOLDER/var" || exit 1
+cp -a "$VAR/." "$SYNOPKG_TEMP_UPGRADE_FOLDER/var/" || exit 1
+exit 0

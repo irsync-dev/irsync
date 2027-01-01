@@ -189,7 +189,8 @@ the icons, the panel's port) live once, under `packaging/synology/`. Only
   them, `maintainer`, `description`, and the panel's address for DSM's
   menu (point 5).
 - **`package.tgz`:** `bin/irsync` and `bin/fileset` from the archive,
-  `LICENSE`, and the offline book.
+  `LICENSE`, and the panel's menu entry and port (`app/`). Not the
+  offline book: DSM has no way to open it, and the book is online.
 - **`conf/privilege`:** `run-as: package`, the user `irsync`. DSM 6 honours the same (see the context); its
   `conf/privilege` adds `ctrl-script` entries that run the install,
   upgrade and uninstall scripts as root, which the data folder needs
@@ -209,8 +210,9 @@ DSM 7. On DSM 6, where an upgrade replaces the package's folder, the data lives 
 `/volume1/@appstore/irsync/var` (`$SYNOPKG_PKGDEST/var`): `postinst`
 hands it to the package user and links `/var/packages/irsync/var` to it,
 and `preupgrade` and `postupgrade` carry it across the upgrade, as the
-probe did (see the context). Uninstalling keeps the keys unless
-the user ticks the box to remove the data.
+probe did (see the context). On DSM 7, uninstalling keeps the keys unless
+the user ticks the box to remove the data. On DSM 6 the data goes with the
+package's folder; the book says so.
 
 ### 4. Shared folders
 
@@ -228,15 +230,19 @@ is not clear enough, a small change to irsync's messages is in scope.
 
 It listens on 8443, as everywhere. On first start, `irsync serve --setup`
 prints the address, the one-time code and the certificate's fingerprint, and
-they land in the package's log, which Package Center shows. The package adds
+they land in the package's log, `/var/packages/irsync/var/irsync.log` on
+both DSM versions, which `start-stop-status log` names for DSM 6's Package
+Center. The script keeps one older log once it passes 5 MB. The package adds
 a link to the panel in DSM's main menu, and on DSM 7 declares the port so
 DSM's firewall offers to open it. (How: the builder's call.)
 
 ### 6. Versions
 
-The package's version is the release's version with a build number, such as
-`0.1.0-1`; the builder picks the form DSM orders correctly, betas before
-their stable release. Stable and beta releases are built; `packages.yml`
+The package's version is the release's version with a build number, which
+DSM compares as a number: beta N of X.Y.Z is `X.Y.Z-N`, and the release
+itself `X.Y.Z-1000`, so betas come before their release. The package's
+description names the release version as released, such as
+`0.1.0-beta.12`. The `.spk` file names keep the release version. Stable and beta releases are built; `packages.yml`
 skips the step for an alpha.
 
 ### 7. The package source
@@ -273,10 +279,8 @@ and dnf.
 
 ### Calls left to the builder
 
-- The exact `os_min_ver` values, the `arch` names DSM 6 needs, and the
-  version form.
-- The menu link and port declaration of the panel.
-- Whether the offline book goes in the package.
+- The menu link and port declaration of the panel: `app/config` and
+  `app/irsync.sc` in `packaging/synology/`, checked by the hand test.
 
 ## Consequences
 
