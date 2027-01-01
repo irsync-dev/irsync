@@ -30,8 +30,10 @@ apps. #360 collects the work for NAS systems; this record covers Synology.
 
 What irsync has today:
 
-- The Linux release archives are static musl builds, so they run on any
-  Linux kernel, DSM's included, without its libraries.
+- The Linux release archives are static musl builds, so they run on DSM
+  without its libraries. Up to beta.12 they abort on kernels older than
+  3.17, which some DSM 6.2 models still run (3.10 on a DS1511+):
+  [#1420](https://github.com/irsync-dev/irsync/issues/1420).
 - `irsync serve` (`crates/irsync-cli/src/program/serve.rs`) runs the daemon
   and the panel as two child processes, restarts either when it stops, and
   stops both on `SIGTERM`. With `--setup` it first sets up both roles,
@@ -89,6 +91,27 @@ What we learned about Synology packages (checked 2026-12-29):
 - A listing in SynoCommunity's catalog.
 - Choosing shared folders in the install wizard.
 - Other NAS systems (#360).
+
+What a throwaway probe package showed on the maintainer's NAS (2027-01-01,
+a DS1511+ on DSM 6.2.4-25556 with kernel 3.10.105, and DSM 7.4):
+
+- DSM 6.2 honours `conf/privilege` with `run-as: package`: it creates the
+  package user, and `start-stop-status` runs as that user. `ctrl-script`
+  entries with `run-as: root` run the install, upgrade and uninstall
+  scripts as root.
+- DSM 6 has no `SYNOPKG_PKGVAR`. A `var` folder in the package's folder
+  (`/volume1/@appstore/NAME/var`), backed up in `preupgrade` to
+  `SYNOPKG_TEMP_UPGRADE_FOLDER` and restored in `postupgrade`, kept the
+  keys, config and state across two upgrades. `postinst` links
+  `/var/packages/NAME/var` to it, so both DSM versions have the data at the
+  same path.
+- Shares the user granted to the package user in DSM became readable to it
+  after a restart of the package.
+- On DSM 7.4, install and upgrade worked with `SYNOPKG_PKGVAR`.
+- With the fix for #1420, aws-lc reads `/dev/urandom` on kernel 3.10 and
+  first waits until the kernel reports 256 bits of entropy: about 2 seconds
+  for the daemon and 5 for the panel at each start, with a line in the log
+  every quarter second.
 
 ## Options considered
 
@@ -167,10 +190,10 @@ the icons, the panel's port) live once, under `packaging/synology/`. Only
   menu (point 5).
 - **`package.tgz`:** `bin/irsync` and `bin/fileset` from the archive,
   `LICENSE`, and the offline book.
-- **`conf/privilege`:** `run-as: package`, the user `irsync`. DSM 6 also
-  knows `conf/privilege` and `run-as: package`; the builder confirms that on
-  DSM 6.2. If DSM 6 can only run the package as root, its start script drops
-  to the package user before it runs irsync, and never runs irsync as root.
+- **`conf/privilege`:** `run-as: package`, the user `irsync`. DSM 6 honours the same (see the context); its
+  `conf/privilege` adds `ctrl-script` entries that run the install,
+  upgrade and uninstall scripts as root, which the data folder needs
+  (point 3). `start-stop-status` runs as the package user on both.
 - **`scripts/start-stop-status`:** `start` runs `irsync serve --setup -vv` in
   the background, with `XDG_CONFIG_HOME` and `XDG_STATE_HOME` pointing into
   the package's own data folder; `stop` sends `SIGTERM` and waits; `status`
@@ -182,9 +205,11 @@ the icons, the panel's port) live once, under `packaging/synology/`. Only
 
 In the package's data folder, which DSM keeps across upgrades and removes
 only when the user asks: `/var/packages/irsync/var` (`SYNOPKG_PKGVAR`) on
-DSM 7. On DSM 6, where an upgrade replaces the package's folder, the builder
-picks a folder that survives it, or keeps the data across the upgrade in the
-`preupgrade` and `postupgrade` scripts. Uninstalling keeps the keys unless
+DSM 7. On DSM 6, where an upgrade replaces the package's folder, the data lives in
+`/volume1/@appstore/irsync/var` (`$SYNOPKG_PKGDEST/var`): `postinst`
+hands it to the package user and links `/var/packages/irsync/var` to it,
+and `preupgrade` and `postupgrade` carry it across the upgrade, as the
+probe did (see the context). Uninstalling keeps the keys unless
 the user ticks the box to remove the data.
 
 ### 4. Shared folders
@@ -248,8 +273,6 @@ and dnf.
 
 ### Calls left to the builder
 
-- How DSM 6 runs the package without root, and where its data survives an
-  upgrade (points 2 and 3), checked on DSM 6.2.
 - The exact `os_min_ver` values, the `arch` names DSM 6 needs, and the
   version form.
 - The menu link and port declaration of the panel.
@@ -277,8 +300,9 @@ and dnf.
 
 - DSM's undocumented source format may change in a later DSM 7 release. The
   test after a DSM update catches it.
-- If DSM 6 cannot run the package as its own user, the start script has to
-  drop rights itself (point 2), which needs care.
+- DSM 6 models on kernel 3.10 need a release with the fix for #1420. The
+  book's Synology page names the first such release, and says that older
+  models wait a few seconds at start.
 
 ## Impact
 
