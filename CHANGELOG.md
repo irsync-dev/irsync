@@ -59,6 +59,10 @@ the next release is prepared: then rename it to that version, such as
 - When `irsync pair` reaches the new daemon but keeps losing the connection
   before it answers, it now says so and names the daemon's log. Before, it
   said the daemon "refused this client". [#1423]
+- On Windows, a first sync of many small files into deep folders is faster
+  again. Since v0.1.0-beta.12 the check for 8.3 short names walked down to
+  the folder for every new file; now it does so once for each folder.
+  [#1246]
 - On a Mac, a sync with a server outside the Mac's own network could hang
   for minutes after the connection dropped, for example after a change of
   Wi-Fi. This was new in v0.1.0-beta.12. [#1303]
