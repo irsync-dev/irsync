@@ -115,6 +115,16 @@ device has to pair again. When the
 [changelog](https://github.com/irsync-dev/irsync/blob/main/CHANGELOG.md) says
 that both ends need the new version, update your computers too.
 
+## Move to DSM 7
+
+When you upgrade the NAS from DSM 6.2 to DSM 7, install irsync's DSM 7 package.
+It does not bring irsync's keys and settings along. To keep them, copy
+`/var/packages/irsync/var` somewhere safe before the DSM upgrade, over SSH as
+root. After installing the DSM 7 package, stop irsync, put the copy's contents
+into `/var/packages/irsync/var`, give them to the user `irsync`
+(`sudo chown -R irsync /var/packages/irsync/var`), and run irsync again.
+Otherwise, pair your devices again.
+
 ## Remove it
 
 Uninstall irsync in Package Center. Your shared folders and the files in them
