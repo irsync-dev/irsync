@@ -92,6 +92,19 @@ class BuildScriptTests(unittest.TestCase):
         got = self.cargo_run(CARGO_DIST_TARGET="aarch64-apple-darwin")
         self.assertFalse([k for k in got if k.startswith("CFLAGS_")], got)
 
+    def test_keeps_the_flags_of_the_cargo_config(self):
+        # Cargo leaves a variable alone that is already set, so the kernel's
+        # headers would take the place of what .cargo/config.toml says. On
+        # arm64 jemalloc then finds no atomics and does not compile.
+        repo = self.bare_checkout()
+        os.mkdir(os.path.join(repo, ".cargo"))
+        shutil.copy(os.path.join(ROOT, ".cargo", "config.toml"), os.path.join(repo, ".cargo"))
+        for cpu, flags in (("aarch64", "-mno-outline-atomics "), ("x86_64", "")):
+            target = f"{cpu}-unknown-linux-musl"
+            headers = os.path.join(repo, "target", "kernel-headers", target)
+            got = self.cargo_run(repo, CARGO_DIST_TARGET=target)
+            self.assertEqual(got[f"CFLAGS_{cpu}_unknown_linux_musl"], f"{flags}-isystem {headers}")
+
     def test_refuses_a_musl_build_without_the_kernel_headers(self):
         os.remove(os.path.join(self.include, "linux", "random.h"))
         r = subprocess.run([BUILD], capture_output=True, text=True,

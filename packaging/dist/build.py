@@ -124,6 +124,17 @@ def kernel_headers(target):
     return out
 
 
+def cargo_env(name):
+    """The value .cargo/config.toml gives the environment variable name, or "".
+    Cargo leaves a variable alone that is already set, so whoever sets one of
+    those has to put the file's value in as well."""
+    try:
+        with open(os.path.join(REPO_ROOT, ".cargo", "config.toml"), "rb") as f:
+            return tomllib.load(f).get("env", {}).get(name, "")
+    except FileNotFoundError:
+        return ""
+
+
 def build(target):
     with open(os.path.join(PKG_DIR, "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
@@ -162,7 +173,9 @@ def build(target):
     # The kernel's headers, for aws-lc's way back to /dev/urandom (#1420).
     if target.endswith("-linux-musl"):
         name = "CFLAGS_" + target.replace("-", "_")
-        env[name] = f"{env.get(name, '')} -isystem {kernel_headers(target)}".strip()
+        # Together with what .cargo/config.toml sets, which jemalloc needs on arm64.
+        given_flags = env.get(name, cargo_env(name))
+        env[name] = f"{given_flags} -isystem {kernel_headers(target)}".strip()
 
     # On Windows, put the C runtime into the programs (crt-static), so they
     # run without Microsoft's Visual C++ Redistributable installed. RUSTFLAGS
