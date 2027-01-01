@@ -113,6 +113,14 @@ a DS1511+ on DSM 6.2.4-25556 with kernel 3.10.105, and DSM 7.4):
   link opens the panel on 8733, the folder picker starts at `/volume1`, a
   granted shared folder exported and synced to, and the upgrade to `0.1.0`
   kept the setup.
+- The package sources of `update-spk-source.py`, served over plain HTTP on
+  the LAN, worked on both (a DS1511+ on DSM 6.2.4 and a DS1019+ on DSM 7.1):
+  Package Center listed irsync with its icon, installed `0.1.0-beta.13` from
+  the beta source and offered `0.1.0` as an update. DSM fetches a source
+  with a plain GET and its model, DSM version and update channel in the query
+  string, which the static files ignore. It keeps what it fetched: reopening
+  Package Center does not fetch again, removing and adding the source does.
+  New releases arrive when DSM next checks on its own.
 - With the fix for #1420, aws-lc reads `/dev/urandom` on kernel 3.10 and
   first waits until the kernel reports 256 bits of entropy: about 2 seconds
   for the daemon and 5 for the panel at each start, with a line in the log
