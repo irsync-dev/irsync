@@ -193,6 +193,8 @@ jobs:
             echo "::error::dist wrote a manifest for $got, not $TAG."
             exit 1
           fi
+          # dist names the same Homebrew formula for every channel (#1461).
+          .github/scripts/formula-channel.sh dist-manifest.json "$TAG"
 
       - name: Fetch the prerelease run's files for the release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

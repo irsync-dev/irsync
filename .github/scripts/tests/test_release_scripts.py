@@ -973,6 +973,46 @@ class FormulaChannelTests(unittest.TestCase):
                 self.assertEqual(os.listdir(self.dir), ["irsync.rb"])
                 self.assertEqual(self.read("irsync.rb"), text)
 
+    # As dist 0.34 writes them, below notes that name a formula themselves.
+    NOTES = ("## Release Notes\n\n- New: `brew install irsync-dev/tap/irsync`.\n\n```sh\n"
+             "brew install irsync-dev/tap/irsync\n```\n\n## Install irsync 1.2.3\n\n")
+    COMMAND = ("### Install prebuilt binaries via Homebrew\n\n```sh\n"
+               "brew install irsync-dev/tap/{}\n```\n\n## Download irsync 1.2.3\n")
+
+    def manifest(self, name="irsync", **changes):
+        return {"announcement_github_body": self.NOTES + self.COMMAND.format(name),
+                "announcement_title": "1.2.3 – é",
+                "artifacts": {"irsync.rb": {
+                    "install_hint": f"brew install irsync-dev/tap/{name}"}}} | changes
+
+    def name_in_manifest(self, manifest, tag):
+        path = os.path.join(self.dir, "dist-manifest.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
+        r = self.run_script(tag, path)
+        with open(path, encoding="utf-8") as f:
+            return r, json.load(f)
+
+    def test_the_release_page_names_the_channels_formula(self):
+        for tag, name in (("v1.2.3", "irsync"), ("v1.2.3-beta.4", "irsync-beta"),
+                          ("v1.2.3-alpha.1", "irsync-alpha")):
+            # Again on the result: nothing changes.
+            for before in ("irsync", name):
+                with self.subTest(tag=tag, before=before):
+                    r, got = self.name_in_manifest(self.manifest(before), tag)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(got, self.manifest(name))
+
+    def test_a_manifest_without_the_command_fails(self):
+        for changes in ({"announcement_github_body": self.NOTES}, {"announcement_github_body": None},
+                        {"artifacts": {}}):
+            with self.subTest(changes=changes):
+                before = self.manifest(**changes)
+                r, got = self.name_in_manifest(before, "v1.2.3-beta.4")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("Did dist change", r.stderr)
+                self.assertEqual(got, before)
+
     @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
     def test_result_is_valid_ruby(self):
         self.run_script("v1.2.3-alpha.1")

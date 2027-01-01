@@ -2022,6 +2022,10 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(run(gate, "Install dist"), run(trial, "Install dist"))
         host = next(l for l in run(gate, "Write the release manifest").splitlines() if "dist host" in l)
         self.assertIn(host, run(trial, "Write the release manifest"))
+        # With the formula of the release's channel in the page's text (#1461).
+        name = '.github/scripts/formula-channel.sh dist-manifest.json "$TAG"'
+        for steps in (gate, trial):
+            self.assertIn(name, run(steps, "Write the release manifest"))
 
     def test_the_same_builder_makes_the_image(self):
         def start(name):
