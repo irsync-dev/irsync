@@ -1767,8 +1767,8 @@ class EnvironmentTests(unittest.TestCase):
         # A fork far behind winget-pkgs makes komac submit fail (#867).
         job = jobs(load_workflows()["publish-winget.yml"])["winget"]
         run = [s for s in job["steps"] if "secrets.WINGET_TOKEN" in str(s)][0]["run"]
-        self.assertIn("komac/komac\" sync\n", run)
-        self.assertLess(run.index("komac\" sync"), run.index("komac\" submit"))
+        self.assertIn('komac="$RUNNER_TEMP/komac/komac"\n', run)
+        self.assertLess(run.index('"$komac" sync'), run.index('"$komac" submit'))
 
     def test_komac_download_is_checked(self):
         job = jobs(load_workflows()["publish-winget.yml"])["winget"]
@@ -1797,6 +1797,86 @@ else
   echo "fake gh: $*" >&2; exit 2
 fi
 """
+
+
+# Stands in for komac in the winget step: `sync` and `submit` print and
+# exit as FAKE_SYNC and FAKE_SUBMIT say ("CODE TEXT"), and each call is
+# written to the file `calls`.
+FAKE_KOMAC_SH = """#!/bin/sh
+echo "$1" >> calls
+case "$1" in
+  sync) said=$FAKE_SYNC ;;
+  submit) said=$FAKE_SUBMIT ;;
+  *) echo "fake komac: $*" >&2; exit 2 ;;
+esac
+echo "${said#* }" >&2
+exit "${said%% *}"
+"""
+
+WORKFLOW_SCOPE = ("refusing to allow a Personal Access Token to create or update workflow "
+                  "`.github/workflows/cla-pull-requests.yml` without `workflow` scope")
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"),
+                 "the step runs on Linux; Windows' bash may be WSL's")
+class WingetSyncRefusedTests(unittest.TestCase):
+    """publish-winget.yml's "Open the pull requests" step: when GitHub
+    refuses the fork's sync for want of the `workflow` scope, the step goes
+    on and says how to sync the fork by hand (#1339)."""
+
+    def run_step(self, sync="0 synced", submit="0 submitted"):
+        job = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        step = next(s for s in job["steps"] if s.get("name") == "Open the pull requests")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "runner", "komac"))
+            komac = os.path.join(tmp, "runner", "komac", "komac")
+            with open(komac, "w", newline="\n") as f:
+                f.write(FAKE_KOMAC_SH)
+            os.chmod(komac, 0o755)
+            os.makedirs(os.path.join(tmp, "manifests", "irsync.irsync", "1.2.0"))
+            with open(os.path.join(tmp, "manifests", "irsync.irsync", "1.2.0", "a.yaml"), "w"):
+                pass
+            env = dict(os.environ, RUNNER_TEMP=os.path.join(tmp, "runner"), TAG="v1.2.0",
+                       FAKE_SYNC=sync, FAKE_SUBMIT=submit)
+            out = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp, env=env,
+                                 capture_output=True, text=True)
+            with open(os.path.join(tmp, "calls")) as f:
+                calls = f.read().split()
+            return out.returncode, calls, out.stdout
+
+    def test_synced_and_submitted(self):
+        code, calls, out = self.run_step()
+        self.assertEqual((code, calls), (0, ["sync", "submit"]))
+        self.assertNotIn("::", out)
+
+    def test_refused_sync_still_submits_and_warns(self):
+        code, calls, out = self.run_step(sync="1 " + WORKFLOW_SCOPE)
+        self.assertEqual((code, calls), (0, ["sync", "submit"]))
+        # The log keeps what komac said.
+        self.assertIn(WORKFLOW_SCOPE, out)
+        self.assertRegex(out, r'::warning [^\n]*click "Sync fork"')
+        self.assertNotIn("::error", out)
+
+    def test_refused_sync_in_githubs_older_wording(self):
+        # The v0.1.0-beta.12 run had no backticks around the scope.
+        code, calls, _ = self.run_step(sync="1 " + WORKFLOW_SCOPE.replace("`", ""))
+        self.assertEqual((code, calls), (0, ["sync", "submit"]))
+
+    def test_refused_sync_and_failed_submit_says_what_to_do(self):
+        code, calls, out = self.run_step(sync="1 " + WORKFLOW_SCOPE,
+                                         submit="1 CreateRef: FORBIDDEN")
+        self.assertEqual((code, calls), (1, ["sync", "submit"]))
+        self.assertRegex(out, r'::error [^\n]*click "Sync fork"[^\n]*run this job again')
+
+    def test_any_other_sync_failure_stops(self):
+        code, calls, out = self.run_step(sync="1 Bad credentials")
+        self.assertEqual((code, calls), (1, ["sync"]))
+        self.assertNotIn("::warning", out)
+
+    def test_failed_submit_after_a_good_sync_has_no_hint(self):
+        code, _, out = self.run_step(submit="1 CreateRef: FORBIDDEN")
+        self.assertEqual(code, 1)
+        self.assertNotIn("::error", out)
 
 
 @unittest.skipIf(os.name == "nt" or not shutil.which("bash"),
