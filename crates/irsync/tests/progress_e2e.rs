@@ -66,6 +66,26 @@ fn one_at_a_time(h: &Harness) -> irsync_engine::session::LocalSide {
     local
 }
 
+/// The client's side of a push that never sends the data of `names`: what
+/// a first run, cut by the daemon, is sure to leave for the second. The
+/// daemon cuts once it has read so many bytes, but a fast sender has sent
+/// every file by then, and the daemon goes on to keep what had already
+/// arrived: some files more on most runs, all of them on a busy machine,
+/// and then the second run has no data to send (#1442).
+fn never_sending(h: &Harness, names: &'static [&'static str]) -> irsync_engine::session::LocalSide {
+    use irsync_engine::session::Step;
+    let mut local = h.local_side();
+    local.hooks.hold = Some(std::sync::Arc::new(move |step, path| {
+        let held = step == Step::Send && names.iter().any(|n| n.as_bytes() == path.as_bytes());
+        Box::pin(async move {
+            if held {
+                std::future::pending::<()>().await;
+            }
+        })
+    }));
+    local
+}
+
 /// [`try_run_with`] on this client side (with its own hooks).
 async fn try_run_side(
     h: &Harness,
@@ -995,12 +1015,20 @@ async fn a_restarted_client_that_resumes_knows_the_total_before_any_data() {
                 backoff_min: Duration::from_millis(100),
                 ..ReconnectOpts::default()
             };
-            // First "process": the connection drops and it gives up.
+            // First "process": the connection drops and it gives up. On a
+            // pull the daemon cuts by the bytes it has sent, so the rest
+            // never arrives. On a push it cuts by the bytes it has read,
+            // which says little about what it keeps: the client holds two
+            // files back, and the other eight are enough to reach the cut.
             let once = ReconnectOpts {
                 max: Duration::ZERO,
                 ..fast.clone()
             };
-            let (first, _) = try_run_with(&h, &opts(&[]), flow, once, |_| {}).await;
+            let local = match flow {
+                Flow::Push => never_sending(&h, &["f08.bin", "f09.bin"]),
+                Flow::Pull => h.local_side(),
+            };
+            let (first, _) = try_run_side(&h, &opts(&[]), flow, once, local, |_| {}).await;
             assert!(first.is_err(), "{flow:?}: the first run should fail");
 
             // Second "process": a new reporter, which has seen no listing.
