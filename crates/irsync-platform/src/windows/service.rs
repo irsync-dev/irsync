@@ -217,7 +217,8 @@ fn manager(access: ServiceManagerAccess) -> anyhow::Result<ServiceManager> {
 /// Installs `spec`: started automatically at boot, a little after the
 /// rest; restarted 5 s, 30 s and 60 s after a failure, also one that
 /// exits with an error, the count reset after a day; 30 s to stop before
-/// the machine shuts down. Not started.
+/// the machine shuts down. Its `controller` may start, stop and query it
+/// without an admin (ADR-0071, 2). Not started.
 pub fn install_service(spec: &ServiceSpec) -> anyhow::Result<()> {
     let (account_name, account_password) = match &spec.account {
         ServiceAccount::Virtual => (Some(format!(r"NT SERVICE\{}", spec.name).into()), None),
@@ -264,9 +265,16 @@ pub fn install_service(spec: &ServiceSpec) -> anyhow::Result<()> {
         })?;
         service.set_failure_actions_on_non_crash_failures(true)
     };
-    if let Err(e) = set_up() {
+    let set_up = set_up().map_err(anyhow::Error::from).and_then(|()| {
+        let Some(sid) = spec.controller else {
+            return Ok(());
+        };
+        super::native::let_control_service(spec.name, sid)
+            .with_context(|| format!("letting the user {sid} start and stop it"))
+    });
+    if let Err(e) = set_up {
         let _ = service.delete();
-        return Err(anyhow!(e).context(format!("setting up the service {}", spec.name)));
+        return Err(e.context(format!("setting up the service {}", spec.name)));
     }
     Ok(())
 }
@@ -519,6 +527,17 @@ pub fn service_account_name(name: &str) -> anyhow::Result<Option<String>> {
     ))
 }
 
+/// The SID of the user this process runs as, as text (`S-1-5-21-...`).
+pub fn current_user_sid() -> anyhow::Result<String> {
+    super::native::current_user_sid().context("finding your account's id (SID)")
+}
+
+/// The SID of `account` (`COMPUTER\\NAME`), as text (`S-1-5-21-...`).
+pub fn account_sid(account: &str) -> anyhow::Result<String> {
+    super::native::account_sid(account)
+        .with_context(|| format!("finding the id (SID) of the account {account}"))
+}
+
 /// Whether `password` is the password of this machine's account `user`.
 pub fn check_password(user: &str, password: &str) -> std::io::Result<()> {
     super::native::check_password(user, password)
@@ -540,6 +559,26 @@ mod tests {
             names.iter().any(|n| n.eq_ignore_ascii_case("EventLog")),
             "{names:?}"
         );
+    }
+
+    #[test]
+    fn this_user_has_a_sid() {
+        let sid = super::current_user_sid().unwrap();
+        assert!(sid.starts_with("S-1-"), "{sid}");
+    }
+
+    /// The SID goes into a security descriptor's text, so anything that is
+    /// not one is refused before a service is opened.
+    #[test]
+    fn only_a_sid_is_let_at_a_service() {
+        for bad in ["", "S-1-", "Everyone", "WD", "S-1-5-32-545)(A;;GA;;;WD"] {
+            let err = crate::windows::native::let_control_service("EventLog", bad).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::InvalidInput,
+                "{bad:?}: {err}"
+            );
+        }
     }
 
     #[test]

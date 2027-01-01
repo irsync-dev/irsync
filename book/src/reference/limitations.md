@@ -136,9 +136,9 @@ macOS in both directions. What is different there:
   setup restarts it when it changes its settings, and
   `irsync setup --daemon=no` stops it.
 - **The daemon's service needs an administrator** to set it up, change
-  it, remove it, and to stop or start it. Over ssh, setup cannot ask for
-  one: run it as an administrator there. The web admin panel cannot be
-  set up on Windows.
+  it and remove it. Stopping and starting it does not: the user who set
+  it up can. Over ssh, setup cannot ask for an administrator: run it as
+  one there. The web admin panel cannot be set up on Windows.
 - **Symlinks need the right to make them:** Developer Mode, an elevated
   process, or the privilege to create symbolic links. Without it, each
   symlink fails by itself and the rest of the sync goes on.

@@ -87,6 +87,16 @@ pub fn service_account_name(_name: &str) -> anyhow::Result<Option<String>> {
     Ok(None)
 }
 
+/// Fails: only Windows names its users by SID.
+pub fn current_user_sid() -> anyhow::Result<String> {
+    anyhow::bail!(NONE)
+}
+
+/// Fails: only Windows names its users by SID.
+pub fn account_sid(_account: &str) -> anyhow::Result<String> {
+    anyhow::bail!(NONE)
+}
+
 /// Fails: only Windows checks a password this way.
 pub fn check_password(_user: &str, _password: &str) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())

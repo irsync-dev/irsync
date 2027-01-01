@@ -362,3 +362,11 @@ pub fn set_modified(p: &Path, t: std::time::SystemTime) -> io::Result<()> {
         .open(p)?
         .set_modified(t)
 }
+
+/// Runs `f` as this machine's account `user`, signed in with `password`
+/// as at the keyboard: what `f` opens, Windows checks against that
+/// account, without the rights of the test's own. Needs the privilege to
+/// impersonate, which an admin has.
+pub fn as_user<T>(user: &str, password: &str, f: impl FnOnce() -> T) -> io::Result<T> {
+    super::native::as_user(user, password, f)
+}

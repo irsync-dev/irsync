@@ -879,45 +879,8 @@ pub(super) fn add_account_right(account: &str, right: &str) -> io::Result<()> {
         LsaAddAccountRights, LsaClose, LsaNtStatusToWinError, LsaOpenPolicy, LSA_HANDLE,
         LSA_OBJECT_ATTRIBUTES, LSA_UNICODE_STRING, POLICY_CREATE_ACCOUNT, POLICY_LOOKUP_NAMES,
     };
-    use windows_sys::Win32::Security::{LookupAccountNameW, SID_NAME_USE};
 
-    let name: Vec<u16> = account.encode_utf16().chain([0]).collect();
-    // Two calls: the first says how large the SID and the domain name are.
-    let (mut sid_len, mut domain_len, mut kind): (u32, u32, SID_NAME_USE) = (0, 0, 0);
-    // SAFETY: `name` is NUL-terminated; the null buffers come with zero
-    // lengths, so the call only writes the sizes it needs into our counters.
-    unsafe {
-        LookupAccountNameW(
-            ptr::null(),
-            name.as_ptr(),
-            ptr::null_mut(),
-            &mut sid_len,
-            ptr::null_mut(),
-            &mut domain_len,
-            &mut kind,
-        )
-    };
-    if sid_len == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut sid = vec![0u8; sid_len as usize];
-    let mut domain = vec![0u16; domain_len.max(1) as usize];
-    // SAFETY: both buffers are as large as the counters say, which the call
-    // reads and does not exceed.
-    let ok = unsafe {
-        LookupAccountNameW(
-            ptr::null(),
-            name.as_ptr(),
-            sid.as_mut_ptr().cast(),
-            &mut sid_len,
-            domain.as_mut_ptr(),
-            &mut domain_len,
-            &mut kind,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let mut sid = lookup_sid(account)?;
 
     let lsa_error = |status: NTSTATUS| {
         // SAFETY: takes a plain integer and touches no memory of ours.
@@ -957,6 +920,267 @@ pub(super) fn add_account_right(account: &str, right: &str) -> io::Result<()> {
     unsafe { LsaClose(policy) };
     if status != 0 {
         return Err(lsa_error(status));
+    }
+    Ok(())
+}
+
+/// The SID of `account` (a name such as `MACHINE\\user`), as
+/// `LookupAccountNameW` gives it.
+fn lookup_sid(account: &str) -> io::Result<Vec<u8>> {
+    use windows_sys::Win32::Security::{LookupAccountNameW, SID_NAME_USE};
+
+    let name: Vec<u16> = account.encode_utf16().chain([0]).collect();
+    // Two calls: the first says how large the SID and the domain name are.
+    let (mut sid_len, mut domain_len, mut kind): (u32, u32, SID_NAME_USE) = (0, 0, 0);
+    // SAFETY: `name` is NUL-terminated; the null buffers come with zero
+    // lengths, so the call only writes the sizes it needs into our counters.
+    unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            ptr::null_mut(),
+            &mut sid_len,
+            ptr::null_mut(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if sid_len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut sid = vec![0u8; sid_len as usize];
+    let mut domain = vec![0u16; domain_len.max(1) as usize];
+    // SAFETY: both buffers are as large as the counters say, which the call
+    // reads and does not exceed.
+    let ok = unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &mut sid_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(sid)
+}
+
+/// The text at `text`, up to its NUL.
+///
+/// # Safety
+///
+/// `text` must point to a NUL-terminated UTF-16 string.
+unsafe fn wide_text(text: *const u16) -> String {
+    let mut len = 0;
+    // SAFETY: the caller's string ends with a NUL, which stops the count.
+    while unsafe { *text.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: `len` units, all inside the string.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) })
+}
+
+/// The SID at `sid` as text (`S-1-5-21-...`).
+///
+/// # Safety
+///
+/// `sid` must point to a valid SID.
+unsafe fn sid_text(sid: *mut c_void) -> io::Result<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut text: *mut u16 = ptr::null_mut();
+    // SAFETY: the caller's SID is valid; `text` is written once, on success.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call wrote a NUL-terminated string.
+    let out = unsafe { wide_text(text) };
+    // SAFETY: the string is ours to free, with LocalFree, once.
+    unsafe { LocalFree(text.cast()) };
+    Ok(out)
+}
+
+/// The SID of `account` (a name such as `MACHINE\\user`) as text
+/// (`S-1-5-21-...`).
+pub(super) fn account_sid(account: &str) -> io::Result<String> {
+    let mut sid = lookup_sid(account)?;
+    // SAFETY: `sid` holds the SID LookupAccountNameW wrote.
+    unsafe { sid_text(sid.as_mut_ptr().cast()) }
+}
+
+/// The SID of the user this process runs as, as text (`S-1-5-21-...`).
+pub(super) fn current_user_sid() -> io::Result<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: the pseudo-handle of this process needs no closing; `token`
+    // is written once, on success.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // A TOKEN_USER and the SID it points to, which is at most 68 bytes;
+    // 8-byte aligned, as its pointer needs.
+    let mut buf = [0u64; 32];
+    let mut len = 0u32;
+    // SAFETY: `token` is open for query; `buf` is as large as the size
+    // passed, which the call does not exceed.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            size_of_val(&buf) as u32,
+            &mut len,
+        )
+    };
+    let err = io::Error::last_os_error();
+    // SAFETY: `token` is the handle OpenProcessToken gave, closed once.
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return Err(err);
+    }
+    // SAFETY: the call wrote a TOKEN_USER at the start of `buf`, whose SID
+    // lies in `buf` too.
+    unsafe { sid_text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
+}
+
+/// An open handle of the service manager, closed when dropped.
+struct ScHandle(*mut c_void);
+
+impl Drop for ScHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle the service manager gave, closed once.
+        unsafe { windows_sys::Win32::System::Services::CloseServiceHandle(self.0) };
+    }
+}
+
+/// What the user of a service may do with it: read its settings and its
+/// state, start it and stop it. In SDDL: `CC` query config, `LC` query
+/// status, `SW` list dependents (PowerShell's `Stop-Service` does), `RP`
+/// start, `WP` stop, `LO` interrogate, `RC` read its security descriptor.
+const SERVICE_USER_RIGHTS: &str = "CCLCSWRPWPLORC";
+
+/// Adds to the security descriptor of the service `name` an entry that
+/// lets the user with the SID `sid` (as text) start, stop and query it
+/// ([`SERVICE_USER_RIGHTS`]). What Windows set there stays. Needs an admin.
+pub(super) fn let_control_service(name: &str, sid: &str) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
+    use windows_sys::Win32::System::Services::{
+        OpenSCManagerW, OpenServiceW, QueryServiceObjectSecurity, SetServiceObjectSecurity,
+        SC_MANAGER_CONNECT,
+    };
+    /// `ERROR_INSUFFICIENT_BUFFER`: the call said how much it needs.
+    const TOO_SMALL: i32 = 122;
+
+    // The SID goes into a descriptor's text: nothing but a SID may.
+    let is_sid = sid.strip_prefix("S-1-").is_some_and(|rest| {
+        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    });
+    if !is_sid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{sid:?} is not a SID"),
+        ));
+    }
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: null names mean this machine's active database.
+    let scm = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
+    if scm.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let scm = ScHandle(scm);
+    // SAFETY: `scm` is open; `wide` is NUL-terminated.
+    let service = unsafe { OpenServiceW(scm.0, wide.as_ptr(), READ_CONTROL | WRITE_DAC) };
+    if service.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let service = ScHandle(service);
+
+    // Who may do what (the DACL), as Windows made it. 8-byte aligned.
+    let mut buf = vec![0u64; 128];
+    loop {
+        let mut needed = 0u32;
+        // SAFETY: `service` is open to read its descriptor; `buf` is as
+        // large as the size passed.
+        let ok = unsafe {
+            QueryServiceObjectSecurity(
+                service.0,
+                DACL_SECURITY_INFORMATION,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut needed,
+            )
+        };
+        if ok != 0 {
+            break;
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(TOO_SMALL) || needed as usize <= buf.len() * 8 {
+            return Err(err);
+        }
+        buf.resize((needed as usize).div_ceil(8), 0);
+    }
+    let mut text: *mut u16 = ptr::null_mut();
+    // SAFETY: `buf` holds the descriptor the call above wrote; `text` is
+    // written once, on success.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            buf.as_mut_ptr().cast(),
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call wrote a NUL-terminated string.
+    let mut sddl = unsafe { wide_text(text) };
+    // SAFETY: the string is ours to free, with LocalFree, once.
+    unsafe { LocalFree(text.cast()) };
+    if !sddl.starts_with("D:") {
+        return Err(io::Error::other(format!(
+            "the service's security descriptor is {sddl:?}, not a list of who may do what"
+        )));
+    }
+    // Asked for the DACL alone, the text is nothing but its entries: one
+    // more goes at the end.
+    sddl.push_str(&format!("(A;;{SERVICE_USER_RIGHTS};;;{sid})"));
+    let sddl: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+    let mut descriptor: *mut c_void = ptr::null_mut();
+    // SAFETY: `sddl` is NUL-terminated; `descriptor` is written once, on
+    // success.
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `service` is open to write its DACL; `descriptor` is the one
+    // the call above made.
+    let ok = unsafe { SetServiceObjectSecurity(service.0, DACL_SECURITY_INFORMATION, descriptor) };
+    let err = io::Error::last_os_error();
+    // SAFETY: the descriptor is ours to free, with LocalFree, once.
+    unsafe { LocalFree(descriptor) };
+    if ok == 0 {
+        return Err(err);
     }
     Ok(())
 }
@@ -1148,6 +1372,56 @@ pub(super) fn check_password(user: &str, password: &str) -> io::Result<()> {
     // SAFETY: the token LogonUserW made, closed once.
     unsafe { CloseHandle(token) };
     Ok(())
+}
+
+/// Runs `f` on this thread as the local account `user`, signed in with
+/// `password` as at the keyboard (`LogonUserW`, then
+/// `ImpersonateLoggedOnUser`). For the tests.
+pub(super) fn as_user<T>(user: &str, password: &str, f: impl FnOnce() -> T) -> io::Result<T> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        ImpersonateLoggedOnUser, LogonUserW, RevertToSelf, LOGON32_LOGON_INTERACTIVE,
+        LOGON32_PROVIDER_DEFAULT,
+    };
+    /// Back to the test's own account when dropped, also on a panic.
+    struct Revert(HANDLE);
+    impl Drop for Revert {
+        fn drop(&mut self) {
+            // SAFETY: takes nothing; ends this thread's impersonation.
+            let reverted = unsafe { RevertToSelf() };
+            // SAFETY: the token LogonUserW made, closed once.
+            unsafe { CloseHandle(self.0) };
+            // Going on as the other account would make every later check lie.
+            assert!(reverted != 0, "could not stop acting as another user");
+        }
+    }
+    let user: Vec<u16> = user.encode_utf16().chain([0]).collect();
+    let dot: Vec<u16> = ".".encode_utf16().chain([0]).collect();
+    let password: Vec<u16> = password.encode_utf16().chain([0]).collect();
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: the strings are NUL-terminated; `token` is written once.
+    let ok = unsafe {
+        LogonUserW(
+            user.as_ptr(),
+            dot.as_ptr(),
+            password.as_ptr(),
+            LOGON32_LOGON_INTERACTIVE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut token,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `token` is the open token LogonUserW made.
+    if unsafe { ImpersonateLoggedOnUser(token) } == 0 {
+        let err = io::Error::last_os_error();
+        // SAFETY: the token LogonUserW made, closed once.
+        unsafe { CloseHandle(token) };
+        return Err(err);
+    }
+    let _revert = Revert(token);
+    Ok(f())
 }
 
 #[cfg(test)]

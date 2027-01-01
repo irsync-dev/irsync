@@ -40,6 +40,9 @@ pub enum Plan {
         /// The user's account (`COMPUTER\\NAME`) to run as instead; its password
         /// is asked for by whoever carries the plan out, never written down.
         user: Option<String>,
+        /// The SID of the user who sets the service up, who may then start
+        /// and stop it without an admin.
+        controller: String,
         folders: Vec<OsString>,
         replace: bool,
         log: OsString,
@@ -189,6 +192,7 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Done> {
             args,
             account,
             user,
+            controller,
             folders,
             replace,
             log,
@@ -215,6 +219,7 @@ pub fn apply(plan: &Plan) -> anyhow::Result<Done> {
                 program,
                 args: args.clone(),
                 account: run_as,
+                controller: Some(controller),
             })?;
             for dir in folders.iter().map(Path::new) {
                 grant(dir, account)

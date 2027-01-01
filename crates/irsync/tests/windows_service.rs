@@ -1,8 +1,10 @@
 //! The daemon as a real Windows service (ADR-0071): installed through the
 //! service manager, started, found running and holding its lock, stopped
 //! cleanly, and removed; once with its own virtual account and once with a
-//! throwaway local user's account. The setup test also checks that an
-//! upgrade restarts another user's service that ran the old program.
+//! throwaway local user's account, who then stops and starts it without
+//! admin rights. The setup test also checks that an upgrade restarts
+//! another user's service that ran the old program, and that the user who
+//! ran setup, and nobody else without admin rights, may stop the service.
 //!
 //! Installing a service needs an admin and changes the machine, so these
 //! run only where `IRSYNC_TEST_SERVICE=1` allows it: on CI's x86_64
@@ -29,7 +31,7 @@ mod service {
     use std::time::Duration;
 
     use irsync_engine::platform::service::{
-        install_service, remove_service, service_status, start_service, stop_service,
+        account_sid, install_service, remove_service, service_status, start_service, stop_service,
         wait_for_service, ServiceAccount, ServiceRunState, ServiceSpec,
     };
 
@@ -87,14 +89,38 @@ mod service {
         log: PathBuf,
     }
 
+    /// A local user without admin rights, by name and password, who is to
+    /// stop and start a service.
+    #[derive(Clone, Copy)]
+    struct User<'a> {
+        name: &'a str,
+        password: &'a str,
+    }
+
+    impl User<'_> {
+        /// Runs `f` as this user.
+        fn does<T>(&self, f: impl FnOnce() -> T) -> T {
+            irsync_engine::platform::testutil::as_user(self.name, self.password, f)
+                .unwrap_or_else(|e| panic!("acting as {}: {e}", self.name))
+        }
+
+        /// Their SID, as the service's security descriptor names them.
+        fn sid(&self) -> String {
+            let computer = std::env::var("COMPUTERNAME").expect("COMPUTERNAME");
+            account_sid(&format!(r"{computer}\{}", self.name)).unwrap()
+        }
+    }
+
     /// Installs the daemon as the service `name`, which runs `program` as
     /// `account` (`grantee` is how icacls names it), with its config, key,
-    /// state and log in `dir`. Does not start it.
+    /// state and log in `dir`. `controller` may start and stop it without
+    /// admin rights. Does not start it.
     fn install_daemon(
         name: &str,
         program: &Path,
         account: ServiceAccount,
         grantee: &str,
+        controller: Option<User>,
         dir: &Path,
     ) -> Installed {
         let state = dir.join("state");
@@ -133,6 +159,7 @@ mod service {
                 "-vv".into(),
             ],
             account,
+            controller: controller.map(|u| u.sid()).as_deref(),
         })
         .unwrap();
         // Its account exists now: let it at the folder.
@@ -175,12 +202,20 @@ mod service {
 
     /// Installs, starts, checks, stops and removes the daemon as the
     /// service `name`, run by `account` (`grantee` is how icacls names it).
-    fn round_trip(name: &str, account: ServiceAccount, grantee: &str, cleanup: &Cleanup) {
+    /// In between, `controller` stops and starts it without admin rights.
+    fn round_trip(
+        name: &str,
+        account: ServiceAccount,
+        grantee: &str,
+        controller: Option<User>,
+        cleanup: &Cleanup,
+    ) {
         let dir = &cleanup.dir;
         // A copy of its own, as setup puts one in Program Files.
         let program = dir.join("irsync.exe");
         std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &program).unwrap();
-        let Installed { state, log } = install_daemon(name, &program, account, grantee, dir);
+        let Installed { state, log } =
+            install_daemon(name, &program, account, grantee, controller, dir);
 
         let show_log = || std::fs::read_to_string(&log).unwrap_or_default();
         start_service(name).unwrap();
@@ -188,6 +223,10 @@ mod service {
         assert!(running.is_ok(), "{running:?}\nlog:\n{}", show_log());
         let lock = irsync_daemon::daemon_lock::probe(&state);
         assert!(lock.is_some(), "no daemon lock\nlog:\n{}", show_log());
+
+        if let Some(user) = controller {
+            stops_and_starts(user, name);
+        }
 
         let code = stop_service(name, Duration::from_secs(60)).unwrap();
         assert_eq!(code, 0, "exit code\nlog:\n{}", show_log());
@@ -198,6 +237,21 @@ mod service {
         );
         remove_service(name, Duration::from_secs(60)).unwrap();
         assert_eq!(service_status(name).unwrap(), None);
+    }
+
+    /// `user`, who has no admin rights, stops the running service `name`
+    /// and starts it again (ADR-0071, 2).
+    fn stops_and_starts(user: User, name: &str) {
+        let who = user.name;
+        let code = user
+            .does(|| stop_service(name, Duration::from_secs(60)))
+            .unwrap_or_else(|e| panic!("{who} could not stop {name}: {e:#}"));
+        assert_eq!(code, 0, "exit code after {who} stopped {name}");
+        user.does(|| start_service(name))
+            .unwrap_or_else(|e| panic!("{who} could not start {name}: {e:#}"));
+        let running =
+            user.does(|| wait_for_service(name, ServiceRunState::Running, Duration::from_secs(60)));
+        assert!(running.is_ok(), "{running:?}");
     }
 
     #[test]
@@ -215,6 +269,7 @@ mod service {
             &name,
             ServiceAccount::Virtual,
             &format!(r"NT SERVICE\{name}"),
+            None,
             &cleanup,
         );
     }
@@ -250,9 +305,13 @@ mod service {
             &name,
             ServiceAccount::User {
                 name: account.clone(),
-                password,
+                password: password.clone(),
             },
             &account,
+            Some(User {
+                name: &user,
+                password: &password,
+            }),
             &cleanup,
         );
     }
@@ -352,6 +411,22 @@ mod service {
             format!(r"nt service\{name}").to_ascii_lowercase()
         );
 
+        // Whoever ran setup may stop the service without admin rights.
+        // That was this test's own account, so the stand-in may not.
+        let stand_in = User {
+            name: &user,
+            password: &password,
+        };
+        let refused = stand_in.does(|| stop_service(&name, Duration::from_secs(60)));
+        assert!(
+            refused.is_err(),
+            "{user} stopped a service that another user set up"
+        );
+        assert_eq!(
+            service_status(&name).unwrap().map(|s| s.state),
+            Some(ServiceRunState::Running)
+        );
+
         // Another user's service, which runs the same program. It is in
         // this test because it needs the copy in Program Files, which only
         // one test at a time can change.
@@ -371,6 +446,7 @@ mod service {
                 &program,
                 ServiceAccount::Virtual,
                 &format!(r"NT SERVICE\{other}"),
+                None,
                 &other_cleanup.dir,
             );
             start_service(&other).unwrap();
@@ -461,6 +537,8 @@ mod service {
             account()
         );
         assert!(said.contains(&format!("Windows service {name}")), "{said}");
+        // The stand-in ran this setup: now they stop and start the service.
+        stops_and_starts(stand_in, &name);
 
         let said = run(&["setup", "--daemon=no", "--client=no"]);
         assert!(
