@@ -5,8 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
 - **Issues:** [#1332](https://github.com/irsync-dev/irsync/issues/1332)
-- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369), [#1441](https://github.com/irsync-dev/irsync/pull/1441)
-- **Supersedes:** parts of four ADRs, each named under "What this changes in
+- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369), [#1441](https://github.com/irsync-dev/irsync/pull/1441), [#1445](https://github.com/irsync-dev/irsync/pull/1445)
   earlier ADRs"
 
 ## Summary
@@ -215,7 +214,11 @@ commit, age and result.
    After the approval it has today, it moves `release-0.1` to the candidate's
    commit. It refuses when the candidate is not green, or when `release-0.1`
    has a commit that is neither in the candidate nor an older
-   `Release v...` commit: that fix has to go to `main` first.
+   `Release v...` commit: that fix has to go to `main` first. A fix counts as
+   in the candidate when the change is the same, or when one of the two commits
+   names the other, as `git cherry-pick -x` writes it. Commits of `main` that
+   no release holds don't count either, so an older candidate can still be
+   taken after a newer one turned out bad.
 4. Start the gate on `release-0.1`, as today. `promote-check.sh` also accepts
    a run of a `candidate-*` branch, when it built the very commit
    `release-0.1` is at.

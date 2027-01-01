@@ -264,7 +264,7 @@ elif args[0] == "api":
             r for r in state.get("workflow_runs", [])
             if r["head_sha"] == query["head_sha"]
             and r.get("path", ".github/workflows/ci.yml") == f".github/workflows/{name}"
-            and r.get("head_branch", query.get("branch")) == query.get("branch")
+            and ("branch" not in query or r.get("head_branch", query["branch"]) == query["branch"])
             and ("status" not in query or r.get("conclusion") == query["status"])]}))
     elif endpoint.startswith(f"repos/{repo}/actions/runs/") and "/artifacts?" in endpoint:
         run_id = int(endpoint.split("/")[-2])

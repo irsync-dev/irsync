@@ -140,7 +140,7 @@ irsync on it for step 9.
 
 ### 7. Sign, then check the signatures
 
-Sign without `--publish`, as in step 8 of
+Sign without `--publish`, as in step 5 of
 [Cutting a release](releasing.md#cutting-a-release). The release stays a
 draft. Every file now has two signatures: `FILE.minisig` (Ed25519) and
 `FILE.minisig2` (post-quantum). Download a few files with both and check
@@ -273,7 +273,7 @@ Use `irsync.irsync` for a stable release, `.beta` for a beta and
 ### 12. crates.io and the site
 
 `cargo info irsync@1.2.3` and `cargo info fileset@1.2.3` should find
-the version. Once you promoted the site (step 10 of
+the version. Once you promoted the site (step 7 of
 [Cutting a release](releasing.md#cutting-a-release)), check that
 [irsync.org](https://irsync.org/) shows the version and that its
 `/book/` documents it.
@@ -281,10 +281,11 @@ the version. Once you promoted the site (step 10 of
 ## When a check fails
 
 **Before you publish.** Nothing is public, and there is no tag. Remove
-what you installed, then fix the cause on `release-X.Y` through a pull
-request, start a new prerelease run and start the gate again with the
-same version. It deletes the old draft, signed or not. Then test the new
-draft from step 1. See [If a release fails](releasing.md#if-a-release-fails).
+what you installed and delete the draft (`gh release delete v1.2.3`). Then
+fix the cause on `main`, make a new candidate (`gh workflow run
+candidate.yml --ref main`) and release that one with the same version. For a
+patch, fix it on `release-X.Y` through a pull request, start a new prerelease
+run and start the gate again. Then test the new draft from step 1. See [If a release fails](releasing.md#if-a-release-fails).
 
 **After you publish.** The release, its files and its tag can't change.
 

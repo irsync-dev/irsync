@@ -282,14 +282,16 @@ Once a release is published, move `main` past it with
 `.github/scripts/bump-version.sh --dev`, in a pull request of its own
 (ADR-0047, "Main between releases" in `releasing.md`).
 
-A release (`.github/scripts/bump-version.sh`, see
-`book/src/contributing/releasing.md`) needs its notes in `CHANGELOG.md` on
+A release is made from a release candidate, which is built from `main` every
+night (`.github/scripts/candidates.sh` lists them, see
+`book/src/contributing/releasing.md`). It needs its notes in `CHANGELOG.md` on
 `main` before the release gate starts. They are no part of the build
-(ADR-0075), so they can be written after the bump and the prerelease run:
+(ADR-0075), so they can be written after the candidate was made:
 
 1. List what was merged since the last release: `gh pr list --state merged
    --base main --search "merged:>=DATE"`, with the date of the last
-   release, or `git log --merges vLAST..HEAD`. For a stable release, start
+   release, or `git log --merges vLAST..CANDIDATE`: what was merged after the
+   candidate was made is not in the release. For a stable release, start
    at the last stable release, so the betas in between are covered.
 2. Read each pull request's description, not only its title. Look for what
    someone who runs irsync will notice: new flags and config keys, changed

@@ -47,9 +47,10 @@ usual order. Pre-releases are only of `X.Y.0`: there is no
 
 Until `X.Y.0` is out, `release-X.Y` follows `main`. Before each alpha,
 beta and `X.Y.0`, the workflow [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) creates
-`release-X.Y` at `main`, or rebases it onto `main`. Rebasing replays the
-branch's own commits, if it has any, on top of `main`. Once `X.Y.0` is
-out, the branch no longer moves with `main`, and only takes fixes.
+`release-X.Y` at a [release candidate](#release-candidates), or moves it
+there. A candidate is `main` plus one commit that sets the version. Once
+`X.Y.0` is out, the branch no longer moves with `main`, and only takes
+fixes.
 
 `main` and every `release-X.Y` branch only take changes through a pull
 request that passed the `CI result` check. The one exception is
@@ -59,17 +60,109 @@ branch, and refuses a version out of the line's order.
 
 ## Cutting a release
 
-There are three cases. They differ only in where the version bump goes:
+A pre-release or `X.Y.0` is made from a [release candidate](#release-candidates),
+which was built and tested already
+([ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md)). The
+release gets the very files of its run. For a patch, and for a line `main` has
+left, see [Releasing without a candidate](#releasing-without-a-candidate).
 
-- **`main` is on the line.** A pre-release or `X.Y.0` while `main`
-  still works towards `X.Y`, including the first alpha of a new line. The
-  bump goes to `main`, then [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) brings `release-X.Y`
-  up to `main` (step 5).
-- **`main` has left the line.** `main` already holds a later version,
-  such as `1.4.0-alpha.1` while `1.3` is still in beta. The bump goes to
-  `release-X.Y` through a pull request, and `release-X.Y` does not move
-  with `main` any more.
-- **A patch** (`X.Y.Z` with `Z` above 0). The bump goes to `release-X.Y`.
+1. Pick a candidate that is `ready`:
+
+   ```sh
+   .github/scripts/candidates.sh
+   ```
+
+   The list links to the run of each. Try its files: `gh run download <run-id>`
+   puts them in folders named after the targets.
+2. Write the release notes: a section `## v1.3.0-beta.4` in [`CHANGELOG.md`](../../../CHANGELOG.md),
+   above the older ones, in a pull request to `main`. They are no part of the
+   build, so nothing is built again for them. Cover what was merged up to the
+   candidate's commit, and leave notes on later changes under
+   `## Next release`. See [The release notes](#the-release-notes).
+3. Move `release-X.Y` to the candidate. Start [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml)
+   on `main`, with the candidate's name:
+
+   ```sh
+   gh workflow run release-prepare.yml --ref main -f candidate=candidate-1.3-20261231
+   ```
+
+   It checks that the candidate is ready, that its version may come next and
+   that nothing of the line is being released. Then it waits for you to approve
+   the `release-branch` environment. It pushes nothing when `release-1.3` has a
+   commit the candidate lacks; see
+   [If the release branch has a fix of its own](#if-the-release-branch-has-a-fix-of-its-own).
+4. Start the release gate on `release-X.Y`, with the version:
+
+   ```sh
+   gh workflow run release-gate.yml --ref release-1.3 -f version=1.3.0-beta.4
+   ```
+
+   It takes the newest green prerelease run of the branch's tip, which is the
+   candidate's. To release a particular run, add `-f run=<run-id>`. In the
+   browser: Actions, Release gate, Run workflow, pick the branch, enter the
+   version.
+5. When the gate is done, it prints `Draft ready. Sign it:` and the
+   commands. Plug in the USB stick with the release key and sign the draft,
+   with the version:
+
+   ```sh
+   K=/media/$USER/irsync-key
+   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key 1.3.0-beta.4
+   ```
+
+   It checks the draft, asks you to confirm, asks for each key's password
+   once, signs every file with both keys and uploads the signatures. The release stays a
+   draft. Look at it on GitHub. To add the Intel Mac and FreeBSD tarballs
+   to this release, do that before you sign: see
+   [Tier 3 files on a release](#tier-3-files-on-a-release). To install the
+   draft the way users will before you publish it, see
+   [Trying the draft](#trying-the-draft), and
+   [Testing a release](release-testing.md) for everything to check, on the
+   draft and after publishing.
+6. Publish it by running the same command with `--publish`:
+
+   ```sh
+   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key --publish 1.3.0-beta.4
+   ```
+
+   It signs again, publishes the release and starts the distribute run. It
+   also re-runs the newest staging build of the site, which now reads the
+   release from its tag. See [Signing the release](#signing-the-release).
+7. Put the new version on irsync.org. The script ends by printing the
+   command. Wait for the staging run it started, check that
+   [dev.irsync.org](https://dev.irsync.org/) shows the version and that
+   `/book/` there documents it, then run:
+
+   ```sh
+   gh workflow run site.yml --ref main
+   ```
+
+   See [Promoting to irsync.org](website.md#promoting-to-irsyncorg).
+8. Move `main` past the release, with a pull request of its own (see
+   [Main between releases](#main-between-releases)). The publish step
+   prints these commands too:
+
+   ```sh
+   git switch main && git pull --ff-only && git fetch --tags
+   .github/scripts/bump-version.sh --dev
+   git push -u origin dev-after-v1.3.0-beta.4
+   gh pr create --fill --base main
+   ```
+
+   Merge it once `CI result` passes. After a patch of an older line there is
+   nothing to do, and the script says so.
+
+### Releasing without a candidate
+
+Here the version is bumped with a pull request, and you start the prerelease run
+yourself. Where the bump goes depends on the release:
+
+- **A patch** (`X.Y.Z` with `Z` above 0): to `release-X.Y`.
+- **`main` has left the line**, such as when it holds `1.4.0-alpha.1` while
+  `1.3` is still in beta: to `release-X.Y`, which does not move with `main`
+  any more.
+- **`main` is on the line**: to `main`. Use this only when no candidate can be
+  made.
 
 [`bump-version.sh`](../../../.github/scripts/bump-version.sh) works out which case it is, from the version and from
 `origin/main`, and prints the right commands.
@@ -92,20 +185,14 @@ There are three cases. They differ only in where the version bump goes:
    It commits these files as `Release v1.2.3` on a new branch,
    `bump-v1.2.3`. It doesn't push or tag. It prints the commands for the
    next steps, and any line of the documentation you have to rewrite first.
-2. Write the release notes: a section `## v1.2.3` in [`CHANGELOG.md`](../../../CHANGELOG.md) on
-   `main`, above the older ones. They are no part of the build, so there is
-   time until step 7: use a pull request of their own, or the one with the
-   bump when that goes to `main`. See
-   [The release notes](#the-release-notes) for what goes in it.
-
-3. Open a pull request against the branch the bump goes to. Use `--base`:
+2. Open a pull request against the branch the bump goes to. Use `--base`:
 
    ```sh
    git push -u origin bump-v1.2.3
    gh pr create --fill --base main           # or release-1.2
    ```
 
-4. Wait for its `CI result` check to pass. That includes the `release build`
+3. Wait for its `CI result` check to pass. That includes the `release build`
    jobs, which run the Linux release build the way the release will. Then
    merge it: `gh pr merge --merge`. On `main`, the merge also rebuilds the
    site: [dev.irsync.org](https://dev.irsync.org/) shows the new version
@@ -113,22 +200,17 @@ There are three cases. They differ only in where the version bump goes:
    [The release versions](website.md#the-release-versions) and
    [The books](website.md#the-books)). Until the release is published,
    the site cannot be promoted to irsync.org.
-5. If the bump went to `main`, bring `release-X.Y` up to `main`. Start
-   [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) on `main`, with the version:
+4. Only if the bump went to `main`, bring `release-X.Y` up to `main`:
 
    ```sh
-   gh workflow run release-prepare.yml --ref main -f version=1.2.0-beta.1
+   gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1
    ```
 
-   It checks that `main` holds the version and that nothing of the line is
-   being released, then waits for you to approve the `release-branch`
-   environment. Then it creates `release-1.2` at `main`, or rebases it
-   onto `main`. If the rebase conflicts, it pushes nothing; see
-   [If the rebase conflicts](#if-the-rebase-conflicts). Skip this step when
-   the bump went to `release-X.Y`.
-6. Start a prerelease run on `release-X.Y` and wait for it to pass. It runs
-   the full tests and builds every release file, and the release is made
-   from exactly these files:
+   After your approval it creates `release-1.3` at `main`, or rebases it onto
+   `main`. If the rebase conflicts, it pushes nothing; see
+   [If the rebase conflicts](#if-the-rebase-conflicts).
+5. Start a prerelease run on `release-X.Y` and wait for it to pass. It runs
+   the full tests and builds every release file:
 
    ```sh
    gh workflow run prerelease.yml --ref release-1.2
@@ -136,68 +218,9 @@ There are three cases. They differ only in where the version bump goes:
    ```
 
    An earlier green run of the branch will do too, if nothing was added to
-   the branch since. Try its files: `gh run download <run-id>` puts them in
-   folders named after the targets.
-7. Start the release gate on `release-X.Y`, with the version:
-
-   ```sh
-   gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.3
-   ```
-
-   It takes the newest green prerelease run of the branch's tip. To release
-   a particular run, add `-f run=<run-id>`. In the browser: Actions, Release
-   gate, Run workflow, pick the branch, enter the version.
-8. When the gate is done, it prints `Draft ready. Sign it:` and the
-   commands. Plug in the USB stick with the release key and sign the draft,
-   with the version:
-
-   ```sh
-   K=/media/$USER/irsync-key
-   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key 1.2.3
-   ```
-
-   It checks the draft, asks you to confirm, asks for each key's password
-   once, signs every file with both keys and uploads the signatures. The release stays a
-   draft. Look at it on GitHub. To add the Intel Mac and FreeBSD tarballs
-   to this release, do that before you sign: see
-   [Tier 3 files on a release](#tier-3-files-on-a-release). To install the
-   draft the way users will before you publish it, see
-   [Trying the draft](#trying-the-draft), and
-   [Testing a release](release-testing.md) for everything to check, on the
-   draft and after publishing.
-9. Publish it by running the same command with `--publish`:
-
-   ```sh
-   .github/scripts/sign-release.sh --key $K/irsync-release.key --pq-key $K/irsync-release-pq.key --publish 1.2.3
-   ```
-
-   It signs again, publishes the release and starts the distribute run. It
-   also re-runs the newest staging build of the site, which now reads the
-   release from its tag. See [Signing the release](#signing-the-release).
-10. Put the new version on irsync.org. The script ends by printing the
-   command. Wait for the staging run it started, check that
-   [dev.irsync.org](https://dev.irsync.org/) shows the version and that
-   `/book/` there documents it, then run:
-
-   ```sh
-   gh workflow run site.yml --ref main
-   ```
-
-   See [Promoting to irsync.org](website.md#promoting-to-irsyncorg).
-11. If `main` still holds the version you released, move it past the
-   release, with a pull request of its own (see
-   [Main between releases](#main-between-releases)). The publish step
-   prints these commands too:
-
-   ```sh
-   git switch main && git pull --ff-only && git fetch --tags
-   .github/scripts/bump-version.sh --dev
-   git push -u origin dev-after-v1.2.3
-   gh pr create --fill --base main
-   ```
-
-   Merge it once `CI result` passes. Skip this step when `main` has left
-   the line, or after a patch.
+   the branch since.
+6. Write the release notes on `main`, also for a patch, and go on with step 4
+   of [Cutting a release](#cutting-a-release).
 
 A bump that lands on `release-X.Y` does not rebuild the site, but
 publishing the release does.
@@ -275,8 +298,7 @@ There is no new candidate when the newest ready one was made from the same
 commit of `main` with the same version. Candidate branches never change and are
 deleted after 14 days.
 
-A candidate can't be released yet. Until that is built, releases are made as
-described above. To look at a candidate's commit on your own computer, without
+To release one, see [Cutting a release](#cutting-a-release). To look at a candidate's commit on your own computer, without
 pushing it: `.github/scripts/bump-version.sh --candidate 1.3.0-beta.4`.
 
 ### Main between releases
@@ -285,7 +307,9 @@ Once a release is published, `main` moves to a version that is never
 released ([ADR-0047](../../../docs/adr/ADR-0047-dev-version-after-each-release.md)):
 `X.Y.Z-beta.N.dev` after a pre-release such as `X.Y.Z-beta.N`, and
 `X.Y.(Z+1)-dev` after a stable `X.Y.Z`. `bump-version.sh --dev` makes
-the change; the next release's bump replaces it with the real version.
+the change, and sets the version the documentation tells people to install to
+the release. With releases made from candidates, `main` goes from one such
+version to the next and never holds the version of a release.
 
 The reason is crates.io. CI packs every crate and builds each one from its
 packed files. When a crate's version is already on crates.io, `cargo
@@ -301,7 +325,17 @@ from the release.
 
 For a pre-release, use a version such as `1.3.0-beta.1` or `1.3.0-alpha.1`.
 
+### If the release branch has a fix of its own
+
+[`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) moves `release-X.Y` to a candidate only when no fix
+gets lost. When it names a commit that the candidate lacks, copy that fix to
+`main` with `git cherry-pick -x <commit>` in a pull request, and release a
+candidate made after the merge. The line `-x` writes into the message tells the
+workflow that the two are the same fix, also when you had to change it.
+
 ### If the rebase conflicts
+
+This can only happen [without a candidate](#releasing-without-a-candidate).
 
 When `release-X.Y` has commits of its own that clash with `main`,
 [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) stops and pushes nothing. Its error names the files.
@@ -388,7 +422,8 @@ so they have to name the new version before that.
   the documentation goes on naming the last release.
 - Both also stop when the text speaks of a stable release as still to come
   after it is out, such as "Until v0.1.0 is out". Those lines you rewrite by
-  hand, on the bump branch. To see them ahead of time:
+  hand, on `main` before the first stable candidate, or on the bump branch.
+  To see them ahead of time:
 
   ```sh
   .github/scripts/install-versions.sh check 0.1.0
@@ -396,8 +431,10 @@ so they have to name the new version before that.
 
 It does not read these contributor chapters, where versions are examples.
 
-From the merge of the bump until the release is published, the README on
-`main` names a version that crates.io does not have yet.
+After a bump on `main`, and until that release is published, the README there
+names a version that crates.io does not have yet. A release made from a
+candidate leaves `main` alone: `bump-version.sh --dev` sets the version there
+once it is published.
 
 ## Changing the version by hand
 
@@ -432,9 +469,9 @@ gh pr create --fill --base release-1.2
 once `CI result` passes. Then release the patch as above, from
 `release-1.2`.
 
-Before `X.Y.0`, a commit added to `release-X.Y` this way stays on it: each
-[`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) run replays it on top of `main`, and drops it once
-`main` has the same change.
+Before `X.Y.0`, the next candidate replaces what is on `release-X.Y`. So a fix
+there has to be on `main` too, or [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) refuses to move
+the branch.
 
 ## What the workflow does
 
@@ -466,8 +503,8 @@ release starts. It does this, in order:
    ([ADR-0051](../../../docs/adr/ADR-0051-ship-the-book-offline.md)).
    [`promote-check.sh`](../../../.github/scripts/promote-check.py)
    takes the run you named, or the newest green one of the branch's tip,
-   and checks it: a green run of `prerelease.yml`, on `release-X.Y`, of the
-   commit the gate runs on, which is still the branch's tip, and with every
+   and checks it: a green run of `prerelease.yml`, on `release-X.Y` or on the
+   branch of a [release candidate](#release-candidates), of the commit the gate runs on, which is still the branch's tip, and with every
    file still there (GitHub keeps them 90 days). It also deletes a draft
    release left over for the tag.
 3. **Draft.** It downloads the run's files, has dist write the release
@@ -678,8 +715,9 @@ The tag is created when you publish the draft, so a failure before that
 leaves no tag behind. Fix the cause and start the gate again with the same
 version. It deletes a leftover draft.
 
-**The site cannot be promoted.** From the merge of the bump until the
-release is published, the promote refuses the staging build: it shows a
+**The site cannot be promoted.** From the moment `release-X.Y`, or
+`main` after a bump there, holds the new version until the release is
+published, the promote refuses a staging build made in between: it shows a
 version nobody can install yet. Publish the release, or, if the release is
 abandoned, land the next bump or promote with `allow-unpublished` (see
 [Promoting to irsync.org](website.md#promoting-to-irsyncorg)).

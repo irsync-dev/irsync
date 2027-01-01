@@ -80,6 +80,29 @@ def dev_version(version):
     return f"{x}.{y}.{int(z) + 1}-dev"
 
 
+def release_order(version):
+    """A key that sorts versions (without the v) as releases follow each
+    other: alpha, beta, then stable."""
+    core, _, pre = version.partition("-")
+    channel, _, n = pre.partition(".")
+    return ([int(p) for p in core.split(".")],
+            {"alpha": 0, "beta": 1, "": 2}[channel], int(n or 0))
+
+
+def released(version):
+    """The version people can install while Cargo.toml holds `version`: the
+    release before a dev version (dev_version, the other way round), else the
+    version itself."""
+    if not DEV_RE.fullmatch(version):
+        return version
+    if version.endswith(".dev"):
+        return version.removesuffix(".dev")
+    x, y, z = version.removesuffix("-dev").split(".")
+    if z == "0":
+        fail(f"{version} follows no release.")
+    return f"{x}.{y}.{int(z) - 1}"
+
+
 def check_main_version(version):
     """main's version (without the v): a release version, or the dev version
     it holds between releases. Anything else is an error."""

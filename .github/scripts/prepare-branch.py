@@ -22,6 +22,17 @@ approval in between can take hours), nothing is pushed.
   left out, none added). Then it becomes release-X.Y, with the same lease, and
   the fixed branch is deleted.
 
+With --candidate LINE SHA, release-LINE moves to SHA instead, the commit of a
+release candidate (ADR-0075), with the same lease. SHA must be the tip of a
+branch candidate-LINE-YYYYMMDD and one commit on top of main. release-LINE
+must lose nothing by it: each of its commits has to be in the candidate,
+unless it
+- is an older release's own "Release v..." commit, or a merge;
+- has the same change as a commit in the candidate, or one of the two names
+  the other ("cherry picked from commit", as git cherry-pick -x writes it);
+- is on main and in no release: an earlier candidate that was not released
+  brought it, and this candidate is older.
+
 Never pushes without a lease.
 """
 import os
@@ -43,7 +54,94 @@ def out(*cmd):
     return text
 
 
+def git_ok(*args):
+    return subprocess.run(rl.program("git", *args), stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def fetch():
+    rl.must("git", "fetch", "--quiet", "--prune", "--tags", "origin",
+            "+refs/heads/*:refs/remotes/origin/*")
+
+
+def tip_of(branch):
+    """The commit of branch on GitHub, or None when there is no such branch."""
+    code, sha = rl.run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+    return None if code else sha
+
+
+def lease_push(branch, old, new):
+    if subprocess.run(rl.program("git", "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{old}",
+                       "origin", f"{new}:refs/heads/{branch}")).returncode:
+        rl.fail(f"Could not push {branch}. If someone moved it since this run read it "
+                f"({old}), start the workflow again.")
+
+
+def lost(old, new):
+    """The commits of old, as "ID SUBJECT", that a move to new would lose."""
+    found = []
+    # Without merges, and without those whose change is in new as well.
+    listed = out("git", "log", "--no-merges", "--cherry-pick", "--right-only", "--format=%H %s",
+                 f"{new}...{old}")
+    for entry in listed.splitlines():
+        sha, _, subject = entry.partition(" ")
+        if rl.TAG_RE.fullmatch(subject.removeprefix("Release ")) and subject.startswith("Release "):
+            continue
+        picked = re.findall(r"cherry picked from commit ([0-9a-f]{40})",
+                            out("git", "log", "-1", "--format=%B", sha))
+        if any(git_ok("merge-base", "--is-ancestor", p, new) for p in picked):
+            continue
+        if out("git", "log", "-1", "--format=%H", "--fixed-strings",
+               f"--grep=cherry picked from commit {sha}", f"{old}..{new}"):
+            continue
+        in_release = any(rl.TAG_RE.fullmatch(t)
+                         for t in out("git", "tag", "--contains", sha).splitlines())
+        if git_ok("merge-base", "--is-ancestor", sha, "origin/main") and not in_release:
+            continue
+        found.append(f"{sha[:10]} {subject}")
+    return found
+
+
+def run_candidate(line, sha):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", line):
+        rl.fail(f"'{line}' is not a release line such as 1.3.")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        rl.fail(f"'{sha}' is not a full commit SHA.")
+    branch = f"release-{line}"
+    fetch()
+    # The approval since the checks can take long; a candidate may be gone.
+    names = out("git", "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)",
+                f"refs/remotes/origin/candidate-{line}-*")
+    if sha not in [n.split(" ")[1] for n in names.splitlines()]:
+        rl.fail(f"No branch candidate-{line}-... is at {sha} any more. Nothing was pushed. "
+                "Pick another candidate: .github/scripts/candidates.sh")
+    parents = out("git", "log", "-1", "--format=%P", sha).split()
+    if len(parents) != 1 or not git_ok("merge-base", "--is-ancestor", parents[0], "origin/main"):
+        rl.fail(f"{sha} is not one commit on top of main, so it is no release candidate. "
+                "Nothing was pushed.")
+    old = tip_of(branch)
+    if not old:
+        rl.must("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{branch}")
+        print(f"created {branch} at {sha}")
+        return 0
+    if old == sha:
+        print(f"{branch} is at {sha} already")
+        return 0
+    missing = lost(old, sha)
+    if missing:
+        rl.fail(f"{branch} has commits that the candidate lacks: {'; '.join(missing)}. Nothing "
+                "was pushed. Bring each to main (git cherry-pick -x), and release a candidate "
+                "made after that.")
+    lease_push(branch, old, sha)
+    print(f"moved {branch} to the candidate: {old} -> {sha}")
+    return 0
+
+
 def run(argv):
+    if argv[:1] == ["--candidate"]:
+        if len(argv) != 3:
+            raise rl.Usage
+        return run_candidate(*argv[1:])
     if len(argv) not in (2, 3):
         raise rl.Usage
     line, checked = argv[:2]
@@ -60,14 +158,14 @@ def run(argv):
             rl.fail(f"The fixed branch name '{fixed}' has odd characters.")
     branch = f"release-{line}"
 
-    rl.must("git", "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
+    fetch()
     main = out("git", "rev-parse", "--verify", "origin/main")
     if main != checked:
         rl.fail(f"main moved since the checks ran (they saw {checked}, main is now {main}). "
                 "Nothing was pushed. Start the workflow again.")
 
-    code, old = rl.run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
-    if code:
+    old = tip_of(branch)
+    if not old:
         if fixed:
             rl.fail(f"{branch} does not exist, so there is nothing to fix. Start the workflow "
                     "again without fixed-branch.")
@@ -75,15 +173,9 @@ def run(argv):
         print(f"created {branch} at {main}")
         return 0
 
-    def lease_push(new):
-        if subprocess.run(rl.program("git", "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{old}",
-                           "origin", f"{new}:refs/heads/{branch}")).returncode:
-            rl.fail(f"Could not push {branch}. If someone moved it since this run read it "
-                    f"({old}), start the workflow again.")
-
     if fixed:
-        code, new = rl.run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{fixed}")
-        if code:
+        new = tip_of(fixed)
+        if not new:
             rl.fail(f"The fixed branch {fixed} does not exist on GitHub.")
         if subprocess.run(rl.program("git", "merge-base", "--is-ancestor", main, new)).returncode:
             rl.fail(f"{fixed} does not start at the current main ({main}). Rebase it onto "
@@ -100,7 +192,7 @@ def run(argv):
         if not all(c in own for c in fixed_commits):
             rl.fail(f"{fixed} has commits that are not {branch}'s own (by author and subject, in "
                     f"order). It may only hold {branch}'s commits, rebased onto main.")
-        lease_push(new)
+        lease_push(branch, old, new)
         rl.must("git", "push", "--quiet", "origin", "--delete", fixed)
         print(f"replaced {branch} with {fixed}: {old} -> {new}")
         return 0
@@ -126,7 +218,7 @@ def run(argv):
                     "  gh workflow run release-prepare.yml --ref main -f version=VERSION -f "
                     f"fixed-branch=fix-{line}")
         new = out("git", "-C", work, "rev-parse", "HEAD")
-        lease_push(new)
+        lease_push(branch, old, new)
         print(f"rebased {branch} onto {main}: {old} -> {new}")
     finally:
         subprocess.run(rl.program("git", "worktree", "remove", "--force", work),
@@ -135,4 +227,4 @@ def run(argv):
 
 
 if __name__ == "__main__":
-    rl.main(run, "prepare-branch.sh LINE MAIN_SHA [FIXED_BRANCH]", __doc__)
+    rl.main(run, "prepare-branch.sh LINE MAIN_SHA [FIXED_BRANCH] | --candidate LINE SHA", __doc__)
