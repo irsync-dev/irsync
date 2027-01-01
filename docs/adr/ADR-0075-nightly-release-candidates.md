@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:macos`
 - **Issues:** [#1332](https://github.com/irsync-dev/irsync/issues/1332)
-- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369), [#1441](https://github.com/irsync-dev/irsync/pull/1441), [#1445](https://github.com/irsync-dev/irsync/pull/1445)
+- **Pull requests:** [#1333](https://github.com/irsync-dev/irsync/pull/1333), [#1345](https://github.com/irsync-dev/irsync/pull/1345), [#1351](https://github.com/irsync-dev/irsync/pull/1351), [#1365](https://github.com/irsync-dev/irsync/pull/1365), [#1369](https://github.com/irsync-dev/irsync/pull/1369), [#1441](https://github.com/irsync-dev/irsync/pull/1441), [#1445](https://github.com/irsync-dev/irsync/pull/1445), [#1451](https://github.com/irsync-dev/irsync/pull/1451)
   earlier ADRs"
 
 ## Summary
@@ -174,14 +174,16 @@ on `release-*`. A new part then tries the rest with the files of the run:
   them signed with a throwaway key, and install from it with apt and dnf.
 - **Container:** build the image and run `image.sh smoke`.
 - **Homebrew:** make the final formula, point it at the local files, and
-  install it.
+  install it, on Linux. One more job that needs a Mac would leave more nights
+  without a candidate.
 - **Installers:** run both against the local files.
 - **crates.io:** nothing new. `tools/ci.sh check` already packs every crate
   and builds it from its packed files.
 
 These jobs get no secrets. The real workflows run in the `release`
-environment, which only opens on a `v*` tag, so the build steps move into
-parts that both use.
+environment, which only opens on a `v*` tag, so the trial is a workflow of its
+own, `candidate-trial.yml`. Both build with the same scripts. It also runs on
+`release-X.Y`, so a patch is tried too.
 
 A run is a candidate only when all of it is green.
 

@@ -994,7 +994,7 @@ daily: "Every day" {
   fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
   miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
   adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use, on main and\neach active release-X.Y"
-  pre: "Candidate, 02:43 UTC\na release candidate from main:\nTier 1 and 2, and every release\nfile, with the next version"
+  pre: "Candidate, 02:43 UTC\na release candidate from main:\nTier 1 and 2, and every release\nfile, with the next version;\nthen a trial of the packages"
 }
 weekly: "Every Monday" {
   grid-columns: 1
