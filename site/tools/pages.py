@@ -132,11 +132,24 @@ def build_site(root, zola_bin, shown, out, drawer=None, drafts=False):
             shutil.copy(src, dst)
 
 
-def build_dist(root, zola_bin, out):
+def book_pages(book):
+    """The pages of a built book, as the template names them:
+    how-to/run-on-synology for how-to/run-on-synology.html."""
+    book = Path(book)
+    return sorted(p.relative_to(book).with_suffix("").as_posix() for p in book.rglob("*.html"))
+
+
+def build_dist(root, zola_bin, out, book=None):
     """The page of dist.irsync.org into OUT/CHANNEL/index.html, once per
-    channel, each with its commands for that channel."""
+    channel, each with its commands for that channel.
+
+    `book` is the /book/ of the site's own build, the one check.py --dist
+    reads: the page links a chapter of it only when it has that page. A
+    release builds the page alone, without books, and its book has every
+    chapter the page names: then `book` is None and the page links them all."""
+    data = {"book": book_pages(book) if book else None}
     for channel in versions.CHANNELS:
-        built = zola(root, zola_bin, "dist.irsync.org", versions.channel_data(channel),
+        built = zola(root, zola_bin, "dist.irsync.org", {**versions.channel_data(channel), **data},
                      name=f"dist.irsync.org-{channel}")
         dst = Path(out) / channel
         dst.mkdir(parents=True, exist_ok=True)

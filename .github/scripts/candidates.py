@@ -12,9 +12,11 @@ each one commit on top of main, which candidate.yml makes every night.
                         this VERSION (without the "v") made from the commit SHA
                         of main. Prints nothing otherwise
     old                 prints the candidates older than 14 days, one per line
-    judge RUN           looks at RUN, a prerelease.yml run of a candidate that
+    judge [RUN]         looks at RUN, a prerelease.yml run of a candidate that
                         has ended, and writes the result on the candidate's
-                        commit, as the status "candidate"
+                        commit, as the status "candidate". Without RUN, does
+                        so for every candidate that has no result yet, or
+                        whose failed run was started again since
 
 The results:
 
@@ -81,12 +83,18 @@ def branches():
                   key=lambda b: order(b[0]), reverse=True)
 
 
-def result(sha):
-    """(result, what it says, link to the run) of a candidate's commit."""
+def status(sha):
+    """The status "candidate" of a commit, {} when it has none."""
     for s in api(f"commits/{sha}/status?per_page=100")["statuses"]:
         if s["context"] == CONTEXT:
-            return RESULTS[s["state"]], s.get("description") or "", s.get("target_url") or ""
-    return "running", "", ""
+            return s
+    return {}
+
+
+def result(sha):
+    """(result, what it says, link to the run) of a candidate's commit."""
+    s = status(sha)
+    return RESULTS[s.get("state", "pending")], s.get("description") or "", s.get("target_url") or ""
 
 
 def made_of(sha):
@@ -171,6 +179,24 @@ def judge(run_id):
     print(f"{run['head_branch']}: {RESULTS[state]}: {says}")
 
 
+def judge_all():
+    for branch, sha in branches():
+        have = status(sha)
+        if have.get("state") == "success":
+            continue
+        # The newest first.
+        runs = api(f"actions/workflows/{os.path.basename(WORKFLOW)}/runs"
+                   f"?branch={branch}&head_sha={sha}&per_page=1")["workflow_runs"]
+        if not runs:
+            print(f"{branch}: no prerelease run yet")
+        elif runs[0]["status"] != "completed":
+            print(f"{branch}: run {runs[0]['id']} is still going")
+        # Both times are in UTC and written the same way. run_started_at is
+        # the last attempt's, so a run that someone started again is due.
+        elif have.get("state", "pending") == "pending" or runs[0]["run_started_at"] > have["updated_at"]:
+            judge(str(runs[0]["id"]))
+
+
 def main(argv):
     match argv:
         case []:
@@ -181,6 +207,8 @@ def main(argv):
             for branch, _ in branches():
                 if age(branch) > KEEP_DAYS:
                     print(branch)
+        case ["judge"]:
+            judge_all()
         case ["judge", run_id]:
             judge(run_id)
         case _:
@@ -188,4 +216,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    rl.main(main, "candidates.sh [built VERSION SHA | old | judge RUN]", __doc__)
+    rl.main(main, "candidates.sh [built VERSION SHA | old | judge [RUN]]", __doc__)

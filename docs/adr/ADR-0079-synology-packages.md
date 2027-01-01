@@ -223,9 +223,9 @@ DSM 7. On DSM 6, where an upgrade replaces the package's folder, the data lives 
 `/volume1/@appstore/irsync/var` (`$SYNOPKG_PKGDEST/var`): `postinst`
 hands it to the package user and links `/var/packages/irsync/var` to it,
 and `preupgrade` and `postupgrade` carry it across the upgrade, as the
-probe did (see the context). On DSM 7, uninstalling keeps the keys unless
-the user ticks the box to remove the data. On DSM 6 the data goes with the
-package's folder; the book says so.
+probe did (see the context). On DSM 6 the data goes with the package's folder when the package is
+uninstalled; whether DSM 7 keeps it was not checked, so the book says to
+copy it first to keep it.
 
 ### 4. Shared folders
 

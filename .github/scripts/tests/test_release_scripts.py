@@ -1301,6 +1301,43 @@ class CandidatesTests(FakeGh):
         r, status, reruns = self.judge(None, status="in_progress")
         self.assertEqual((r.returncode, status, reruns), (0, None, []))
 
+    def test_judge_without_a_run_takes_those_that_are_due(self):
+        # (state before, status of its run, the attempt's start, state after).
+        # The statuses are from 03:00.
+        names = [self.name(d) for d in range(7)]
+        cases = [(None, "completed", "02:45", "success"),
+                 (None, "in_progress", "02:45", None),
+                 (None, None, "", None),
+                 ("pending", "completed", "02:45", "success"),
+                 # Done, and then started again by hand.
+                 ("failure", "completed", "02:45", "failure"),
+                 ("failure", "completed", "09:00", "success"),
+                 ("success", "completed", "09:00", "success")]
+        self.candidates(*((n, "1.3.0", self.MAIN, c[0]) for n, c in zip(names, cases)))
+        state = self.state()
+        runs, run_ids = [], {}
+        for i, (name, (_, status, start, _)) in enumerate(zip(names, cases)):
+            sha = state["refs"][name]
+            for s in state["statuses"][sha]:
+                s["updated_at"] = "2027-01-02T03:00:00Z"
+            if status is None:
+                continue
+            run = {"id": i, "path": ".github/workflows/prerelease.yml", "head_branch": name,
+                   "head_sha": sha, "status": status, "conclusion": "success", "run_attempt": 1,
+                   "run_started_at": f"2027-01-02T{start}:00Z", "html_url": f"https://example.com/new/{i}"}
+            runs.append(run)
+            run_ids[str(i)] = run
+        self.set_state(**{**state, "workflow_runs": runs, "run_ids": run_ids})
+        r = self.run_script(CANDIDATES, "judge")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        after = self.state()
+        got = [next((s for s in after["statuses"][after["refs"][n]] if s["context"] == "candidate"), {})
+               for n in names]
+        self.assertEqual([s.get("state") for s in got], [c[3] for c in cases])
+        self.assertEqual([i for i, s in enumerate(got) if "/new/" in s.get("target_url", "")], [0, 3, 5])
+        self.assertIn("no prerelease run yet", r.stdout)
+        self.assertIn("run 1 is still going", r.stdout)
+
     def test_judge_refuses_other_runs(self):
         for run in [{"path": ".github/workflows/ci.yml"}, {"head_branch": "main"},
                     {"head_branch": "release-1.3"}, {"head_branch": "candidate-x"}]:

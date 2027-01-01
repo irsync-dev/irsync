@@ -9,8 +9,8 @@
 #   gh workflow run candidate.yml --ref main
 #
 # It makes none when the newest candidate that is ready was made from the
-# same commit of main and has the same version. candidate-result.yml looks at
-# the run when it ends, and candidates.sh lists the candidates.
+# same commit of main and has the same version. candidate-result.yml looks
+# every hour for runs that have ended, and candidates.sh lists the candidates.
 #
 # Only the GitHub App irsync-candidates may make or delete such a branch, as
 # the branches can sign. Its key is in the environment candidate-branch, which

@@ -818,13 +818,22 @@ def tests_temp_dir():
 def refuse_leftovers(path):
     """Fails when the tests, which passed, left temporary folders in path
     (.tmp*, as the tempfile crate names them): they once filled a drive
-    (#1288). Removes path otherwise."""
-    left = sorted(n for n in os.listdir(path) if n.startswith(".tmp"))
+    (#1288). Each test has a folder N of its own in path, and its name is in
+    N.test (own_temp_dir). Removes path otherwise."""
+    left = []
+    for top in sorted(os.listdir(path)):
+        if top.startswith(".tmp"):
+            left.append((top, ""))
+        elif os.path.isfile(os.path.join(path, top + ".test")):
+            with open(os.path.join(path, top + ".test"), encoding="utf-8") as f:
+                test = f", by {f.read().strip()}"
+            left += [(f"{top}/{n}", test) for n in sorted(os.listdir(os.path.join(path, top)))
+                     if n.startswith(".tmp")]
     if not left:
         remove_tree(path)
         return
     err(f"ci.sh: the tests passed but left {len(left)} temporary folders in {path}:")
-    for name in left[:20]:
+    for name, test in left[:20]:
         folder = os.path.join(path, name)
         # Folders too, with a slash: an empty one can tell which test it was.
         held = [os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/") + slash
@@ -834,7 +843,7 @@ def refuse_leftovers(path):
         # the log of the tests.
         st = os.stat(folder)
         made = time.gmtime(getattr(st, "st_birthtime", st.st_mtime))
-        err(f"  {name}, {time.strftime('%H:%M:%S', made)} UTC: "
+        err(f"  {name}, {time.strftime('%H:%M:%S', made)} UTC{test}: "
             f"{', '.join(sorted(held)[:12]) or 'empty'}")
     err("Something still used them when the test removed them, or a folder in them has no access:"
         " see crates/irsync-platform/src/testdir.rs")
@@ -923,9 +932,15 @@ def job_check():
     # by side, and kills a hung test (see .config/nextest.toml).
     # --run-ignored all adds the slow netstress tests. The port locks stay in
     # the folder every checkout shares, so runs side by side keep apart.
+    # Each test starts through own_temp_dir, which gives it a temporary folder
+    # of its own and notes its name there for refuse_leftovers (#1341). The
+    # build of this same command makes it, before the first test starts.
     temp = tests_temp_dir()
+    runner = os.path.abspath(built_path(os.path.join("examples", "own_temp_dir")))
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
-         "--run-ignored", "all", *target_args],
+         "--run-ignored", "all", *target_args,
+         # JSON's quotes, which TOML reads too: a Windows path has backslashes.
+         "--config", f"target.'cfg(all())'.runner=[{json.dumps(runner, ensure_ascii=False)}]"],
         env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins, TMPDIR=temp, TEMP=temp, TMP=temp,
                  IRSYNC_TEST_PORTS_DIR=os.path.join(tempfile.gettempdir(), "irsync-test-ports")))
     refuse_leftovers(temp)
