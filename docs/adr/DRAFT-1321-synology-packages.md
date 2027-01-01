@@ -108,6 +108,11 @@ a DS1511+ on DSM 6.2.4-25556 with kernel 3.10.105, and DSM 7.4):
 - Shares the user granted to the package user in DSM became readable to it
   after a restart of the package.
 - On DSM 7.4, install and upgrade worked with `SYNOPKG_PKGVAR`.
+- The packages of `build-spk.py`, with irsync from `main` and the fix for
+  #1420, passed the hand test on both: install `0.1.0-beta.13`, the menu
+  link opens the panel on 8733, the folder picker starts at `/volume1`, a
+  granted shared folder exported and synced to, and the upgrade to `0.1.0`
+  kept the setup.
 - With the fix for #1420, aws-lc reads `/dev/urandom` on kernel 3.10 and
   first waits until the kernel reports 256 bits of entropy: about 2 seconds
   for the daemon and 5 for the panel at each start, with a line in the log
