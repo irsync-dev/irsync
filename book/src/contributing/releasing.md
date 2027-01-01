@@ -256,8 +256,14 @@ candidates with:
 | `running` | no result yet, or the jobs without a runner are being tried again |
 
 [`candidate-result.yml`](../../../.github/workflows/candidate-result.yml)
-writes the result when the run ends. It starts jobs that never got a runner
-again, up to three times, before it calls the candidate incomplete.
+looks every hour for runs that have ended and writes their result. It starts
+jobs that never got a runner again, up to three times, before it calls the
+candidate incomplete. When you start the failed jobs of a candidate's run again
+yourself, it looks at that run again too. To not wait for the hour:
+
+```sh
+gh workflow run candidate-result.yml --ref main
+```
 
 To make one now, such as after a fix:
 

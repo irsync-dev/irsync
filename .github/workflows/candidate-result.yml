@@ -1,33 +1,42 @@
-# Looks at the prerelease run of a release candidate when it ends
+# Looks every hour for prerelease runs of release candidates that have ended
 # (docs/adr/ADR-0075-nightly-release-candidates.md). When the only thing wrong
 # is that GitHub never found a runner for a job, such as a Mac, it starts
 # those jobs again, up to three times. Then it writes the result on the
 # candidate's commit, as the status "candidate": candidates.sh has the rules,
 # and lists the results.
 #
-# By hand, for a run that was missed:
+# By hand, to not wait for the hour, or to look at one run again:
 #
+#   gh workflow run candidate-result.yml --ref main
 #   gh workflow run candidate-result.yml --ref main -f run=<run-id>
+#
+# On a schedule, because the end of such a run starts nothing: candidate.yml
+# starts it with its own token, and GitHub ignores the events of that token,
+# so workflow_run never came (run 53187015261). The same goes for the jobs
+# this workflow starts again.
 #
 # It runs main's scripts, never the candidate's.
 
 name: Candidate result
-run-name: Candidate result, ${{ github.event.workflow_run.head_branch || inputs.run }}
+run-name: Candidate result, ${{ inputs.run || 'all that are due' }}
 
 on:
-  workflow_run:
-    workflows: [Prerelease]
-    types: [completed]
-    branches: ['candidate-*']
+  schedule:
+    - cron: '13 * * * *'
   workflow_dispatch:
     inputs:
       run:
-        description: The prerelease run of a candidate, by id
+        description: The prerelease run of a candidate, by id. Empty for all that are due
         type: string
-        required: true
+        required: false
 
 permissions:
   contents: read
+
+# One at a time, so that two never start the same jobs again.
+concurrency:
+  group: candidate-result
+  cancel-in-progress: false
 
 jobs:
   result:
@@ -42,7 +51,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN: ${{ github.event.workflow_run.id || inputs.run }}
+      RUN: ${{ inputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +64,7 @@ jobs:
           tool: uv@0.14.0
           fallback: none
 
-      - name: Judge the run
+      - name: Judge the runs
         # With pipefail: a failed judge must not pass as tee's success.
         shell: bash
-        run: .github/scripts/candidates.sh judge "$RUN" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/candidates.sh judge ${RUN:+"$RUN"} | tee -a "$GITHUB_STEP_SUMMARY"

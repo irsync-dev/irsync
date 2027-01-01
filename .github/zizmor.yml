@@ -11,9 +11,6 @@ rules:
     # from release.yml, which restores no cache.
     ignore:
       - ci.yml # file-wide on purpose: ci.yml tests and publishes nothing; release.yml builds the release files without a restored cache
-  dangerous-triggers:
-    ignore:
-      - candidate-result.yml # workflow_run on purpose: only for our own candidate-* branches, which nobody but our App can make; it checks out main and takes nothing from the run but its id
   excessive-permissions:
     ignore:
       - release.yml # written by dist
