@@ -33,11 +33,16 @@ const LOCATION_VARS: [&str; 6] = [
 
 /// `(file under tests/, the line trimmed, why it may name the binary)`:
 /// uses that never start it with the test's own environment.
-const ALLOWED: [(&str, &str, &str); 11] = [
+const ALLOWED: [(&str, &str, &str); 12] = [
     (
         "windows_service.rs",
         r#"std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &program).unwrap();"#,
         "copies the binary for the service, which runs it as another account, with its own profile",
+    ),
+    (
+        "windows_service.rs",
+        r#"std::fs::read(env!("CARGO_BIN_EXE_irsync")).unwrap(),"#,
+        "reads the binary's bytes to compare with the copy setup installed",
     ),
     (
         "daemon_lock.rs",
