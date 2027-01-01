@@ -157,7 +157,7 @@ class DockerfileTests(unittest.TestCase):
     def test_runs_serve_setup_and_declares_the_panels_port(self):
         # ADR-0059: one container runs the daemon and the panel.
         self.assertIn('CMD ["serve", "--setup", "-vv"]', self.text)
-        self.assertIn("EXPOSE 8443/tcp", self.text)
+        self.assertIn("EXPOSE 8733/tcp", self.text)
 
 
 if __name__ == "__main__":

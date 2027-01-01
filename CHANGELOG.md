@@ -11,6 +11,15 @@ full list of changes follows it.
 the next release is prepared: then rename it to that version, such as
 `## v1.2.3`, and write the rest of the section. -->
 
+### Upgrading
+
+- The web admin panel now listens on port 8733 by default, not 8443, which
+  many other programs use too. After the upgrade, open the panel at
+  `https://myserver:8733/`, and change firewall rules and a container's
+  `-p 8443:8443` to the new port. To keep the old one, run
+  `irsync config set panel.listen 8443`. A `[panel] listen` you have set
+  stays as it is. [#1426]
+
 ### New
 
 - The warning that a kernel limits irsync's UDP buffers now comes only when

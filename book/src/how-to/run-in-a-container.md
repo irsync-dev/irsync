@@ -42,7 +42,7 @@ then it runs both and logs to the container's output, each line marked
 command instead: `docker run --rm ghcr.io/irsync-dev/irsync:beta --version`.
 
 The web admin panel, an app in the browser for managing the daemon, listens
-on port 8443, over HTTPS. The image declares that port, so a NAS's container screen offers to
+on port 8733, over HTTPS. The image declares that port, so a NAS's container screen offers to
 map it.
 
 It uses three folders, which you mount from outside:
@@ -92,7 +92,7 @@ IMAGE=ghcr.io/irsync-dev/irsync:beta
    say where to finish its setup in a browser, with a one-time code:
 
    ```text
-   panel: Finish setup at https://mynas:8443/
+   panel: Finish setup at https://mynas:8733/
    panel:   one-time code: 4F7K-92QD
    ```
 
@@ -133,7 +133,7 @@ container settings.
 
 Without it, the daemon still works: it reaches clients through a relay
 and makes a direct path where the routers allow. It needs no open port in
-either case. The web admin panel does: publish it with `-p 8443:8443`. To publish a port anyway, fix it in `irsync.toml`
+either case. The web admin panel does: publish it with `-p 8733:8733`. To publish a port anyway, fix it in `irsync.toml`
 (`listen = ["0.0.0.0:4433"]` under `[daemon]`, see
 [Configuration](../reference/configuration.md#daemon)) and publish it with
 `-p 4433:4433/udp`.

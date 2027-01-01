@@ -416,7 +416,7 @@ pub struct PanelSettings {
 
 /// Where the panel serves the page when `[panel] listen` is unset.
 pub const DEFAULT_WEB_LISTEN: SocketAddr =
-    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8443);
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8733);
 
 /// The panel's address: `IP:PORT`, or a bare port on every address.
 pub fn parse_web_listen(s: &str) -> Result<SocketAddr, String> {
