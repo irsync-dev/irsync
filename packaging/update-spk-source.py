@@ -5,7 +5,7 @@
 # ///
 """Add the Synology packages in SPKS to the packages repo in REPO, keep the
 newest KEEP versions per channel and DSM, and write the package sources
-that Package Center reads (DRAFT-1321-synology-packages). Safe to run again
+that Package Center reads (ADR-0079-synology-packages). Safe to run again
 with the same packages.
 
 SPKS holds irsync-VERSION-dsm7-x86_64.spk and irsync-VERSION-dsm6-x86_64.spk

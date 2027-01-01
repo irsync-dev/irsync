@@ -1400,7 +1400,7 @@ class AttestationTests(unittest.TestCase):
             self.assertEqual(job["permissions"].get(k), v)
 
     def test_packages_build_the_synology_packages(self):
-        # DRAFT-1321-synology-packages: stable and beta releases get two .spk
+        # ADR-0079-synology-packages: stable and beta releases get two .spk
         # files, added to the package sources after the apt and dnf repo;
         # an alpha gets none.
         job = jobs(load_workflows()["packages.yml"])["packages"]
