@@ -177,7 +177,7 @@ or newer. If you have no Rust yet, or an older one, get it from
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install irsync@0.1.0-beta.12 fileset@0.1.0-beta.12
+cargo install irsync@0.1.0-beta.13 fileset@0.1.0-beta.13
 ```
 
 On Windows, get `rustup-init.exe` from [rustup.rs](https://rustup.rs) in
