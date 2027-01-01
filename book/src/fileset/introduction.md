@@ -75,7 +75,7 @@ pick a beta on its own, so name the version. `cargo install` installs no man
 pages.
 
 ```sh
-cargo install fileset@0.1.0-beta.12
+cargo install fileset@0.1.0-beta.13
 ```
 
 ## Where to go next

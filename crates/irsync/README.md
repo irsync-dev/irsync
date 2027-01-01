@@ -19,7 +19,7 @@ resumes where it stopped.
 Cargo does not pick a beta on its own, so name the version:
 
 ```sh
-cargo install irsync@0.1.0-beta.12
+cargo install irsync@0.1.0-beta.13
 ```
 
 Install it on the server too, or let `irsync pair` set the server up over
