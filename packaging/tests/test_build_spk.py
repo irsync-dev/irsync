@@ -323,7 +323,7 @@ class Scripts(unittest.TestCase):
                 self.wait_for(os.path.join(var, "serve-started"))
                 with open(os.path.join(var, "serve-started")) as f:
                     started = f.read()
-                self.assertIn("args: serve --setup -vv", started)
+                self.assertIn("args: serve --setup\n", started)
                 self.assertIn(f"XDG_CONFIG_HOME={var}/config", started)
                 self.assertIn(f"XDG_STATE_HOME={var}/state", started)
                 self.assertIn(f"HOME={var}", started)
@@ -345,6 +345,19 @@ class Scripts(unittest.TestCase):
         with open(os.path.join(var, "irsync.pid"), "w") as f:
             f.write("999999\n")
         self.assertEqual(self.run_script("start-stop-status", 7, "status").returncode, 3)
+
+    def test_a_long_log_is_rotated_while_irsync_runs(self):
+        # irsync runs for months; DSM asks for the status now and then, and
+        # that keeps the log from filling the disk.
+        var = self.var(7)
+        self.run_script("start-stop-status", 7, "start")
+        self.wait_for(os.path.join(var, "serve-started"))
+        log = os.path.join(var, "irsync.log")
+        with open(log, "a") as f:
+            f.write("x" * 5_000_001)
+        self.assertEqual(self.run_script("start-stop-status", 7, "status").returncode, 0)
+        self.assertEqual(os.path.getsize(log), 0)
+        self.assertGreater(os.path.getsize(log + ".1"), 5_000_000)
 
     def test_log_names_the_log_file(self):
         r = self.run_script("start-stop-status", 7, "log")
