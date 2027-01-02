@@ -232,17 +232,11 @@ fn folders(paths: &Paths, state: &Path) -> Vec<PathBuf> {
 /// so a test never touches the machine's real services, as on Unix
 /// (`IRSYNC_TEST_SERVICE_BIN_DIR`).
 pub fn allowed() -> bool {
-    if !irsync_engine::platform::service::SERVICES {
-        return false;
-    }
     #[cfg(feature = "test-hooks")]
-    {
-        std::env::var_os("IRSYNC_TEST_SERVICE").is_some_and(|v| v == "1")
-    }
+    let build_allows = std::env::var_os("IRSYNC_TEST_SERVICE").is_some_and(|v| v == "1");
     #[cfg(not(feature = "test-hooks"))]
-    {
-        true
-    }
+    let build_allows = true;
+    irsync_engine::platform::service::SERVICES && build_allows
 }
 
 /// Whether `account`, as the service manager names it, is a service's

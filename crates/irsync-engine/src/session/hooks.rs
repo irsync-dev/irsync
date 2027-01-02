@@ -652,6 +652,15 @@ impl SideHooks {
         false
     }
 
+    /// How a test says every directory folds names (always `None` in a
+    /// normal build).
+    pub(crate) fn folding(&self) -> Option<crate::platform::Folding> {
+        #[cfg(feature = "test-hooks")]
+        return self.folding;
+        #[cfg(not(feature = "test-hooks"))]
+        None
+    }
+
     /// The `tamper_*` hooks for the stream writers.
     pub(crate) fn tamper(&self) -> Tamper {
         Tamper {

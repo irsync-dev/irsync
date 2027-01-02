@@ -1447,10 +1447,7 @@ impl Planner {
                 .ok()
                 .and_then(|(above, _)| self.names.folding(&above))
                 .unwrap_or(crate::platform::Folding::USUAL);
-            #[cfg(feature = "test-hooks")]
-            let hooked = self.ctx.hooks.folding;
-            #[cfg(not(feature = "test-hooks"))]
-            let hooked = None;
+            let hooked = self.ctx.hooks.folding();
             let (folding, listed) = blocking(move || match at.parent() {
                 Ok((d, _)) => {
                     let folding = hooked.unwrap_or_else(|| d.folding());
