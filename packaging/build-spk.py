@@ -32,11 +32,12 @@ SCRIPTS = ["preinst", "postinst", "preuninst", "postuninst", "preupgrade", "post
            "start-stop-status"]
 ICON_SIZES = [16, 24, 32, 48, 64, 72, 256]
 # The x86_64 platforms of each DSM, as SynoCommunity's spksrc names them.
-# DSM 6 also takes the generic x86 and x86_64 (a DS1511+ says x86).
+# The generic x86_64 covers models whose platform is not listed; DSM 6 also
+# takes the generic x86 (a DS1511+ says x86).
 ARCH = {
     7: "apollolake avoton braswell broadwell broadwellnk broadwellnkv2 broadwellntbap bromolow "
        "cedarview denverton epyc7002 epyc7003 epyc7003ntb geminilake geminilakenk grantley "
-       "icelaked kvmx64 purley r1000 r1000nk v1000 v1000nk",
+       "icelaked kvmx64 purley r1000 r1000nk v1000 v1000nk x86_64",
     6: "apollolake avoton braswell broadwell broadwellnk broadwellntbap bromolow cedarview "
        "denverton dockerx64 geminilake grantley purley kvmx64 v1000 x86 x86_64",
 }

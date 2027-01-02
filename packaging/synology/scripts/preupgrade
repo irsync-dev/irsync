@@ -5,6 +5,10 @@
 [ -n "$SYNOPKG_PKGVAR" ] && exit 0
 VAR=$SYNOPKG_PKGDEST/var
 [ -d "$VAR" ] || exit 0
+# With no data here, what an earlier failed upgrade left in DSM's folder may
+# be the only copy: postupgrade puts it back. Otherwise it is out of date.
+[ -n "$(ls -A "$VAR")" ] || exit 0
+rm -rf "${SYNOPKG_TEMP_UPGRADE_FOLDER:?}/var" || exit 1
 mkdir -p "$SYNOPKG_TEMP_UPGRADE_FOLDER/var" || exit 1
 cp -a "$VAR/." "$SYNOPKG_TEMP_UPGRADE_FOLDER/var/" || exit 1
 exit 0

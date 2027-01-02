@@ -12,6 +12,11 @@ LOG=$VAR/irsync.log
 # irsync keeps its config, keys and state in the data folder.
 export XDG_CONFIG_HOME="$VAR/config" XDG_STATE_HOME="$VAR/state" HOME="$VAR"
 
+# How many seconds start watches irsync, and stop waits for it, before they
+# give up on it. The variables are for the tests.
+START_WAIT=${IRSYNC_SPK_START_WAIT:-3}
+STOP_WAIT=${IRSYNC_SPK_STOP_WAIT:-30}
+
 running() {
   [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null
 }
@@ -23,6 +28,21 @@ rotate() {
   if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5000000 ]; then
     cp -f "$LOG" "$LOG.1" && : > "$LOG"
   fi
+}
+
+# The processes that process $1 started, and those they started. irsync serve
+# gives the daemon and the panel a session each, so its process group does
+# not hold them.
+helpers() {
+  grep -s '^PPid:' /proc/[0-9]*/status | awk -F '[/: \t]+' -v top="$1" '
+    { parent[$3] = $NF }
+    END {
+      for (p in parent) {
+        q = p
+        while (q != top && (q in parent)) q = parent[q]
+        if (q == top && p != top) print p
+      }
+    }'
 }
 
 # The panel's folder picker starts at the volumes, the shared folders' home,
@@ -46,6 +66,18 @@ case "$1" in
     browse_roots >> "$LOG" 2>&1
     "$BIN" serve --setup >> "$LOG" 2>&1 < /dev/null &
     echo $! > "$PID"
+    # On a bad config, say, irsync stops right away: tell DSM, which would
+    # show the package as running otherwise.
+    i=0
+    while [ $i -lt "$START_WAIT" ]; do
+      sleep 1
+      i=$((i + 1))
+      if ! running; then
+        echo "$(date): irsync stopped right after its start" >> "$LOG"
+        rm -f "$PID"
+        exit 1
+      fi
+    done
     exit 0
     ;;
   stop)
@@ -54,8 +86,13 @@ case "$1" in
       kill -TERM "$p"
       # irsync serve stops the daemon and the panel, then itself.
       i=0
-      while kill -0 "$p" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-      kill -0 "$p" 2>/dev/null && kill -KILL "$p"
+      while kill -0 "$p" 2>/dev/null && [ $i -lt "$STOP_WAIT" ]; do sleep 1; i=$((i + 1)); done
+      if kill -0 "$p" 2>/dev/null; then
+        # Paused first, so that it starts no new helper meanwhile.
+        kill -STOP "$p"
+        # shellcheck disable=SC2046 # one word per process
+        kill -KILL "$p" $(helpers "$p") 2>/dev/null
+      fi
       echo "$(date): stopped irsync" >> "$LOG"
     fi
     rm -f "$PID"

@@ -150,14 +150,6 @@ def update(repo, spks, keep, base=BASE):
             if dsm not in by_dsm:
                 raise Refused(f"missing {os.path.join(spks, name(version, dsm))}")
 
-    icons = os.path.join(repo, "synology")
-    os.makedirs(icons, exist_ok=True)
-    newest = max(new, key=version_key)
-    for dsm in DSMS:
-        _, icon, icon_256 = read_spk(new[newest][dsm])
-        write(os.path.join(icons, ICONS[dsm]), icon)
-        write(os.path.join(icons, ICON_256), icon_256)
-
     for channel in CHANNELS:
         d = folder(repo, channel)
         os.makedirs(d, exist_ok=True)
@@ -183,6 +175,16 @@ def update(repo, spks, keep, base=BASE):
                 source["keyrings"] = []
             write(os.path.join(d, f"dsm{dsm}.json"),
                   (json.dumps(source, indent=2) + "\n").encode())
+
+    # Both channels share the icons: those of the newest version in the repo,
+    # not of the newest in SPKS, which may be older. Beta has every version.
+    icons = folder(repo, "stable")
+    have = found_in(folder(repo, "beta"))
+    for dsm in DSMS:
+        newest = max((v for v in have if dsm in have[v]), key=version_key)
+        _, icon, icon_256 = read_spk(have[newest][dsm])
+        write(os.path.join(icons, ICONS[dsm]), icon)
+        write(os.path.join(icons, ICON_256), icon_256)
 
 
 def positive(text):
