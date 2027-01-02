@@ -1391,8 +1391,31 @@ and 221 and 216 MiB with jemalloc.
 jemalloc's numbers came out nearly the same as in the first round;
 musl's first copies came out cheaper. So a daemon saves 2 to 7% of its
 CPU in a first copy, and about a quarter in a re-sync. The client's
-first-copy CPU differs by less than it varies. Only x86_64 was measured;
-none of the test machines runs arm64 Linux.
+first-copy CPU differs by less than it varies.
+
+On arm64 the gain is larger and so is the cost. A third round on
+2027-01-01 ran both sides on one arm64 machine (ci-deb-a64-l-2: Debian
+13, kernel 6.12 with 4 KiB pages, 2 CPUs), the daemon on one CPU and the
+client on the other, over loopback, pushing the same `/usr` tree. It
+compared `main` before this change, this change, and this change built
+for 4 KiB pages; medians of 5 first copies and 10 re-syncs, builds
+alternating. Peak memory is the client's largest resident size, from
+`getrusage`.
+
+| | musl's allocator | jemalloc, 64 KiB pages | jemalloc, 4 KiB pages |
+| --- | --- | --- | --- |
+| Client peak, first copy | 183 to 194 MiB | 300 to 327 MiB | 227 to 267 MiB |
+| Client peak, re-sync | 59 to 61 MiB | 132 to 144 MiB | 103 to 107 MiB |
+| Daemon CPU, first copy | 12.7 s | 10.8 s | 11.0 s |
+| Client CPU, first copy | 13.5 s | 11.7 s | 11.9 s |
+| First copy time | 18.8 s | 16.6 s | 17.1 s |
+| Daemon CPU, re-sync | 0.90 s | 0.73 s | 0.73 s |
+| Client CPU, re-sync | 0.67 s | 0.53 s | 0.55 s |
+
+So on arm64 both sides save 13 to 15% of their CPU in a first copy and
+about a fifth in a re-sync, and the released build costs a client about
+130 MiB more at its peak. Building for 64 KiB pages is about 80 MiB of
+that, and saves no CPU.
 
 `irsync` built for musl now uses jemalloc. Other builds, and
 `fileset`, keep their system's allocator.
@@ -1402,9 +1425,10 @@ none of the test machines runs arm64 Linux.
 - **The arm64 build is made for 64 KiB pages.** jemalloc takes the page
   size of the machine that builds it and does not start on a kernel with
   larger pages, and some arm64 kernels use 16 or 64 KiB. Built that way,
-  it works on every page size, for about 40 MiB more at a client's peak
-  as measured on x86_64. x86_64 kernels use 4 KiB pages, so that build
-  keeps jemalloc's default. The setting is in `.cargo/config.toml`.
+  it works on every page size, for about 80 MiB more at a client's peak
+  than a build for 4 KiB pages, measured on arm64 (40 MiB on x86_64).
+  x86_64 kernels use 4 KiB pages, so that build keeps jemalloc's
+  default. The setting is in `.cargo/config.toml`.
 - **The arm64 build's C code is compiled with `-mno-outline-atomics`.**
   GCC there turns atomic operations into calls to helpers in libgcc,
   which need glibc's `__getauxval`. With musl those do not link, and
@@ -1437,8 +1461,9 @@ none of the test machines runs arm64 Linux.
   takes packets in small batches (decision 11).
 - The index writes about 46% less to disk during a large push
   (decision 15).
-- A daemon on Linux uses 2 to 7% less CPU in a first copy and about a
-  quarter less in a re-sync (decision 20).
+- A daemon on Linux uses 2 to 7% less CPU in a first copy on x86_64 and
+  about 15% less on arm64, and a fifth to a quarter less in a re-sync
+  (decision 20).
 
 ### What gets worse, or harder
 
@@ -1472,8 +1497,8 @@ none of the test machines runs arm64 Linux.
   on a slow network share it may be slower unless `concurrent_opens` is
   raised (decision 18).
 - A client on Linux takes about 25 MiB more memory at its peak in a
-  large push, and about 65 MiB more with the page size of the arm64
-  build (decision 20).
+  large push on x86_64, and about 130 MiB more on arm64, where jemalloc
+  is built for 64 KiB pages (decision 20).
 - jemalloc is C code built from source, with its own configure script,
   in every Linux build (decision 20).
 
