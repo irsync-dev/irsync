@@ -5,7 +5,7 @@ exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-beta.12.dev"
+version = "0.1.0-beta.13.dev"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
@@ -25,23 +25,23 @@ undocumented_unsafe_blocks = "deny"
 mod_module_files = "deny"
 
 [workspace.dependencies]
-irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.12.dev" }
-irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.12.dev" }
-irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.12.dev" }
-irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.12.dev" }
-irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.12.dev" }
-irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.12.dev" }
-irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.12.dev", default-features = false }
-irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.12.dev" }
-irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.12.dev" }
-irsync-man = { path = "crates/irsync-man", version = "0.1.0-beta.12.dev" }
-pbcap = { path = "crates/pbcap", version = "0.1.0-beta.12.dev" }
-pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.12.dev" }
-fileset = { path = "crates/fileset", version = "0.1.0-beta.12.dev" }
-filegen = { path = "crates/filegen", version = "0.1.0-beta.12.dev" }
-irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.12.dev" }
-irsync-web = { path = "crates/irsync-web", version = "0.1.0-beta.12.dev" }
-irsync-web-api = { path = "crates/irsync-web-api", version = "0.1.0-beta.12.dev" }
+irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.13.dev" }
+irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.13.dev" }
+irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.13.dev" }
+irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.13.dev" }
+irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.13.dev" }
+irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.13.dev" }
+irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.13.dev", default-features = false }
+irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.13.dev" }
+irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.13.dev" }
+irsync-man = { path = "crates/irsync-man", version = "0.1.0-beta.13.dev" }
+pbcap = { path = "crates/pbcap", version = "0.1.0-beta.13.dev" }
+pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.13.dev" }
+fileset = { path = "crates/fileset", version = "0.1.0-beta.13.dev" }
+filegen = { path = "crates/filegen", version = "0.1.0-beta.13.dev" }
+irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.13.dev" }
+irsync-web = { path = "crates/irsync-web", version = "0.1.0-beta.13.dev" }
+irsync-web-api = { path = "crates/irsync-web-api", version = "0.1.0-beta.13.dev" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"
