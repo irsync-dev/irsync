@@ -1008,7 +1008,21 @@ esac"""
         self.assertEqual(r.returncode, 0, r.stderr)
         want = [f"cargo clippy --locked --workspace {''.join('--exclude ' + c + ' ' for c in out)}"
                 f"--all-targets --all-features --target {t} -- -D warnings" for t, out in self.typecheck_lines()]
-        self.assertEqual(calls, want)
+        self.assertEqual(calls[:-1], want)
+
+    def test_typecheck_ends_with_a_run_without_the_tests(self):
+        # With --all-targets the tests' dependencies turn on features for
+        # every crate, which hides a feature that forgot to ask for what it
+        # needs (#1456).
+        r, calls = self.run_typecheck()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(calls[-1], "cargo clippy --locked --workspace --all-features"
+                                    " --target x86_64-unknown-linux-musl -- -D warnings")
+
+    def test_typecheck_names_a_failure_without_the_tests(self):
+        r, _ = self.run_typecheck(fail="--workspace --all-features ")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ci.sh: typecheck failed for: x86_64-unknown-linux-musl (without the tests)\n", r.stderr)
 
     def test_typecheck_leaves_out_nothing(self):
         # A new crate is checked everywhere unless a line leaves it out, and
@@ -1021,13 +1035,13 @@ esac"""
         # A bare ci.sh runs only check there; typecheck has to be named.
         r, calls = self.run_typecheck(uname=WINDOWS)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(calls), len(self.typecheck_lines()))
+        self.assertEqual(len(calls), len(self.typecheck_lines()) + 1)
         self.assertTrue(all(c.startswith("cargo clippy --locked ") for c in calls), calls)
 
     def test_typecheck_goes_on_after_a_failure_and_names_it(self):
         r, calls = self.run_typecheck(fail="--target x86_64-apple-darwin ")
         self.assertEqual(r.returncode, 1)
-        self.assertEqual(len(calls), len(self.typecheck_lines()))
+        self.assertEqual(len(calls), len(self.typecheck_lines()) + 1)
         self.assertIn("ci.sh: typecheck failed for: x86_64-apple-darwin\n", r.stderr)
 
     def test_typecheck_needs_the_targets(self):

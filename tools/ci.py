@@ -58,7 +58,9 @@ local run and CI run the same commands.
                  fuzz/rust-toolchain.toml; slow, so only when named
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
-                 does not compile there before CI does; only when named
+                 does not compile there before CI does; then once more for
+                 one platform without the tests, which finds a feature that
+                 compiles only with what the tests turn on; only when named
   web-app        the web admin panel (web/, ADR-0059): formatting, clippy
                  (also for WebAssembly), its tests, cargo deny on its
                  dependencies, and tools/build-web-app.sh --check, which
@@ -1323,6 +1325,11 @@ def job_coverage():
             f.write(text)
 
 
+# The platform typecheck also checks without the tests. One is enough: what
+# a crate's features ask for is the same on all of them.
+WITHOUT_TESTS_TARGET = "x86_64-unknown-linux-musl"
+
+
 def job_typecheck():
     """Clippy for each platform in tools/typecheck-targets, on the whole
     workspace but the crates its line leaves out, through tools/typecheck-target.sh, which needs no C
@@ -1334,6 +1341,13 @@ def job_typecheck():
         if run([stand_in("tools/typecheck-target.sh"), target, *args, "--all-targets",
                 "--all-features"], check=False, stdin=subprocess.DEVNULL):
             failed += f" {target}"
+    # Cargo turns on, for every crate, the features any crate in the same
+    # build asks for. With --all-targets that includes what the tests ask
+    # for, which hid that irsync-engine's test-hooks did not compile without
+    # them (#1377). So once more without the tests (#1456).
+    if run([stand_in("tools/typecheck-target.sh"), WITHOUT_TESTS_TARGET, "--workspace",
+            "--all-features"], check=False, stdin=subprocess.DEVNULL):
+        failed += f" {WITHOUT_TESTS_TARGET} (without the tests)"
     if failed:
         err(f"ci.sh: typecheck failed for:{failed}")
         raise Failed(1)

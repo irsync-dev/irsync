@@ -376,7 +376,7 @@ macOS, FreeBSD and Windows, each on x86_64 and arm64.
 ```d2
 direction: down
 
-list: "tools/typecheck-targets\n8 lines: TARGET [crates to leave out]"
+list: "tools/typecheck-targets\none per line: TARGET [crates to leave out]"
 tt: "for each line:\ntools/typecheck-target.sh TARGET\n--workspace --all-targets --all-features"
 stubs: "tools/typecheck-stubs:\nstand-in cc and ar\nthat write empty files"
 clippy: "cargo clippy --target TARGET -- -D warnings\ninto target/typecheck"
@@ -397,9 +397,17 @@ misses. What it cannot do: run anything. CI still runs the tests there.
 It takes a few minutes, and the results go to `target/typecheck`, so the
 empty objects never mix with a real build.
 
-CI does not run this job. It runs `check` on real Linux, macOS and Windows
-machines instead, which covers the same ground except FreeBSD, and takes
-twenty minutes to tell you. `typecheck` tells you in a few.
+At the end it checks the workspace once more for x86_64 Linux musl, without
+the tests (no `--all-targets`). Cargo turns on, for every crate, the
+features any crate in the same build asks for, and the tests ask for more
+than the programs do. So a feature that forgot to ask for something it needs
+can compile with the tests and fail without them, as `test-hooks` of
+`irsync-engine` once did. This run finds that. It does not build each crate
+by itself, so a feature that leans on another crate's normal dependencies
+still goes unnoticed.
+
+CI runs this job on every pull request that changes code, next to the
+`check` jobs on real machines. Run it yourself to know before you push.
 
 ### The other jobs
 
