@@ -1091,6 +1091,18 @@ pub fn umask() -> u32 {
     old.bits() as u32
 }
 
+/// The size of this kernel's memory pages in bytes. It allocates nothing:
+/// the allocator of the musl builds asks before its first allocation.
+#[cfg(target_env = "musl")]
+pub fn page_size() -> usize {
+    match nix::unistd::sysconf(nix::unistd::SysconfVar::PAGE_SIZE) {
+        Ok(Some(size)) => size as usize,
+        // Never on Linux. The largest stands for "unknown": the allocator
+        // then takes musl's, which works with any page size.
+        _ => usize::MAX,
+    }
+}
+
 /// The effective user id of this process.
 pub fn euid() -> u32 {
     nix::unistd::geteuid().as_raw()
