@@ -5,6 +5,15 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## Next release
+
+### Fixed
+
+- On a Synology NAS, Package Center now says so when irsync stops right after
+  its start, for example on a bad config, instead of showing it as running.
+  A forced stop also ends the daemon and the panel, and the DSM 7 package
+  installs on every model with an Intel or AMD processor. [#1459]
+
 ## v0.1.0-beta.13
 
 This release adds packages for Synology NAS, and on Windows the daemon can

@@ -143,6 +143,9 @@ irsync's first start.
   firewall may block it. irsync's log says so when the port is taken.
 - **A folder cannot be read, or the log says permission denied.** Give the user
   `irsync` access to that shared folder (step 4), then stop and run irsync.
+- **Package Center cannot run irsync, and the log says "irsync stopped right
+  after its start".** The lines above it in the log say why, such as a mistake
+  in the config.
 - **irsync stops right after it starts, and the log says "getentropy
   failed".** The NAS runs Linux 3.10. You need a release with the fix for
   [#1420](https://github.com/irsync-dev/irsync/issues/1420).

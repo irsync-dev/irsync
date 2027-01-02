@@ -1,10 +1,12 @@
 """Tests for update-spk-source.sh: the Synology package sources on
 dist.irsync.org (ADR-0079-synology-packages, point 7)."""
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -136,6 +138,45 @@ class Sources(unittest.TestCase):
         self.assertEqual(self.files("beta"), [spk_name("0.1.0-beta.2", 6), spk_name("0.1.0-beta.2", 7),
                                               spk_name("0.1.0", 6), spk_name("0.1.0", 7)])
         self.assertEqual(self.files("stable"), [spk_name("0.1.0", 6), spk_name("0.1.0", 7)])
+
+    def test_newer_betas_never_push_out_the_stable_release(self):
+        self.update(["0.1.0", "0.2.0-beta.1", "0.2.0-beta.2", "0.2.0-beta.3", "0.2.0-beta.4"])
+        self.assertEqual(self.files("stable"), [spk_name("0.1.0", 6), spk_name("0.1.0", 7)])
+        self.assertNotIn(spk_name("0.1.0", 7), self.files("beta"))
+        for dsm in (6, 7):
+            self.assertEqual(self.versions("stable", dsm), ["0.1.0-1000"])
+            self.assertEqual(self.versions("beta", dsm), ["0.2.0-4"])
+
+    def test_an_older_version_leaves_the_icons_alone(self):
+        # 0.1.0 with other icons than 0.2.0, as after a new logo.
+        old = os.path.join(self.root, "old-icons")
+        os.makedirs(old)
+        for dsm in (6, 7):
+            n = spk_name("0.1.0", dsm)
+            with tarfile.open(os.path.join(self.spks("0.1.0"), n)) as src, \
+                    tarfile.open(os.path.join(old, n), "w") as dst:
+                for m in src.getmembers():
+                    data = src.extractfile(m).read() if m.isfile() else b""
+                    if m.name.startswith("PACKAGE_ICON"):
+                        data = b"old icon"
+                        m.size = len(data)
+                    dst.addfile(m, io.BytesIO(data))
+
+        def icons():
+            return {n: d for n, d in self.snapshot().items() if n.endswith(".png")}
+
+        def add_old():
+            r = subprocess.run([UPDATE, self.repo, old, "3"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+        add_old()
+        self.assertEqual(set(icons().values()), {b"old icon"})
+        self.update(["0.2.0"])
+        new = icons()
+        self.assertEqual(len(new), 3)
+        self.assertNotIn(b"old icon", new.values())
+        add_old()
+        self.assertEqual(icons(), new)
 
     def test_running_again_changes_nothing(self):
         self.update(["0.1.0", "0.2.0-beta.1"])

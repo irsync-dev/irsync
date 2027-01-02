@@ -23,7 +23,10 @@ ARCHIVE = "irsync-x86_64-unknown-linux-musl.tar.xz"
 SCRIPTS = ["preinst", "postinst", "preuninst", "postuninst", "preupgrade", "postupgrade",
            "start-stop-status"]
 # A fake irsync: --version, config list and set (kept in a file), and serve,
-# which writes what it was started with and then waits to be stopped.
+# which writes what it was started with and then waits to be stopped. With
+# FAKE_SERVE=dies, serve stops at once, as on a bad config; with
+# FAKE_SERVE=stuck it ignores SIGTERM and has a helper in a session of its own,
+# as irsync serve starts the daemon and the panel, which has a helper too.
 FAKE_IRSYNC = r"""#!/bin/sh
 conf="$XDG_CONFIG_HOME/fake.conf"
 case "$1" in
@@ -34,6 +37,12 @@ case "$1" in
       set) k=$3; shift 3; mkdir -p "$XDG_CONFIG_HOME"; echo "$k = $*" >> "$conf" ;;
     esac ;;
   serve)
+    [ "$FAKE_SERVE" = dies ] && { echo "bad config" >&2; exit 1; }
+    if [ "$FAKE_SERVE" = stuck ]; then
+      trap '' TERM
+      setsid sh -c 'sleep 300 & echo "$$ $!" > "$HOME/h.tmp"; mv "$HOME/h.tmp" "$HOME/helpers"; wait' &
+      while :; do sleep 0.1; done
+    fi
     { echo "args: $*"; echo "user: $(id -un)"; echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
       echo "XDG_STATE_HOME=$XDG_STATE_HOME"; echo "HOME=$HOME"; } > "$HOME/serve-started.tmp"
     mv "$HOME/serve-started.tmp" "$HOME/serve-started"
@@ -119,8 +128,8 @@ class Built(unittest.TestCase):
             self.assertEqual(i["adminprotocol"], "https")
             self.assertEqual(i["dsmuidir"], "app")
             self.assertIn("geminilake", i["arch"].split())
-            if dsm == 6:
-                self.assertIn("x86_64", i["arch"].split())
+            # The generic name too, for models that are not in the list.
+            self.assertIn("x86_64", i["arch"].split())
             self.assertIn("0.1.0-beta.12", i["description"])
             pkg = members(spk)["package.tgz"][1]
             self.assertEqual(i["checksum"], hashlib.md5(pkg).hexdigest())
@@ -286,7 +295,8 @@ class Scripts(unittest.TestCase):
 
     def env(self, dsm, **extra):
         env = {"PATH": os.environ["PATH"], "SYNOPKG_PKGNAME": "irsync",
-               "SYNOPKG_PKGDEST": self.dest, "IRSYNC_SPK_VOLUMES": self.volumes + "[0-9]*"}
+               "SYNOPKG_PKGDEST": self.dest, "IRSYNC_SPK_VOLUMES": self.volumes + "[0-9]*",
+               "IRSYNC_SPK_START_WAIT": "1", "IRSYNC_SPK_STOP_WAIT": "2"}
         if dsm == 7:
             env["SYNOPKG_PKGVAR"] = os.path.join(self.root, "var")
             os.makedirs(env["SYNOPKG_PKGVAR"], exist_ok=True)
@@ -338,6 +348,54 @@ class Scripts(unittest.TestCase):
                 self.wait_for(os.path.join(var, "serve-stopped"))
                 self.assertEqual(self.run_script("start-stop-status", dsm, "status").returncode, 3)
                 self.assertFalse(os.path.exists(os.path.join(var, "irsync.pid")))
+
+    def test_start_fails_when_irsync_stops_at_once(self):
+        for dsm in (7, 6):
+            with self.subTest(dsm=dsm):
+                var = self.var(dsm)
+                r = self.run_script("start-stop-status", dsm, "start", FAKE_SERVE="dies")
+                self.assertEqual(r.returncode, 1)
+                self.assertFalse(os.path.exists(os.path.join(var, "irsync.pid")))
+                with open(os.path.join(var, "irsync.log")) as f:
+                    log = f.read()
+                self.assertIn("bad config\n", log)
+                self.assertIn("irsync stopped right after its start", log)
+                self.assertEqual(self.run_script("start-stop-status", dsm, "status").returncode, 3)
+
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "DSM is Linux: needs /proc")
+    def test_a_forced_stop_ends_the_helpers_too(self):
+        var = self.var(7)
+        r = self.run_script("start-stop-status", 7, "start", FAKE_SERVE="stuck")
+        self.assertEqual(r.returncode, 0)
+        self.wait_for(os.path.join(var, "helpers"))
+        with open(os.path.join(var, "helpers")) as f:
+            pids = [int(p) for p in f.read().split()]
+        with open(os.path.join(var, "irsync.pid")) as f:
+            pids.append(int(f.read()))
+        self.addCleanup(self.kill_quietly, pids)
+        self.assertEqual([p for p in pids if not self.alive(p)], [])
+        self.assertEqual(self.run_script("start-stop-status", 7, "stop").returncode, 0)
+        for _ in range(100):
+            left = [p for p in pids if self.alive(p)]
+            if not left:
+                break
+            time.sleep(0.05)
+        self.assertEqual(left, [])
+
+    @staticmethod
+    def alive(pid):
+        """Whether pid runs; one that ended but was not collected does not."""
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rpartition(")")[2].split()[0] != "Z"
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    @classmethod
+    def kill_quietly(cls, pids):
+        for pid in pids:
+            if cls.alive(pid):
+                os.kill(pid, signal.SIGKILL)
 
     def test_status_after_a_crash_says_not_running(self):
         var = self.var(7)
@@ -397,6 +455,33 @@ class Scripts(unittest.TestCase):
         with open(os.path.join(var, "config", "irsync", "daemon_ed25519")) as f:
             self.assertEqual(f.read(), "key\n")
         self.assertEqual(os.listdir(upgrade), [])
+
+    def test_dsm6_upgrade_drops_what_a_failed_one_left(self):
+        upgrade = os.path.join(self.root, "upgrade-tmp")
+        kept = os.path.join(upgrade, "var")
+        os.makedirs(kept)
+        with open(os.path.join(kept, "removed-since"), "w") as f:
+            f.write("old\n")
+        var = self.var(6)
+        os.makedirs(var)
+        with open(os.path.join(var, "key"), "w") as f:
+            f.write("new\n")
+        self.assertEqual(self.run_script("preupgrade", 6,
+                                         SYNOPKG_TEMP_UPGRADE_FOLDER=upgrade).returncode, 0)
+        self.assertEqual(os.listdir(kept), ["key"])
+
+    def test_dsm6_upgrade_keeps_the_leftover_when_there_is_no_data(self):
+        # An upgrade that failed before postupgrade put the data back leaves
+        # an empty data folder: the leftover holds the only keys.
+        upgrade = os.path.join(self.root, "upgrade-tmp")
+        kept = os.path.join(upgrade, "var")
+        os.makedirs(kept)
+        with open(os.path.join(kept, "key"), "w") as f:
+            f.write("only\n")
+        os.makedirs(self.var(6))
+        self.assertEqual(self.run_script("preupgrade", 6,
+                                         SYNOPKG_TEMP_UPGRADE_FOLDER=upgrade).returncode, 0)
+        self.assertEqual(os.listdir(kept), ["key"])
 
     def test_dsm7_install_scripts_touch_nothing(self):
         for name in ("postinst", "preupgrade", "postupgrade"):
