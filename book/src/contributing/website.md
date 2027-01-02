@@ -156,8 +156,8 @@ The text, in Markdown.
    or the authors are missing. For the first post, also turn the blog on (below).
 3. **Merge it.** It is then on [dev.irsync.org](https://dev.irsync.org/).
 4. **Promote** (see [Promoting to irsync.org](#promoting-to-irsyncorg)). This
-   publishes the post, with everything else on `main`. Between a version bump
-   and its release the promote is refused.
+   publishes the post, with everything else on `main`. While a release
+   is being prepared the promote is refused.
 
 A date in the future does not hold a post back; only `draft = true` does. A
 draft can be merged: it is on neither site.
@@ -878,8 +878,7 @@ This is the normal way. [`site.yml`](../../../.github/workflows/site.yml) has th
 
 The `build` job runs on every push to `main` that touches [`book/`](../../../book), [`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the
 checker reads beyond them ([`crates/`](../../../crates), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks),
-[`tools/`](../../../tools)). It also runs when [`Cargo.toml`](../../../Cargo.toml) changes: the merge of a version
-bump is such a push, and staging then shows the new version. It checks out
+[`tools/`](../../../tools)). It also runs when [`Cargo.toml`](../../../Cargo.toml) changes, which holds the version. It checks out
 the full history, for the release tags the build reads. It runs the tool
 tests, builds the site and runs the checker. On a push to `main` it keeps
 `target/site` as the run artifact `site`. It sees no secret.
@@ -944,8 +943,7 @@ curl -sI https://irsync.org/ | grep -i x-robots  # prints nothing
 The last check matters most: a `noindex` on irsync.org would drop the site
 from search engines.
 
-**A version that is not published.** Once `release-X.Y` (or `main`,
-after a version bump there) holds the next version, and until that release is
+**A version that is not published.** Once `release-X.Y` holds the next version, and until that release is
 published, a new staging build shows a version nobody can install yet, and its
 book is read from a branch that may still move. The promote refuses such a build and names the version:
 

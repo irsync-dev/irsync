@@ -16,21 +16,6 @@
 # which lives in the environment release-branch and is the only one the
 # "Release branches" rule lets past, and always with a lease on the tip it
 # read.
-#
-# Without a candidate, for a version that was bumped on main with a pull
-# request (.github/scripts/bump-version.sh prints the command):
-#
-#   gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1
-#
-# Then main must hold the version, and may not move between the check and the
-# push. release-X.Y is created at main, or its own commits are rebased onto
-# main. On a conflict nothing is pushed. Rebase release-X.Y onto main by hand
-# into a branch of your own and hand it in; the error says how:
-#
-#   gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1 -f fixed-branch=fix-1.3
-#
-# The fixed branch must hold only release-X.Y's own commits on top of main.
-# It becomes release-X.Y and is then deleted.
 
 name: Release prepare
 
@@ -40,15 +25,7 @@ on:
       candidate:
         description: The release candidate to release, for example candidate-1.3-20261231
         type: string
-        default: ""
-      version:
-        description: Without a candidate, the version main holds, without the v, for example 1.3.0-beta.1
-        type: string
-        default: ""
-      fixed-branch:
-        description: With a version, a branch holding release-X.Y rebased onto main by hand, after a conflict
-        type: string
-        default: ""
+        required: true
 
 permissions:
   contents: read
@@ -73,13 +50,10 @@ jobs:
       line: ${{ steps.check.outputs.line }}
       version: ${{ steps.check.outputs.version }}
       candidate: ${{ steps.check.outputs.candidate }}
-      fixed: ${{ steps.check.outputs.fixed }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       CANDIDATE: ${{ inputs.candidate }}
-      VERSION: ${{ inputs.version }}
-      FIXED: ${{ inputs.fixed-branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,16 +68,7 @@ jobs:
 
       - name: Check that release-X.Y may move now
         id: check
-        run: |
-          set -euo pipefail
-          if [ -n "$CANDIDATE" ] && [ -z "$VERSION$FIXED" ]; then
-            .github/scripts/prepare-check.sh --candidate "$CANDIDATE" >> "$GITHUB_OUTPUT"
-          elif [ -z "$CANDIDATE" ] && [ -n "$VERSION" ]; then
-            .github/scripts/prepare-check.sh "$VERSION" "$FIXED" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Give a candidate alone, or a version without a candidate."
-            exit 1
-          fi
+        run: .github/scripts/prepare-check.sh "$CANDIDATE" >> "$GITHUB_OUTPUT"
 
   push:
     needs: check
@@ -119,13 +84,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      # The commit of main the check job checked; the same in both jobs.
-      MAIN_SHA: ${{ github.sha }}
-      # The candidate's commit, as the check job read it, or empty.
+      # The candidate's commit, as the check job read it.
       CANDIDATE_SHA: ${{ needs.check.outputs.candidate }}
       VERSION: ${{ needs.check.outputs.version }}
       LINE: ${{ needs.check.outputs.line }}
-      FIXED: ${{ needs.check.outputs.fixed }}
     steps:
       # The deploy key is what lets this job push release-X.Y; checkout keeps
       # it for the pushes of prepare-branch.sh.
@@ -147,18 +109,9 @@ jobs:
       - name: Check again that no release of the line is under way
         run: .github/scripts/prepare-busy.sh "$LINE"
 
-      - name: Move release-X.Y to the candidate, or onto main
-        run: |
-          set -euo pipefail
-          if [ -n "$CANDIDATE_SHA" ]; then
-            .github/scripts/prepare-branch.sh --candidate "$LINE" "$CANDIDATE_SHA"
-          else
-            .github/scripts/prepare-branch.sh "$LINE" "$MAIN_SHA" "$FIXED"
-          fi
+      - name: Move release-X.Y to the candidate
+        run: .github/scripts/prepare-branch.sh "$LINE" "$CANDIDATE_SHA"
 
       - name: Say what to do next
         run: |
-          if [ -z "$CANDIDATE_SHA" ]; then
-            echo "Start a prerelease run and wait until it is green: gh workflow run prerelease.yml --ref release-$LINE" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
           echo "release-$LINE is ready. With the release notes of v$VERSION on main, start the gate: gh workflow run release-gate.yml --ref release-$LINE -f version=$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -313,9 +313,8 @@ night (`.github/scripts/candidates.sh` lists them, see
    who use irsync and have not read the code. For a security fix, say what
    is safer now, and leave out how the problem could have been used.
 5. Commit it (`git commit -m 'Release notes for vX.Y.Z' -- CHANGELOG.md`)
-   in a pull request to `main`, also for a patch of an older line. The bump's
-   pull request will do when that goes to `main`. Say in it that the section
-   wants a read. The maintainer reviews it there.
+   in a pull request to `main`, also for a patch of an older line.
+   Say in it that the section wants a read. The maintainer reviews it there.
 
 The release gate refuses a version without its section
 (`.github/scripts/changelog-section.sh`). CI does not check it.
@@ -323,8 +322,9 @@ The release gate refuses a version without its section
 The bump script also sets the version that the READMEs and the book tell
 people to install (`.github/scripts/install-versions.sh`): they can't be
 changed once the release is published. When it lists lines such as "Until
-v0.1.0 is out", rewrite those on the bump branch. CI and the release gate
-refuse the release until that is done. Before a release, also read the
+v0.1.0 is out", rewrite those: on `main` before a stable candidate is made, or
+on the bump branch of a release without a candidate. CI and the release gate refuse the release
+until that is done. Before a release, also read the
 install pages for anything else the release makes untrue.
 
 ## Setup

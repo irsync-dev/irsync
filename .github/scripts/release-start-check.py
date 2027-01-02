@@ -86,8 +86,9 @@ def run(argv):
                         '.[].ref | ltrimstr("refs/heads/")', paginate=True)
     if branch not in heads:
         if re.fullmatch(r"[0-9]+\.[0-9]+\.0(-.*)?", version):
-            rl.error(f"The branch {branch} does not exist. Create it first: gh workflow run "
-                     f"release-prepare.yml --ref main -f version={version}")
+            rl.error(f"The branch {branch} does not exist. Create it from a release candidate "
+                     "first: gh workflow run release-prepare.yml --ref main -f "
+                     "candidate=CANDIDATE. To list them: .github/scripts/candidates.sh")
         else:
             rl.error(f"The branch {branch} does not exist. A patch needs it: release "
                      f"{branch.removeprefix('release-')}.0 first.")

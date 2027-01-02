@@ -3,8 +3,7 @@ name: Site
 # A push to main that touches the site, the book, or what the site check reads
 # (the CLI's flags, files the book refers to) builds it, checks it and deploys
 # it to staging (Worker irsync-dev, dev.irsync.org). So does a push that changes
-# Cargo.toml: the landing page shows the release versions, and a version bump
-# is such a push, so staging shows a release from its bump on. On a pull
+# Cargo.toml, which holds the version. On a pull
 # request that touches the same files, CI calls this workflow (its `site`
 # job), where only the build job runs: the build and the check, not the
 # deploy. `CI result` waits for it, so a wrong flag, a broken link or a site
