@@ -109,7 +109,7 @@ Cargo does not pick a beta on its own, so name the version; from v0.1.0 on,
 pages.
 
 ```sh
-cargo install irsync@0.1.0-beta.13 fileset@0.1.0-beta.13
+cargo install irsync@0.1.0-beta.14 fileset@0.1.0-beta.14
 ```
 
 ## A first sync

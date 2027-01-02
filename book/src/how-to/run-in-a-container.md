@@ -226,13 +226,13 @@ shows that the image is the one that workflow published.
 With the [GitHub CLI](https://cli.github.com/), logged in:
 
 ```sh
-gh attestation verify oci://ghcr.io/irsync-dev/irsync:0.1.0-beta.13 --repo irsync-dev/irsync
+gh attestation verify oci://ghcr.io/irsync-dev/irsync:0.1.0-beta.14 --repo irsync-dev/irsync
 ```
 
 With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), without a GitHub account:
 
 ```sh
-cosign verify ghcr.io/irsync-dev/irsync:0.1.0-beta.13 \
+cosign verify ghcr.io/irsync-dev/irsync:0.1.0-beta.14 \
   --certificate-identity-regexp '^https://github.com/irsync-dev/irsync/\.github/workflows/publish-container\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
