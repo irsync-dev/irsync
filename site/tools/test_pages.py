@@ -372,6 +372,21 @@ $ sudo apt install irsync""")
 $ sudo curl -fsSL https://dist.irsync.org/{repo} -o /etc/yum.repos.d/{repo}
 $ sudo dnf install irsync""")
 
+    def test_the_top_of_the_page_names_synology_too(self):
+        # #1460: the page is for Linux and Synology. The heading names
+        # neither; the lede, title and description name Synology too.
+        page = self.read("stable/index.html")
+        h1 = re.search(r'<h1 id="headline"[^>]*>(.*?)</h1>', page, re.S).group(1)
+        self.assertNotIn("apt", h1)
+        top = {
+            "lede": re.search(r'<p class="mt-4 max-w-\[36em\] text-lede">(.*?)</p>', page, re.S).group(1),
+            "title": re.search(r"<title>(.*?)</title>", page, re.S).group(1),
+            "description": re.search(r'<meta name="description" content="([^"]*)"', page).group(1),
+        }
+        for part, text in top.items():
+            with self.subTest(part):
+                self.assertIn("Synology", text)
+
     def test_the_synology_section_links_the_book_chapter(self):
         # ADR-0079-synology-packages. The sources themselves: above, with
         # the commands (an alpha has none, so its page names beta's). Built

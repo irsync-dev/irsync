@@ -1,4 +1,5 @@
-# dist.irsync.org, the page with the apt and dnf commands.
+# dist.irsync.org, the page with the apt and dnf commands and the Synology
+# package sources.
 # site/build.py runs Zola on a copy of this folder; see "The pages" in
 # book/src/contributing/website.md.
 base_url = "https://dist.irsync.org"
