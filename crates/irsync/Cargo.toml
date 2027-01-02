@@ -28,6 +28,7 @@ irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 
 [target.'cfg(target_env = "musl")'.dependencies]
+tikv-jemalloc-sys = { workspace = true }
 tikv-jemallocator = { workspace = true }
 
 [dev-dependencies]

@@ -4,7 +4,7 @@
 - **Date:** 2026-11-05
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-cli`, `area:perf`, `area:network`
-- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538), [#1051](https://github.com/irsync-dev/irsync/issues/1051), [#1395](https://github.com/irsync-dev/irsync/issues/1395)
+- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538), [#1051](https://github.com/irsync-dev/irsync/issues/1051), [#1395](https://github.com/irsync-dev/irsync/issues/1395), [#1468](https://github.com/irsync-dev/irsync/issues/1468)
 - **Pull requests:** none for the decisions of 2026-11-05 to 2026-11-09, which predate the project's pull requests. Later: [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#266](https://github.com/irsync-dev/irsync/pull/266), [#303](https://github.com/irsync-dev/irsync/pull/303), [#348](https://github.com/irsync-dev/irsync/pull/348), [#378](https://github.com/irsync-dev/irsync/pull/378), [#379](https://github.com/irsync-dev/irsync/pull/379), [#390](https://github.com/irsync-dev/irsync/pull/390)
 - **Supersedes:** none
 
@@ -1413,22 +1413,69 @@ alternating. Peak memory is the client's largest resident size, from
 | Client CPU, re-sync | 0.67 s | 0.53 s | 0.55 s |
 
 So on arm64 both sides save 13 to 15% of their CPU in a first copy and
-about a fifth in a re-sync, and the released build costs a client about
-130 MiB more at its peak. Building for 64 KiB pages is about 80 MiB of
-that, and saves no CPU.
+about a fifth in a re-sync, and a build for 64 KiB pages costs a client
+about 130 MiB more at its peak. The page size is about 80 MiB of that, and
+saves no CPU.
+
+A fourth round on 2027-01-02 ([#1468](https://github.com/irsync-dev/irsync/issues/1468)) looked for a cheaper arm64 build, on
+the same machine in the same way, with a copy of its `/usr` (1.9 GB,
+56,803 entries). Client peak, medians of 5 first copies and 10 re-syncs:
+
+| Client build | First copy | Re-sync |
+| --- | --- | --- |
+| musl's allocator | 170 MiB | 46 MiB |
+| jemalloc, 4 KiB pages | 217 MiB | 77 MiB |
+| jemalloc, 16 KiB pages | 264 MiB | 87 MiB |
+| jemalloc, 64 KiB pages | 295 MiB | 107 MiB |
+
+The CPU times of the three jemalloc builds differed by less than they vary.
+jemalloc's settings helped little. With 64 KiB pages, two arenas did
+nothing, and two arenas with a thread cache for blocks up to 4 KiB only
+(`narenas:2,tcache_max:4096`) saved about 40 MiB, which still leaves more
+than the 4 KiB build takes. With 4 KiB pages, a cache for blocks up to
+1 KiB only saved about 10 MiB.
+
+The build chosen from this, jemalloc for 4 KiB pages with a check of the
+page size at start, against the build before it; again medians of 5 first
+copies and 10 re-syncs, builds alternating:
+
+| | musl's allocator | jemalloc, 64 KiB pages | jemalloc, 4 KiB pages, with the check |
+| --- | --- | --- | --- |
+| Client peak, first copy | 162 MiB | 300 MiB | 208 MiB |
+| Client peak, re-sync | 46 MiB | 106 MiB | 78 MiB |
+| Daemon peak | 121 MiB | 320 MiB | 228 MiB |
+| Daemon CPU, first copy | 7.3 s | 7.1 s | 7.0 s |
+| Client CPU, first copy | 8.3 s | 8.0 s | 7.8 s |
+| Daemon CPU, re-sync | 0.46 s | 0.39 s | 0.37 s |
+| Client CPU, re-sync | 0.44 s | 0.38 s | 0.37 s |
+
+Both sides saved less CPU in a first copy than in the third round, 4 to
+5%; a re-sync still saved 16 to 20%.
+
+It was also started on emulated arm64 machines with a 16 KiB kernel
+(Debian's 6.12) and a 64 KiB one (Ubuntu's 7.0), and a push over loopback
+there made an equal copy. Without the check, the 4 KiB build stops at
+start on both, and the 16 KiB build on the 64 KiB kernel.
 
 `irsync` built for musl now uses jemalloc. Other builds, and
 `fileset`, keep their system's allocator.
 
 - **Its settings stay jemalloc's own.** Returning freed memory after 1 s
   instead of 10 s saved nothing that could be measured.
-- **The arm64 build is made for 64 KiB pages.** jemalloc takes the page
-  size of the machine that builds it and does not start on a kernel with
-  larger pages, and some arm64 kernels use 16 or 64 KiB. Built that way,
-  it works on every page size, for about 80 MiB more at a client's peak
-  than a build for 4 KiB pages, measured on arm64 (40 MiB on x86_64).
-  x86_64 kernels use 4 KiB pages, so that build keeps jemalloc's
-  default. The setting is in `.cargo/config.toml`.
+- **The arm64 build is made for 4 KiB pages, and checks at start**
+  (2027-01-02; before that it was made for 64 KiB). jemalloc takes the page
+  size of the machine that builds it and does not work on a kernel with
+  larger pages, and some arm64 kernels use 16 KiB (the Raspberry Pi 5's
+  default, Asahi) or 64 KiB. So `irsync` reads the page size before its
+  first allocation, and where it is larger than 4 KiB it uses musl's
+  allocator: no faster there than before jemalloc, but it works. A build for
+  64 KiB pages works everywhere, for about 90 MiB more at a client's peak on
+  every arm64 machine; one for 16 KiB costs about 50 MiB more and still needs
+  the check. The setting is in `.cargo/config.toml`, the check in
+  `crates/irsync/src/allocator.rs`. x86_64 kernels use 4 KiB pages.
+- **Where jemalloc is not used, its messages are turned off.** It sets
+  itself up before `main` whether it is used or not, and would print
+  "Unsupported system page size" at every start.
 - **The arm64 build's C code is compiled with `-mno-outline-atomics`.**
   GCC there turns atomic operations into calls to helpers in libgcc,
   which need glibc's `__getauxval`. With musl those do not link, and
@@ -1462,7 +1509,7 @@ that, and saves no CPU.
 - The index writes about 46% less to disk during a large push
   (decision 15).
 - A daemon on Linux uses 2 to 7% less CPU in a first copy on x86_64 and
-  about 15% less on arm64, and a fifth to a quarter less in a re-sync
+  4 to 15% less on arm64, and a fifth to a quarter less in a re-sync
   (decision 20).
 
 ### What gets worse, or harder
@@ -1497,8 +1544,9 @@ that, and saves no CPU.
   on a slow network share it may be slower unless `concurrent_opens` is
   raised (decision 18).
 - A client on Linux takes about 25 MiB more memory at its peak in a
-  large push on x86_64, and about 130 MiB more on arm64, where jemalloc
-  is built for 64 KiB pages (decision 20).
+  large push on x86_64, and about 45 MiB more on arm64 (decision 20).
+- On an arm64 kernel with 16 or 64 KiB pages irsync uses musl's allocator,
+  and saves none of that CPU (decision 20).
 - jemalloc is C code built from source, with its own configure script,
   in every Linux build (decision 20).
 

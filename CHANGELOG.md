@@ -78,7 +78,10 @@ time, and irsync runs on older Linux kernels.
   it took 5 s instead of 7 s. [#1392]
 - The Linux builds of each release use a faster memory allocator
   (jemalloc). A daemon needs about a quarter less CPU for a repeated sync.
-  A client uses about 25 MiB more memory at its peak. [#1395]
+  A client uses about 25 MiB more memory at its peak, on arm64 about
+  45 MiB. On an arm64 kernel with 16 or 64 KiB memory pages, such as the
+  Raspberry Pi 5's default one, irsync keeps the allocator it had.
+  [#1395] [#1468]
 
 ### Fixed
 

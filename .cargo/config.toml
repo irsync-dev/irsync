@@ -1,12 +1,14 @@
 [env]
 # jemalloc, the allocator of the Linux builds (ADR-0024, decision 20), is
-# built for the page size of the machine that builds it, and will not start
+# built for the page size of the machine that builds it, and does not work
 # on a kernel with larger pages. Some arm64 kernels use 16 or 64 KiB pages,
-# so the arm64 build is made for 64 KiB, which also works on smaller ones.
-# x86_64 kernels use 4 KiB: there the larger pages would cost a client about
-# 40 MiB more at its peak. jemalloc's build script reads only the name with
-# its target in front.
-AARCH64_UNKNOWN_LINUX_MUSL_JEMALLOC_SYS_WITH_LG_PAGE = "16"
+# so an arm64 machine that builds irsync may too. The build is always made
+# for 4 KiB (2 to the power of 12): larger ones cost a client up to 80 MiB
+# more at its peak. On a kernel with larger pages irsync uses musl's allocator
+# instead (crates/irsync/src/allocator.rs, which has the same number).
+# x86_64 kernels all use 4 KiB. jemalloc's build script reads only the name
+# with its target in front.
+AARCH64_UNKNOWN_LINUX_MUSL_JEMALLOC_SYS_WITH_LG_PAGE = "12"
 # GCC on arm64 turns atomic operations into calls to helpers in libgcc,
 # which need glibc's __getauxval: with musl they do not link, and jemalloc's
 # configure script then finds no atomics and stops. Built in place, they
