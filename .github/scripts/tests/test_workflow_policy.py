@@ -1465,8 +1465,8 @@ class PrepareTests(unittest.TestCase):
     def test_starts_only_by_hand(self):
         on = triggers(self.wf())
         self.assertEqual(set(on), {"workflow_dispatch"})
-        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), 
-                         {"candidate", "version", "fixed-branch"})
+        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"candidate"})
+        self.assertTrue(on["workflow_dispatch"]["inputs"]["candidate"]["required"])
 
     def test_one_run_at_a_time(self):
         self.assertEqual(self.wf()["concurrency"],
@@ -1495,7 +1495,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_push_job_checks_again_right_before_it_pushes(self):
         # The approval can take hours: a draft, a pin or a gate run may have
-        # appeared, and main may have moved, since the check job.
+        # appeared since the check job.
         job = jobs(self.wf())["push"]
         # Drafts are visible only with write access; runs need actions: read.
         self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
@@ -1503,10 +1503,8 @@ class PrepareTests(unittest.TestCase):
         busy = next(i for i, r in enumerate(runs) if "prepare-busy.sh" in r)
         push = next(i for i, r in enumerate(runs) if "prepare-branch.sh" in r)
         self.assertLess(busy, push)
-        self.assertIn('"$MAIN_SHA"', runs[push])
-        self.assertEqual(job["env"]["MAIN_SHA"], "${{ github.sha }}")
-        # A candidate by the commit that was checked, never by its name.
-        self.assertIn('--candidate "$LINE" "$CANDIDATE_SHA"', runs[push])
+        # The candidate by the commit that was checked, never by its name.
+        self.assertIn('prepare-branch.sh "$LINE" "$CANDIDATE_SHA"', runs[push])
         self.assertEqual(job["env"]["CANDIDATE_SHA"], "${{ needs.check.outputs.candidate }}")
         self.assertNotIn("inputs.candidate", job_text(self.NAME, "push"))
 

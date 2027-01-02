@@ -129,7 +129,7 @@ class DesiredTests(unittest.TestCase):
         self.assertEqual(rs["Release branches"]["rules"], rs["main"]["rules"])
 
     def test_release_branches_bypass_only_deploy_keys(self):
-        # release-prepare.yml rebases release-X.Y with the deploy key.
+        # release-prepare.yml moves release-X.Y with the deploy key.
         rs = gs.desired(1)[REPO]["rulesets"]
         self.assertEqual(rs["Release branches"]["bypass_actors"],
                          [{"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}])

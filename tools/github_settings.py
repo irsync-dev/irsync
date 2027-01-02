@@ -100,8 +100,8 @@ def desired(maintainer_id, candidate_app_id=None):
                     "pull_request": {"required_approving_review_count": 0},
                     "required_status_checks": {"contexts": [REQUIRED_CHECK]},
                 })),
-                # Only the deploy key gets past, for release-prepare.yml's
-                # rebase of release-X.Y onto main.
+                # Only the deploy key gets past: release-prepare.yml moves
+                # release-X.Y to a release candidate with it.
                 "Release branches": ruleset("branch", ["refs/heads/release-*"], dict(protect, **{
                     "pull_request": {"required_approving_review_count": 0},
                     "required_status_checks": {"contexts": [REQUIRED_CHECK]},

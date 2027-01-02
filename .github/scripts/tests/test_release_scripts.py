@@ -286,32 +286,34 @@ class BumpVersionTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_commits_on_a_bump_branch(self):
-        main = self.run_ok("git", "rev-parse", "main").strip()
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        base = self.run_ok("git", "rev-parse", "release-1.2").strip()
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(),
-                         "bump-v1.3.0-beta.1")
-        self.assertEqual(self.run_ok("git", "rev-parse", "main").strip(), main)
+                         "bump-v1.2.4")
+        self.assertEqual(self.run_ok("git", "rev-parse", "release-1.2").strip(), base)
 
     def test_hint_goes_through_a_pull_request(self):
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("git push -u origin bump-v1.3.0-beta.1", r.stdout)
-        self.assertIn("gh pr create --fill --base main", r.stdout)
-        self.assertIn("gh workflow run release-gate.yml --ref release-1.3 -f version=1.3.0-beta.1",
+        self.assertIn("git push -u origin bump-v1.2.4", r.stdout)
+        self.assertIn("gh pr create --fill --base release-1.2", r.stdout)
+        self.assertIn("gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.4",
                       r.stdout)
         # The gate ends at a draft; signing it is the last step.
         self.assertEqual(r.stdout.rstrip().splitlines()[-1].strip(),
-                         ".github/scripts/sign-release.sh --publish 1.3.0-beta.1")
+                         ".github/scripts/sign-release.sh --publish 1.2.4")
         self.assertNotIn("git tag", r.stdout)
         self.assertNotIn("git push origin main", r.stdout)
 
     def test_hint_asks_for_the_release_notes(self):
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("'## v1.3.0-beta.1'", r.stdout)
+        self.assertIn("'## v1.2.4'", r.stdout)
         # They are no part of the build: only the gate needs them (ADR-0075).
-        self.assertLess(r.stdout.index("release-prepare.yml"), r.stdout.index("CHANGELOG.md"))
         self.assertLess(r.stdout.index("CHANGELOG.md"), r.stdout.index("release-gate.yml"))
 
     def notes_on_main(self, version):
@@ -320,13 +322,6 @@ class BumpVersionTests(unittest.TestCase):
         self.run_ok("git", "add", "CHANGELOG.md")
         self.run_ok("git", "commit", "-q", "-m", "notes")
         self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
-
-    def test_hint_is_quiet_when_the_notes_are_written(self):
-        self.notes_on_main("1.3.0-beta.1")
-        r = self.bump("1.3.0-beta.1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("CHANGELOG.md", r.stdout)
-        self.assertIn("Next:\n  git push -u origin bump-v1.3.0-beta.1", r.stdout)
 
     def test_a_patch_takes_its_notes_from_main(self):
         # Notes on the release branch alone do not count: the gate reads main's.
@@ -345,37 +340,39 @@ class BumpVersionTests(unittest.TestCase):
         r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("CHANGELOG.md", r.stdout)
-
+        self.assertIn("Next:\n  git push -u origin bump-v1.2.4", r.stdout)
     def test_bumps_and_commits(self):
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         cargo = self.read("Cargo.toml")
-        self.assertIn('[workspace.package]\nedition = "2021"\nversion = "1.3.0-beta.1"\n', cargo)
+        self.assertIn('[workspace.package]\nedition = "2021"\nversion = "1.2.4"\n', cargo)
         self.assertIn('[workspace.metadata.other]\nversion = "9.9.9"\n', cargo)
         dist = self.read("packaging/dist/dist.toml")
         self.assertTrue(dist.startswith("# Keep `version` equal"), dist)
-        self.assertIn('version = "1.3.0-beta.1"\nlicense = "MIT"\n', dist)
-        self.assertIn('name = "a"\nversion = "1.3.0-beta.1"\n', self.read("Cargo.lock"))
+        self.assertIn('version = "1.2.4"\nlicense = "MIT"\n', dist)
+        self.assertIn('name = "a"\nversion = "1.2.4"\n', self.read("Cargo.lock"))
         # The fuzz targets' own lock file too: CI builds them with --locked.
-        self.assertIn('name = "a"\nversion = "1.3.0-beta.1"\n', self.read("fuzz/Cargo.lock"))
+        self.assertIn('name = "a"\nversion = "1.2.4"\n', self.read("fuzz/Cargo.lock"))
         self.run_ok("cargo", "metadata", "--locked", "--format-version", "1",
                     "--manifest-path", "fuzz/Cargo.toml")
-        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.3.0-beta.1\n")
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.2.4\n")
         self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
         self.assertEqual(self.run_ok("git", "show", "--name-only", "--format=").split(),
                          ["Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock", "packaging/dist/dist.toml"])
-        self.run_ok(CHECK, "--versions", "v1.3.0-beta.1")
+        self.run_ok(CHECK, "--versions", "v1.2.4")
 
     def test_sets_the_version_the_documentation_installs(self):
         self.write("README.md", "cargo install irsync@1.2.3\n")
         self.write("book/src/introduction.md", "cargo install irsync@1.2.3 fileset@1.2.3\n")
         self.run_ok("git", "add", "-A")
         self.run_ok("git", "commit", "-q", "-m", "docs")
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.read("README.md"), "cargo install irsync@1.3.0-beta.1\n")
+        self.assertEqual(self.read("README.md"), "cargo install irsync@1.2.4\n")
         self.assertEqual(self.read("book/src/introduction.md"),
-                         "cargo install irsync@1.3.0-beta.1 fileset@1.3.0-beta.1\n")
+                         "cargo install irsync@1.2.4 fileset@1.2.4\n")
         self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
         self.assertNotIn("install-versions.sh", r.stdout)
 
@@ -383,6 +380,8 @@ class BumpVersionTests(unittest.TestCase):
         self.write("README.md", "Until v1.3.0 is out, use a beta.\ncargo install irsync@1.2.3\n")
         self.run_ok("git", "add", "-A")
         self.run_ok("git", "commit", "-q", "-m", "docs")
+        self.set_main_version("1.4.0-alpha.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.3")
         r = self.bump("1.3.0")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('README.md:1: "Until v1.3.0"', r.stderr)
@@ -397,10 +396,11 @@ class BumpVersionTests(unittest.TestCase):
                    'a = { path = "a", version = "1.2.3" }\n')
         self.run_ok("git", "commit", "-q", "-am", "path dependency")
         self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         cargo = self.read("Cargo.toml")
-        self.assertIn('a = { path = "a", version = "1.3.0-beta.1" }\n', cargo)
+        self.assertIn('a = { path = "a", version = "1.2.4" }\n', cargo)
         self.assertIn('prost = "0.14"\n', cargo)
         self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
 
@@ -412,7 +412,8 @@ class BumpVersionTests(unittest.TestCase):
                    'a = { path = "a",\n  version = "1.2.3" }\n')
         self.run_ok("git", "commit", "-q", "-am", "multi-line path dependency")
         self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
-        r = self.bump("1.3.0-beta.1")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('"a"', r.stderr)
         self.assertIn("multi-line", r.stderr)
@@ -525,11 +526,21 @@ class BumpVersionTests(unittest.TestCase):
         self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.2.4-dev\n")
 
     def test_release_bump_from_a_dev_version(self):
-        self.release_on_main("1.3.0-beta.2.dev")
-        r = self.bump("1.3.0-beta.3")
+        self.release_on_main("1.2.4-dev")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        r = self.bump("1.2.4")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('version = "1.3.0-beta.3"\n', self.read("Cargo.toml"))
-        self.assertIn("gh pr create --fill --base main", r.stdout)
+        self.assertIn('version = "1.2.4"\n', self.read("Cargo.toml"))
+        self.assertIn("gh pr create --fill --base release-1.2", r.stdout)
+
+    def test_a_release_of_mains_line_needs_a_candidate(self):
+        # On main and on a release branch alike (ADR-0075).
+        for branch in ["main", "release-1.3"]:
+            self.run_ok("git", "switch", "-q", "-C", branch)
+            for version in ["1.3.0-beta.1", "1.3.0"]:
+                with self.subTest(branch=branch, version=version):
+                    self.assert_refused(self.bump(version), "candidates.sh")
+                    self.assertEqual(self.run_ok("git", "branch", "--list", "bump-*"), "")
 
     def test_same_version(self):
         self.assert_refused(self.bump("1.2.3"), "already 1.2.3")
@@ -551,33 +562,17 @@ class BumpVersionTests(unittest.TestCase):
         self.assertIn("--base release-1.2", r.stdout)
         self.assertIn("--ref release-1.2", r.stdout)
 
-    def test_prerelease_not_on_release_branch(self):
-        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
-        r = self.bump("1.3.0-beta.1")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("git switch main", r.stderr)
-
-    def test_prints_prepare_then_gate(self):
-        self.release_on_main("1.3.0-alpha.1")
-        r = self.bump("1.3.0-beta.1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        prepare = "gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1"
-        gate = "gh workflow run release-gate.yml --ref release-1.3 -f version=1.3.0-beta.1"
-        self.assertIn(prepare, r.stdout)
-        self.assertIn(gate, r.stdout)
-        self.assertLess(r.stdout.index(prepare), r.stdout.index(gate))
-        self.assertIn("gh pr create --fill --base main", r.stdout)
-
     def test_line_main_has_left(self):
         self.set_main_version("1.4.0-alpha.1")
         r = self.bump("1.3.0")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("release-1.3", r.stderr)
-
-    def test_patch_prints_no_prepare(self):
-        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
-        r = self.bump("1.2.4")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.3")
+        r = self.bump("1.3.0")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("gh pr create --fill --base release-1.3", r.stdout)
+        self.assertIn("gh workflow run release-gate.yml --ref release-1.3 -f version=1.3.0",
+                      r.stdout)
         self.assertNotIn("release-prepare.yml", r.stdout)
 
     def test_no_origin_main(self):
@@ -1190,21 +1185,26 @@ class BumpBranchTests(unittest.TestCase):
         return run_program([BUMP_BRANCH, version, main_version], capture_output=True, text=True)
 
     def test_bump_branches(self):
-        for version, main_version, want in [("1.3.0-beta.1", "1.3.0-alpha.2", "main"),
-                                            ("1.3.0", "1.3.0-beta.2", "main"),
-                                            ("1.3.0-alpha.1", "1.2.4", "main"),
-                                            ("1.3.0-beta.3", "1.4.0-alpha.1", "release-1.3"),
+        for version, main_version, want in [("1.3.0-beta.3", "1.4.0-alpha.1", "release-1.3"),
                                             ("1.3.0", "1.4.0-alpha.1", "release-1.3"),
                                             ("1.3.0", "2.0.0-alpha.1", "release-1.3"),
                                             ("1.3.1", "1.3.0", "release-1.3"),
                                             ("1.3.1", "1.3.1", "release-1.3"),
                                             # main on a dev version (ADR-0047)
-                                            ("1.3.0-beta.3", "1.3.0-beta.2.dev", "main"),
-                                            ("1.3.0", "1.3.0-beta.2.dev", "main"),
-                                            ("1.4.0-alpha.1", "1.3.1-dev", "main"),
+                                            ("1.3.0", "1.4.0-alpha.1.dev", "release-1.3"),
                                             ("1.3.1", "1.3.1-dev", "release-1.3")]:
             r = self.bump_branch(version, main_version)
             self.assertEqual((r.returncode, r.stdout), (0, want + "\n"), (version, main_version))
+
+    def test_a_release_of_mains_line_needs_a_candidate(self):
+        for version, main_version in [("1.3.0-beta.1", "1.3.0-alpha.2"), ("1.3.0", "1.3.0-beta.2"),
+                                      ("1.3.0-alpha.1", "1.2.4"),
+                                      ("1.3.0-beta.3", "1.3.0-beta.2.dev"),
+                                      ("1.3.0", "1.3.0-beta.2.dev"),
+                                      ("1.4.0-alpha.1", "1.3.1-dev")]:
+            r = self.bump_branch(version, main_version)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), (version, main_version))
+            self.assertIn("candidates.sh", r.stderr)
 
     def test_bad_input(self):
         for version, main_version in [("1.3", "1.3.0"), ("v1.3.0", "1.3.0"),
@@ -1531,11 +1531,6 @@ class PrepareCheckTests(FakeGh):
         self.set_state(releases={"v1.3.0-alpha.1": REL}, tags=["v1.3.0-alpha.1"],
                        branches=["main", "release-1.3"])
 
-    def check(self, version, fixed=None, files=None):
-        files = files or version
-        d = version_fixture(self, files, files)
-        return self.run_script(PREP_CHECK, version, *([fixed] if fixed is not None else []), cwd=d)
-
     def update_state(self, **kw):
         state = self.state()
         state.update(kw)
@@ -1547,103 +1542,6 @@ class PrepareCheckTests(FakeGh):
         for m in messages:
             self.assertIn(m, r.stderr)
         self.assertEqual(r.stdout, "")
-
-    def test_ok(self):
-        r = self.check("1.3.0-beta.1")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "line=1.3\nbranch=release-1.3\nfixed=\n"
-                         "version=1.3.0-beta.1\ncandidate=\n")
-
-    def test_new_line_ok(self):
-        # The first release of a line: no branch, no tags yet.
-        self.set_state(releases={}, tags=[], branches=["main"])
-        r = self.check("1.4.0-alpha.1")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "line=1.4\nbranch=release-1.4\nfixed=\n"
-                         "version=1.4.0-alpha.1\ncandidate=\n")
-
-    def test_not_on_main(self):
-        self.env["GITHUB_REF"] = "refs/heads/release-1.3"
-        self.assert_refused(self.check("1.3.0-beta.1"), "--ref main")
-
-    def test_patch_refused(self):
-        self.assert_refused(self.check("1.3.1"),
-                            "gh workflow run release-gate.yml --ref release-1.3 -f version=1.3.1")
-
-    def test_main_not_bumped(self):
-        self.assert_refused(self.check("1.3.0-beta.1", files="1.3.0-alpha.1"),
-                            "bump-version.sh 1.3.0-beta.1")
-
-    def test_main_left_the_line(self):
-        self.assert_refused(self.check("1.3.0", files="1.4.0-alpha.1"), "--base release-1.3",
-                            "--ref release-1.3")
-
-    def test_stable_out_refused(self):
-        self.update_state(releases={"v1.3.0": REL}, tags=["v1.3.0"])
-        self.assert_refused(self.check("1.3.0-beta.3"), "v1.3.0")
-
-    def test_tag_exists_refused(self):
-        self.update_state(releases={"v1.3.0-beta.1": REL}, tags=["v1.3.0-alpha.1", "v1.3.0-beta.1"])
-        self.assert_refused(self.check("1.3.0-beta.1"), "v1.3.0-beta.1")
-
-    def test_order_refused(self):
-        self.update_state(tags=["v1.3.0-beta.2"])
-        self.assert_refused(self.check("1.3.0-alpha.2"), "v1.3.0-beta.2")
-
-    def test_draft_refused(self):
-        self.update_state(releases={"v1.3.0-alpha.1": REL,
-                                    "v1.3.0-beta.1": dict(REL, isDraft=True)})
-        self.assert_refused(self.check("1.3.0-beta.2"), "v1.3.0-beta.1")
-
-    def test_draft_of_other_line_is_fine(self):
-        self.update_state(releases={"v1.3.0-alpha.1": REL,
-                                    "v1.30.0-beta.1": dict(REL, isDraft=True)})
-        self.assertEqual(self.check("1.3.0-beta.1").returncode, 0)
-
-    def test_gate_running_refused(self):
-        for status in ["queued", "in_progress", "waiting"]:
-            with self.subTest(status=status):
-                self.update_state(runs=[{"workflow": "release-gate.yml", "status": "completed"},
-                                        {"workflow": "release-gate.yml", "status": status}])
-                self.assert_refused(self.check("1.3.0-beta.1"), "release gate")
-
-    def test_finished_gate_is_fine(self):
-        self.update_state(runs=[{"workflow": "release-gate.yml", "status": "completed"},
-                                {"workflow": "site.yml", "status": "in_progress"}])
-        self.assertEqual(self.check("1.3.0-beta.1").returncode, 0)
-
-    def test_failed_lookup_stops(self):
-        for path in ["git/matching-refs/tags/", "releases"]:
-            with self.subTest(path=path):
-                self.update_state(api_fails=[path])
-                self.assert_refused(self.check("1.3.0-beta.1"), "Could not read")
-
-    def test_failed_fixed_branch_lookup_stops(self):
-        self.update_state(branches=["main", "release-1.3", "fix-1.3"],
-                          api_fails=["git/matching-refs/heads/"])
-        self.assert_refused(self.check("1.3.0-beta.1", "fix-1.3"), "Could not read")
-
-    def test_fixed_branch_name_refused(self):
-        for fixed in ["release-1.3-fix", "release-1.3", "pinned/x", "main", "-x", "a b", "a;b"]:
-            with self.subTest(fixed=fixed):
-                self.update_state(calls=[])
-                self.assert_refused(self.check("1.3.0-beta.1", fixed))
-                self.assertEqual(self.state()["calls"], [])
-
-    def test_fixed_branch_missing(self):
-        self.assert_refused(self.check("1.3.0-beta.1", "fix-1.3"), "fix-1.3")
-
-    def test_fixed_branch_ok(self):
-        self.update_state(branches=["main", "release-1.3", "fix-1.3"])
-        r = self.check("1.3.0-beta.1", "fix-1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "line=1.3\nbranch=release-1.3\nfixed=fix-1.3\n"
-                         "version=1.3.0-beta.1\ncandidate=\n")
-
-    def test_empty_fixed_branch_is_none(self):
-        r = self.check("1.3.0-beta.1", "")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("fixed=\n", r.stdout)
 
     CANDIDATE = "candidate-1.3-20261231"
 
@@ -1660,14 +1558,23 @@ class PrepareCheckTests(FakeGh):
                               "parents": [{"sha": "d" * 40}]}},
             "statuses": {sha: [status] if state else []}, **kw})
         d = version_fixture(self, "1.3.0-alpha.1.dev", "1.3.0-alpha.1.dev")
-        return self.run_script(PREP_CHECK, "--candidate", name, cwd=d)
+        return self.run_script(PREP_CHECK, name, cwd=d)
 
     def test_candidate_ok(self):
         for name in [self.CANDIDATE, self.CANDIDATE + "-2"]:
             r = self.candidate(name)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(r.stdout, "line=1.3\nbranch=release-1.3\nfixed=\n"
+            self.assertEqual(r.stdout, "line=1.3\nbranch=release-1.3\n"
                              f"version=1.3.0-beta.1\ncandidate={'c' * 40}\n")
+
+    def test_candidate_of_a_new_line(self):
+        # The first release of a line: no branch, no tags yet.
+        name = "candidate-1.4-20261231"
+        r = self.candidate(name, version="1.4.0-alpha.1", releases={}, tags=[],
+                           branches=["main", name])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "line=1.4\nbranch=release-1.4\n"
+                         f"version=1.4.0-alpha.1\ncandidate={'c' * 40}\n")
 
     def test_candidate_not_on_main(self):
         self.env["GITHUB_REF"] = "refs/heads/candidate-1.3-20261231"
@@ -1705,9 +1612,12 @@ class PrepareCheckTests(FakeGh):
     def test_candidate_while_a_release_is_under_way(self):
         self.assert_refused(
             self.candidate(releases={"v1.3.0-beta.1": dict(REL, isDraft=True)}), "is waiting")
+        self.assert_refused(
+            self.candidate(releases={}, runs=[{"workflow": "release-gate.yml",
+                                               "status": "in_progress"}]), "release gate")
 
     def test_candidate_failed_lookup_stops(self):
-        for path in ["git/matching-refs/heads/", "git/matching-refs/tags/", "commits/"]:
+        for path in ["git/matching-refs/heads/", "git/matching-refs/tags/", "commits/", "releases"]:
             with self.subTest(path=path):
                 self.assert_refused(self.candidate(api_fails=[path]), "Could not read")
 
@@ -1755,8 +1665,8 @@ class PrepareBranchTests(unittest.TestCase):
                            cwd=self.origin, env=self.env, capture_output=True, text=True)
         return r.stdout.strip() or None
 
-    def prepare(self, *args, hook=None, main=None):
-        """Runs the script; main is the commit the checks saw (default: main now)."""
+    def prepare(self, sha, line="1.3", hook=None):
+        """Runs the script, to move release-LINE to sha."""
         work = os.path.join(self.tmp, "work")
         remove_tree(work)
         self.git(self.tmp, "clone", "-q", self.origin, work)
@@ -1765,10 +1675,7 @@ class PrepareBranchTests(unittest.TestCase):
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(hook)
             os.chmod(path, 0o755)
-        if main is None:
-            main = self.remote("main")
-        line, *rest = args
-        return run_program([PREP_BRANCH, line, main, *rest], cwd=work, env=self.env,
+        return run_program([PREP_BRANCH, line, sha], cwd=work, env=self.env,
                               capture_output=True, text=True)
 
     def own_commit(self):
@@ -1779,62 +1686,9 @@ class PrepareBranchTests(unittest.TestCase):
         self.on("main")
         return sha
 
-    def test_creates_branch(self):
-        r = self.prepare("1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote("release-1.3"), self.remote("main"))
-        self.assertIn("created release-1.3", r.stdout)
-
-    def test_fast_forward(self):
-        self.push("main:release-1.3")
-        self.commit("g.txt", "g\n", "main moves on")
-        self.push("main")
-        r = self.prepare("1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote("release-1.3"), self.remote("main"))
-
-    def test_rebase_keeps_own_commit(self):
-        self.own_commit()
-        self.commit("g.txt", "g\n", "main moves on")
-        self.push("main")
-        r = self.prepare("1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        tip = self.remote("release-1.3")
-        self.assertEqual(self.git(self.origin, "rev-parse", tip + "^"), self.remote("main"))
-        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", tip), "A fix only for 1.3")
-        self.assertEqual(self.git(self.origin, "show", tip + ":fix.txt"), "fix")
-        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%cn", tip), "irsync release bot")
-        self.assertIn("rebased release-1.3", r.stdout)
-
-    def test_rebase_drops_commit_main_has(self):
-        sha = self.own_commit()
-        self.git(self.dev, "cherry-pick", sha)
-        self.push("main")
-        r = self.prepare("1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote("release-1.3"), self.remote("main"))
-
-    def conflict(self):
-        self.on("release-1.3", "main")
-        self.commit("f.txt", "one\nTWO on 1.3\nthree\n", "Change two for 1.3")
-        self.push("release-1.3")
-        self.on("main")
-        self.commit("f.txt", "one\nTWO on main\nthree\n", "Change two on main")
-        self.push("main")
-
-    def test_conflict_changes_nothing(self):
-        self.conflict()
-        before = self.remote("release-1.3")
-        r = self.prepare("1.3")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertEqual(self.remote("release-1.3"), before)
-        self.assertIn("f.txt", r.stderr)
-        self.assertIn("fixed-branch=", r.stderr)
-
     def test_lease_protects(self):
-        self.own_commit()
-        self.commit("g.txt", "g\n", "main moves on")
-        self.push("main")
+        self.push("main:release-1.3")
+        candidate = self.make_candidate()
         # Someone pushes to release-1.3 while the script is about to push.
         other = os.path.join(self.tmp, "other")
         # Forward slashes: the hook is sh, which reads a backslash as an escape.
@@ -1844,66 +1698,9 @@ class PrepareBranchTests(unittest.TestCase):
                 "git switch -q release-1.3\n"
                 "git -c user.name=o -c user.email=o@example.com commit -q --allow-empty -m late\n"
                 "git push -q origin release-1.3\n")
-        r = self.prepare("1.3", hook=hook)
+        r = self.prepare(candidate, hook=hook)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", "release-1.3"), "late")
-
-    def fixed(self, base, subjects_and_texts, name="fix-1.3"):
-        self.on(name, base)
-        for subject, text in subjects_and_texts:
-            self.commit("f.txt", text, subject)
-        self.push(name)
-        self.on("main")
-
-    def test_fixed_branch_ok(self):
-        self.conflict()
-        self.fixed("main", [("Change two for 1.3", "one\nTWO on both\nthree\n")])
-        tip = self.remote("fix-1.3")
-        r = self.prepare("1.3", "fix-1.3")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote("release-1.3"), tip)
-        self.assertIsNone(self.remote("fix-1.3"))
-
-    def test_fixed_branch_adds_commit_refused(self):
-        self.conflict()
-        before = self.remote("release-1.3")
-        self.fixed("main", [("Change two for 1.3", "one\nTWO on both\nthree\n"),
-                            ("Something new", "one\nTWO\nthree\n")])
-        r = self.prepare("1.3", "fix-1.3")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertEqual(self.remote("release-1.3"), before)
-        self.assertIsNotNone(self.remote("fix-1.3"))
-
-    def test_fixed_branch_not_on_main_refused(self):
-        self.conflict()
-        before = self.remote("release-1.3")
-        self.fixed("main~1", [("Change two for 1.3", "one\nTWO on both\nthree\n")])
-        r = self.prepare("1.3", "fix-1.3")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertEqual(self.remote("release-1.3"), before)
-
-    def test_fixed_branch_with_merge_refused(self):
-        self.conflict()
-        before = self.remote("release-1.3")
-        self.on("side", "main")
-        self.commit("s.txt", "s\n", "Change two for 1.3")
-        self.on("fix-1.3", "main")
-        self.git(self.dev, "merge", "-q", "--no-ff", "-m", "merge", "side")
-        self.push("fix-1.3")
-        r = self.prepare("1.3", "fix-1.3")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertEqual(self.remote("release-1.3"), before)
-
-    def test_main_moved_since_the_check(self):
-        self.own_commit()
-        checked = self.remote("main")
-        before = self.remote("release-1.3")
-        self.commit("g.txt", "g\n", "main moves on")
-        self.push("main")
-        r = self.prepare("1.3", main=checked)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("main moved", r.stderr)
-        self.assertEqual(self.remote("release-1.3"), before)
 
     def make_candidate(self, base="main", name="candidate-1.3-20261231", version="1.3.0-beta.1"):
         """A candidate on GitHub: one commit on top of base."""
@@ -1913,18 +1710,15 @@ class PrepareBranchTests(unittest.TestCase):
         self.on("main")
         return sha
 
-    def promote(self, sha, line="1.3"):
-        return self.prepare("--candidate", sha, main=line)
-
     def assert_moved(self, sha):
-        r = self.promote(sha)
+        r = self.prepare(sha)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.remote("release-1.3"), sha)
         return r
 
     def assert_stays(self, sha, *messages):
         before = self.remote("release-1.3")
-        r = self.promote(sha)
+        r = self.prepare(sha)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         for m in messages:
             self.assertIn(m, r.stderr)
@@ -2008,15 +1802,13 @@ class PrepareBranchTests(unittest.TestCase):
             with self.subTest(message=message, sha=sha):
                 self.assert_stays(sha, message)
 
-    def test_bad_main_sha(self):
-        r = self.prepare("1.3", main="nonsense")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIsNone(self.remote("release-1.3"))
-
-    def test_bad_arguments(self):
-        for args in [("1.3.0",), ("x",), ("1.3", "pinned/x"), ("1.3", "main")]:
-            with self.subTest(args=args):
-                self.assertNotEqual(self.prepare(*args).returncode, 0)
+    def test_bad_line(self):
+        candidate = self.make_candidate()
+        for line in ["1.3.0", "x", ""]:
+            with self.subTest(line=line):
+                r = self.prepare(candidate, line=line)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("is not a release line", r.stderr)
 
 
 class PrepareBusyTests(FakeGh):
@@ -2115,8 +1907,7 @@ class StartCheckTests(FakeGh):
         self.set_state(releases={}, tags=[], branches=["main"])
         r = self.start("1.3.0-beta.1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1",
-                      r.stderr)
+        self.assertIn("gh workflow run release-prepare.yml --ref main -f candidate=", r.stderr)
 
     def test_order_refused(self):
         self.set_state(releases={"v1.3.0": REL}, tags=["v1.3.0"], branches=["main", "release-1.3"])

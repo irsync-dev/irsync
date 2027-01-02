@@ -154,26 +154,24 @@ left, see [Releasing without a candidate](#releasing-without-a-candidate).
 
 ### Releasing without a candidate
 
-Here the version is bumped with a pull request, and you start the prerelease run
-yourself. Where the bump goes depends on the release:
+Here the version is bumped with a pull request to `release-X.Y`, and you start
+the prerelease run yourself. Two kinds of release are made this way:
 
-- **A patch** (`X.Y.Z` with `Z` above 0): to `release-X.Y`.
-- **`main` has left the line**, such as when it holds `1.4.0-alpha.1` while
-  `1.3` is still in beta: to `release-X.Y`, which does not move with `main`
-  any more.
-- **`main` is on the line**: to `main`. Use this only when no candidate can be
-  made.
+- **A patch** (`X.Y.Z` with `Z` above 0).
+- **A release of a line `main` has left**, such as when `main` holds
+  `1.4.0-alpha.1` while `1.3` is still in beta. `release-1.3` does not move
+  with `main` any more.
 
-[`bump-version.sh`](../../../.github/scripts/bump-version.sh) works out which case it is, from the version and from
-`origin/main`, and prints the right commands.
+Any other alpha, beta or `X.Y.0` needs a candidate:
+[`bump-version.sh`](../../../.github/scripts/bump-version.sh) refuses it. It works that out from the version and
+from `origin/main`.
 
-1. Fetch, and switch to the branch the bump goes to, up to date and with no
-   uncommitted changes. Run the bump script with the new version, without
-   the `v`:
+1. Fetch, and switch to `release-X.Y`, up to date and with no uncommitted
+   changes. Run the bump script with the new version, without the `v`:
 
    ```sh
    git fetch origin
-   git switch main && git pull --ff-only     # or release-1.2
+   git switch release-1.2 && git pull --ff-only
    .github/scripts/bump-version.sh 1.2.3
    ```
 
@@ -185,31 +183,17 @@ yourself. Where the bump goes depends on the release:
    It commits these files as `Release v1.2.3` on a new branch,
    `bump-v1.2.3`. It doesn't push or tag. It prints the commands for the
    next steps, and any line of the documentation you have to rewrite first.
-2. Open a pull request against the branch the bump goes to. Use `--base`:
+2. Open a pull request against `release-X.Y`. Use `--base`:
 
    ```sh
    git push -u origin bump-v1.2.3
-   gh pr create --fill --base main           # or release-1.2
+   gh pr create --fill --base release-1.2
    ```
 
 3. Wait for its `CI result` check to pass. That includes the `release build`
    jobs, which run the Linux release build the way the release will. Then
-   merge it: `gh pr merge --merge`. On `main`, the merge also rebuilds the
-   site: [dev.irsync.org](https://dev.irsync.org/) shows the new version
-   and its documentation from then on, before it is published (see
-   [The release versions](website.md#the-release-versions) and
-   [The books](website.md#the-books)). Until the release is published,
-   the site cannot be promoted to irsync.org.
-4. Only if the bump went to `main`, bring `release-X.Y` up to `main`:
-
-   ```sh
-   gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1
-   ```
-
-   After your approval it creates `release-1.3` at `main`, or rebases it onto
-   `main`. If the rebase conflicts, it pushes nothing; see
-   [If the rebase conflicts](#if-the-rebase-conflicts).
-5. Start a prerelease run on `release-X.Y` and wait for it to pass. It runs
+   merge it: `gh pr merge --merge`.
+4. Start a prerelease run on `release-X.Y` and wait for it to pass. It runs
    the full tests and builds every release file:
 
    ```sh
@@ -219,11 +203,10 @@ yourself. Where the bump goes depends on the release:
 
    An earlier green run of the branch will do too, if nothing was added to
    the branch since.
-6. Write the release notes on `main`, also for a patch, and go on with step 4
+5. Write the release notes on `main`, also for a patch, and go on with step 4
    of [Cutting a release](#cutting-a-release).
 
-A bump that lands on `release-X.Y` does not rebuild the site, but
-publishing the release does.
+The bump does not rebuild the site, but publishing the release does.
 
 ### The next release
 
@@ -327,8 +310,8 @@ released ([ADR-0047](../../../docs/adr/ADR-0047-dev-version-after-each-release.m
 `X.Y.Z-beta.N.dev` after a pre-release such as `X.Y.Z-beta.N`, and
 `X.Y.(Z+1)-dev` after a stable `X.Y.Z`. `bump-version.sh --dev` makes
 the change, and sets the version the documentation tells people to install to
-the release. With releases made from candidates, `main` goes from one such
-version to the next and never holds the version of a release.
+the release. `main` goes from one such version to the next and never holds the
+version of a release.
 
 The reason is crates.io. CI packs every crate and builds each one from its
 packed files. When a crate's version is already on crates.io, `cargo
@@ -351,28 +334,6 @@ gets lost. When it names a commit that the candidate lacks, copy that fix to
 `main` with `git cherry-pick -x <commit>` in a pull request, and release a
 candidate made after the merge. The line `-x` writes into the message tells the
 workflow that the two are the same fix, also when you had to change it.
-
-### If the rebase conflicts
-
-This can only happen [without a candidate](#releasing-without-a-candidate).
-
-When `release-X.Y` has commits of its own that clash with `main`,
-[`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) stops and pushes nothing. Its error names the files.
-Rebase the branch by hand into a branch of your own, then hand that in:
-
-```sh
-git fetch origin
-git switch -c fix-1.3 origin/release-1.3
-git rebase origin/main      # resolve each conflict, git add, git rebase --continue
-git push origin fix-1.3
-gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.2 -f fixed-branch=fix-1.3
-```
-
-The workflow checks the fixed branch: it must start at the current `main`,
-have no merge commits, and hold only commits of `release-1.3`, in the same
-order (a commit `main` already has may be left out). Then it makes it
-`release-1.3` and deletes `fix-1.3`. If someone moved `release-1.3`
-meanwhile, it pushes nothing; start it again.
 
 Don't start the gate twice for the same version while one run is going. The
 second run deletes the draft the first one made.
@@ -411,7 +372,7 @@ The notes are no part of the build
 - The release gate takes [`CHANGELOG.md`](../../../CHANGELOG.md) from `main`, not from the
   commit it releases. So you can write and change the notes after the
   prerelease run, without building anything again. The notes of a patch go to
-  `main` too, even when its bump goes to `release-X.Y`.
+  `main` too, although its bump goes to `release-X.Y`.
 - The archives don't hold [`CHANGELOG.md`](../../../CHANGELOG.md). The source code at the
   release's tag may lack the notes of that release.
 - Only the gate checks them. It stops within seconds when the section is
@@ -450,9 +411,7 @@ so they have to name the new version before that.
 
 It does not read these contributor chapters, where versions are examples.
 
-After a bump on `main`, and until that release is published, the README there
-names a version that crates.io does not have yet. A release made from a
-candidate leaves `main` alone: `bump-version.sh --dev` sets the version there
+A release leaves `main` alone: `bump-version.sh --dev` sets the version there
 once it is published.
 
 ## Changing the version by hand
@@ -736,10 +695,9 @@ The tag is created when you publish the draft, so a failure before that
 leaves no tag behind. Fix the cause and start the gate again with the same
 version. It deletes a leftover draft.
 
-**The site cannot be promoted.** From the moment `release-X.Y`, or
-`main` after a bump there, holds the new version until the release is
-published, the promote refuses a staging build made in between: it shows a
-version nobody can install yet. Publish the release, or, if the release is
+**The site cannot be promoted.** From the moment `release-X.Y` holds the new
+version until the release is published, the promote refuses a staging build
+made in between: it shows a version nobody can install yet. Publish the release, or, if the release is
 abandoned, land the next bump or promote with `allow-unpublished` (see
 [Promoting to irsync.org](website.md#promoting-to-irsyncorg)).
 

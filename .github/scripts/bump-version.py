@@ -15,16 +15,15 @@ The release notes are not its work: when CHANGELOG.md on main has no section
 for the version yet, it says so at the end. They go to main, also for a patch,
 any time before the release gate starts (ADR-0075).
 
-Run bump-version.sh on the branch the bump goes to (bump-branch.sh has the
-rule): main for a pre-release or X.Y.0 while main is on the line X.Y,
-otherwise release-X.Y. It reads main's version from origin/main, so fetch
-first. That branch only takes changes through a pull request, so the program
-does not push and does not tag: open the pull request and merge it once "CI
-result" passes. After a bump on main, release-prepare.yml creates or rebases
-release-X.Y onto main. Then start the release gate on release-X.Y. The gate
-ends at a draft release; sign-release.sh signs it, and with --publish
-publishes it, which creates the tag. The program prints those commands at the
-end.
+This is for a patch, and for a release of a line main has left. Run it on
+release-X.Y, the branch the bump goes to. Any other pre-release or X.Y.0 is
+made from a release candidate, and refused here (bump-branch.sh has the rule).
+It reads main's version from origin/main, so fetch first. release-X.Y only
+takes changes through a pull request, so the program does not push and does
+not tag: open the pull request and merge it once "CI result" passes. Then
+start the release gate on release-X.Y. The gate ends at a draft release;
+sign-release.sh signs it, and with --publish publishes it, which creates the
+tag. The program prints those commands at the end.
 
 Run it anywhere in the repo, with no uncommitted changes to tracked files.
 
@@ -33,7 +32,7 @@ that is published (ADR-0047): to X.Y.Z-beta.N.dev after a pre-release,
 X.Y.(Z+1)-dev after a stable release. Such a version is never published, so
 packing the crates builds them against each other and not against the copies
 on crates.io. The newest release is the highest release tag; when main holds
-a release version itself, after a bump on main, it is that one. Run it on
+a release version itself, it is that one. Run it on
 main, up to date, with the tags fetched. It commits the same files, with the
 documentation naming the release, as "Move main past vVERSION" on a new
 branch, dev-after-vVERSION, for a pull request to main. It stops when main is
@@ -311,7 +310,6 @@ def run(argv):
     if b.returncode:
         return b.returncode
     base = b.stdout.rstrip("\n")
-    release_branch = rl.release_branch(version)
     current = out("git", "branch", "--show-current")
     if current != base:
         print(f"error: the version bump for {version} goes to {base} (main is at {main_version}), "
@@ -353,10 +351,6 @@ def run(argv):
     if not main_has_notes(version):
         changelog = (f"  # any time before the gate: write the release notes in CHANGELOG.md on main,\n"
                      f"  # under the heading '## {tag}', in a pull request (AGENTS.md, Release notes)\n")
-    prepare = ""
-    if base == "main":
-        prepare = (f"  # create or rebase {release_branch} onto main:\n"
-                   f"  gh workflow run release-prepare.yml --ref main -f version={version}\n")
 
     print(f"""
 Next:
@@ -364,7 +358,7 @@ Next:
   gh pr create --fill --base {base}
   # once "CI result" passes:
   gh pr merge --merge
-{prepare}{changelog}  gh workflow run release-gate.yml --ref {release_branch} -f version={version}
+{changelog}  gh workflow run release-gate.yml --ref {base} -f version={version}
   # once the gate has made the draft: sign it, check it on GitHub, then publish:
   .github/scripts/sign-release.sh {version}
   .github/scripts/sign-release.sh --publish {version}""")
