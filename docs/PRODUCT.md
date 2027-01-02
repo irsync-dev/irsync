@@ -183,7 +183,8 @@ nothing up. Also:
 
 1. **Beta honesty.** Until v0.1.0, every surface says plainly that irsync is
    beta: the command line and protocol may change, keep a backup, and what
-   is not supported yet.
+   is not supported yet. After v0.1.0 they still say that the command line
+   and protocol may change, now with backward compatibility and migrations.
 2. **Show the command.** A real, copyable command says more than a claim
    about it.
 3. **Every claim links to its proof.** A promise on the landing page points

@@ -268,8 +268,9 @@ curl ... https://irsync.org/install.sh | {{ v.main.tail }}
 
 `v.main` is the main version: its `channel` and `version`, the end of the
 install command (`tail`), the Windows install command (`ps`), and
-`prerelease`, true for a beta or an alpha: the badge and the note show only
-then. `v.shown` lists the version lines. A `cargo install` command names the
+`prerelease`, true for a beta or an alpha: the badge and the yellow note show
+only then. With a stable release, a plain line says instead that things may
+still change, but stay backward compatible. `v.shown` lists the version lines. A `cargo install` command names the
 version (`@{{ v.main.version }}`), because cargo picks no beta on its own.
 
 The build stops with an error when the checkout has no release tags. Fetch

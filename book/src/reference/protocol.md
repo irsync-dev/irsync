@@ -10,9 +10,11 @@ generated from them in the `irsync-proto` crate.
 [Networking](../explanation/networking.md) explains the layers below these
 messages, and walks through a real session message by message.
 
-The protocol and the on-disk state (index, session records) change without
-compatibility paths until the first release. A client that speaks another
-version is refused with `VERSION_MISMATCH`.
+The protocol and the on-disk state (index, session records) may still change
+in any version. From v0.1.0 on, the protocol stays backward compatible, and a
+new version migrates the state an older one left on disk. Versions before
+v0.1.0 have neither compatibility paths nor migrations: a client that speaks
+another version is refused with `VERSION_MISMATCH`.
 
 Any change to the wire format bumps `PROTOCOL_VERSION`
 ([`src/lib.rs`](../../../crates/irsync-proto/src/lib.rs)), in the same change: a message or field

@@ -19,8 +19,12 @@
         <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
         There is no stable release yet, so the commands below use the
         {{ v.main.channel }} channel. It gets the stable release too, once that
-        is out. The command line and the protocol may still change: keep a
-        backup.
+        is out. The command line and the protocol may still change, and only
+        from v0.1.0 on are changes backward compatible: keep a backup.
+        <a href="https://irsync.org/book/reference/limitations">Known limitations</a>.
+      </p>{% else %}<p class="mt-5 text-small text-muted">
+        irsync is young. The command line and the protocol may still change in
+        later versions, but changes are backward compatible. Keep a backup.
         <a href="https://irsync.org/book/reference/limitations">Known limitations</a>.
       </p>{% endif %}
 

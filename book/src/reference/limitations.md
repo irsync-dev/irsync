@@ -1,5 +1,10 @@
 # Known limitations
 
+- **The command line and the protocol may still change.** irsync is young,
+  and v0.1.0 does not fix either of them for good. From v0.1.0 on, changes
+  are backward compatible, and a new version converts the files an older one
+  keeps on disk. Versions before v0.1.0 promise neither, and two of them may
+  not talk to each other. Keep another copy of anything you sync.
 - **Idle connections are dropped.** The daemon drops an authenticated
   connection that has had no traffic and no local progress, such as hashing or
   writing, for `idle_timeout`, 30 minutes by default. The client reconnects

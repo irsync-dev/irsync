@@ -97,6 +97,16 @@ class SiteTests(ZolaCase):
         self.assertNotIn('role="note"', out)
         self.assertNotIn("bg-signal", out)
 
+    def test_every_page_says_that_things_may_still_change(self):
+        for version in ("0.1.0-beta.5", "0.1.0"):
+            self.build(version)
+            for name in ("index.html", "fileset/index.html", "filegen/index.html"):
+                with self.subTest(version=version, page=name):
+                    page = " ".join(self.read(name).split())
+                    self.assertIn("may still change", page)
+                    self.assertIn("changes are backward compatible" if version == "0.1.0"
+                                  else "v0.1.0 on", page)
+
     def test_links_of_the_version_lines(self):
         out = self.page("0.1.2", "0.2.0-beta.1")
         self.assertIn('href="/stable/">Stable</a>', out)
@@ -312,7 +322,8 @@ class BlogTests(ZolaCase):
         self.build("1.0.0")
         page = self.read("blog/a/index.html")
         self.assertIn("irm https://irsync.org/install.ps1 | iex", text(page))
-        self.assertNotIn("may still change", page)
+        self.assertNotIn('role="note"', page)
+        self.assertIn("changes are backward compatible", page)
 
     def test_an_old_post_names_its_version(self):
         self.turn(True)
@@ -422,6 +433,7 @@ $ sudo dnf install irsync""")
         page = self.read("stable/index.html")
         self.assertNotIn("bg-signal", page)
         self.assertNotIn("There is no stable release yet", page)
+        self.assertIn("changes are backward compatible", " ".join(page.split()))
 
     def test_it_links_to_irsync_org_and_loads_its_own_files(self):
         page = self.read("beta/index.html")
