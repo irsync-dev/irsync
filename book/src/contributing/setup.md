@@ -517,7 +517,9 @@ compiler for those platforms: [`typecheck-target.sh`](../../../tools/typecheck-t
 build scripts a stand-in that writes empty files, since a check never
 links. It finds code that does not compile there, such as a mistake behind
 `#[cfg(windows)]`, in a few minutes instead of a CI round. It runs
-nothing, so CI still runs the tests. It checks every crate of the workspace, so a new crate is checked
+nothing, so CI still runs the tests. At the end it checks Linux once more
+without the tests, to find a crate feature that compiles only with what the
+tests turn on. It checks every crate of the workspace, so a new crate is checked
 everywhere. The list of platforms, and the crates each one leaves out, is
 [`typecheck-targets`](../../../tools/typecheck-targets); today none
 leaves any out.
